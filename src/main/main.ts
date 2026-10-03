@@ -1,4 +1,4 @@
-import { app, BrowserWindow, net, protocol } from "electron";
+import { app, BrowserWindow, ipcMain, net, protocol, screen } from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,7 +8,12 @@ import { characterPageUrl, parseCharacterPage } from "./prts.js";
 import { downloadCharacter, hydrateResolved } from "./package-manager.js";
 import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "./runtime-validator.js";
 import { validateManifestFile } from "./validator.js";
-import { desktopWindowOptions } from "./desktop-window.js";
+import {
+  advanceHorizontalPosition,
+  desktopWindowOptions,
+  initialDesktopPosition,
+} from "./desktop-window.js";
+import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -186,9 +191,89 @@ interface DesktopDiagnostics {
   runtimeErrors: string[];
 }
 
+interface DesktopBehaviorVerification {
+  initialState: string;
+  moveState: string;
+  moveAnimation: string;
+  interactFromMoveState: string;
+  interactAnimation: string;
+  interactLoop: boolean;
+  completedState: string;
+  completedAnimation: string;
+  runtimeErrors: string[];
+}
+
+function installDesktopMovement(win: BrowserWindow): () => void {
+  let direction: MoveDirection | 0 = 0;
+  let exactX = win.getBounds().x;
+  let lastTick = performance.now();
+
+  const stop = (notifyRenderer: boolean): void => {
+    direction = 0;
+    if (notifyRenderer && !win.isDestroyed()) win.webContents.send("desktop:movement-ended");
+  };
+
+  const onMovement = (event: Electron.IpcMainEvent, requestedDirection: unknown): void => {
+    if (event.sender !== win.webContents) return;
+    if (requestedDirection !== -1 && requestedDirection !== 0 && requestedDirection !== 1) return;
+    direction = requestedDirection;
+    exactX = win.getBounds().x;
+    lastTick = performance.now();
+  };
+  ipcMain.on("desktop:set-movement", onMovement);
+
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const deltaSeconds = Math.min(0.1, Math.max(0, now - lastTick) / 1_000);
+    lastTick = now;
+    if (!direction || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const displayWorkArea = screen.getPrimaryDisplay().workArea;
+    const workArea = {
+      x: displayWorkArea.x + 2,
+      y: displayWorkArea.y + 2,
+      width: Math.max(0, displayWorkArea.width - 4),
+      height: Math.max(0, displayWorkArea.height - 4),
+    };
+    const step = advanceHorizontalPosition(
+      exactX,
+      bounds.width,
+      workArea,
+      direction,
+      BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond,
+      deltaSeconds,
+    );
+    exactX = step.x;
+    const x = Math.round(exactX);
+    const y = Math.min(
+      workArea.y + workArea.height - bounds.height,
+      Math.max(workArea.y, bounds.y),
+    );
+    if (x !== bounds.x || y !== bounds.y) win.setPosition(x, y, false);
+    if (step.reachedBoundary) stop(true);
+  }, 16);
+
+  return () => {
+    clearInterval(timer);
+    ipcMain.removeListener("desktop:set-movement", onMovement);
+  };
+}
+
 async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<void> {
   const localPackage = await loadDebugPackage(name);
-  const win = new BrowserWindow(desktopWindowOptions());
+  const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
+  const win = new BrowserWindow(desktopWindowOptions(preload));
+  const displayWorkArea = screen.getPrimaryDisplay().workArea;
+  const placementArea = {
+    x: displayWorkArea.x + 2,
+    y: displayWorkArea.y + 2,
+    width: Math.max(0, displayWorkArea.width - 4),
+    height: Math.max(0, displayWorkArea.height - 4),
+  };
+  const initialPosition = initialDesktopPosition(win.getBounds(), placementArea);
+  win.setPosition(initialPosition.x, initialPosition.y, false);
+  const disposeMovement = installDesktopMovement(win);
+  win.once("closed", disposeMovement);
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
@@ -226,6 +311,33 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   if (contentBounds.width !== diagnostics.logicalSize.width || contentBounds.height !== diagnostics.logicalSize.height) {
     throw new Error(`window/content geometry mismatch: ${JSON.stringify(contentBounds)} vs ${JSON.stringify(diagnostics.logicalSize)}`);
   }
+  const beforeMove = win.getBounds();
+  const behavior = await win.webContents.executeJavaScript(
+    "window.spineDesktop.verifyBehavior()",
+    true,
+  ) as DesktopBehaviorVerification;
+  const afterMove = win.getBounds();
+  if (afterMove.x <= beforeMove.x) {
+    throw new Error(`desktop MOVE did not change window x: ${beforeMove.x} -> ${afterMove.x}`);
+  }
+  const verifiedWorkArea = screen.getPrimaryDisplay().workArea;
+  if (afterMove.x < verifiedWorkArea.x
+    || afterMove.x + afterMove.width > verifiedWorkArea.x + verifiedWorkArea.width
+    || afterMove.y < verifiedWorkArea.y
+    || afterMove.y + afterMove.height > verifiedWorkArea.y + verifiedWorkArea.height) {
+    throw new Error(`desktop window escaped workArea: ${JSON.stringify(afterMove)} vs ${JSON.stringify(verifiedWorkArea)}`);
+  }
+  if (behavior.initialState !== "IDLE"
+    || behavior.moveState !== "MOVE"
+    || behavior.moveAnimation !== "Move"
+    || behavior.interactFromMoveState !== "INTERACT"
+    || behavior.interactAnimation !== "Interact"
+    || behavior.interactLoop
+    || behavior.completedState !== "IDLE"
+    || behavior.completedAnimation !== "Relax"
+    || behavior.runtimeErrors.length) {
+    throw new Error(`desktop behavior verification failed: ${JSON.stringify(behavior)}`);
+  }
   await win.webContents.executeJavaScript(
     "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
     true,
@@ -246,7 +358,8 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   await mkdir(outputDir, { recursive: true });
   const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
   await writeFile(screenshotPath, image.toPNG());
-  console.log(`[verify-desktop] Relax running / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
+  console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT -> IDLE / window moved within workArea`);
+  console.log(`[verify-desktop] Relax loop / Interact once + completion callback / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
   win.destroy();
   app.quit();

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DESKTOP_WINDOW_GEOMETRY, desktopWindowOptions } from "../src/main/desktop-window.js";
+import {
+  advanceHorizontalPosition,
+  DESKTOP_WINDOW_GEOMETRY,
+  desktopWindowOptions,
+  initialDesktopPosition,
+} from "../src/main/desktop-window.js";
 
 describe("desktop preview window", () => {
   it("uses a fixed, transparent, frameless, always-on-top content area", () => {
@@ -19,6 +24,28 @@ describe("desktop preview window", () => {
     expect(options.webPreferences).toMatchObject({
       contextIsolation: true,
       sandbox: true,
+    });
+  });
+
+  it("moves horizontally from elapsed time rather than frame count", () => {
+    const workArea = { x: 0, y: 0, width: 1_920, height: 1_040 };
+    const step = advanceHorizontalPosition(500, 480, workArea, 1, 80, 0.25);
+    expect(step).toEqual({ x: 520, reachedBoundary: false });
+  });
+
+  it("clamps movement and initial placement to the primary work area", () => {
+    const workArea = { x: 100, y: 20, width: 1_200, height: 800 };
+    expect(initialDesktopPosition(DESKTOP_WINDOW_GEOMETRY, workArea)).toEqual({
+      x: 460,
+      y: 300,
+    });
+    expect(advanceHorizontalPosition(815, 480, workArea, 1, 100, 1)).toEqual({
+      x: 820,
+      reachedBoundary: true,
+    });
+    expect(advanceHorizontalPosition(105, 480, workArea, -1, 100, 1)).toEqual({
+      x: 100,
+      reachedBoundary: true,
     });
   });
 });

@@ -13,6 +13,11 @@
 - 当前机器 Windows 150% DPI 实测：`480×520` logical 对应 `720×780` backing pixels，renderer resolution 与 DPR 1.5 一致；角色未越过固定安全边界。100% 与 125% 仍列为后续兼容性验证项。
 - 自动验证：6 个测试文件、7 个测试通过；严格 TypeScript 检查和生产构建通过；desktop smoke 捕获到 468,312 个全透明像素与 93,288 个可见像素，Relax 正常、0 runtime exception；原 debug player 仍完成 6 动画、1,227 帧、0 runtime/WebGL error。
 - 人工视觉验收：阿米娅(医疗)的 `Relax` 已在真实 Windows 透明桌面窗口中通过；背景透明、角色显示、边缘、清晰度、裁切、尺寸与 debug player 动画一致性均获确认。
-- 当前阶段：Windows 透明无边框桌面窗口已完成并验收通过。
-- 下一阶段：基础桌宠行为闭环 `Relax / Move / Interact`。本次收尾未实现 Move 驱动桌面移动、点击触发 Interact、状态机、Sit、Sleep、Special、拖拽、鼠标穿透、多显示器或托盘。
+- 最小桌宠状态层已完成：仅包含 `IDLE / MOVE / INTERACT`，并通过独立映射层对应 `Relax / Move / Interact`。启动进入 `IDLE`；Interact 期间忽略自动移动和重复点击，Spine completion event 触发后才返回 `IDLE`，没有用固定时长猜测动画结束。
+- 自动移动已接通真实 Electron 窗口：行为配置集中管理 idle/move 随机区间与 `90 px/s` 速度；主进程按实际时间增量移动，使用主显示器 `workArea` 和窗口真实外框约束水平位置，到边缘即停止并通知 renderer 回到 `IDLE`。Windows 150% DPI 下额外保留 2 logical px 边界内缩，避免无边框透明窗口外框取整越界。
+- Move 朝向采用水平镜像：模型原始朝向用于向右，向左时镜像；角色仍使用全部动画联合边界的固定拟合，不改变窗口大小。点击可见 Spine 角色从 `IDLE` 或 `MOVE` 进入一次性 `INTERACT`，并立即停止窗口运动。
+- desktop preload 只暴露开始/停止移动与边界完成通知；Debug Player、PRTS asset pipeline、Spine runtime、atlas normalization 与 skeleton loader 均未改动。
+- 自动验证：6 个测试文件、12 个测试通过；严格 TypeScript 检查、生产构建、Debug Player 全 6 动画 1,227 帧 WebGL smoke、Desktop 真实窗口行为 smoke 全部通过。Desktop smoke 已验证 `IDLE → MOVE → INTERACT → IDLE`、Interact 非循环及 completion 回调、窗口水平位移与主显示器 workArea 边界、透明合成和 0 runtime exception。
+- 当前阶段：最小桌宠行为闭环实现与自动验证完成，等待真实桌面窗口人工视觉验收。
+- 本轮明确未实现：Sit、Sleep、Special 自动触发、复杂随机行为、拖拽、鼠标穿透、多显示器、托盘、设置、皮肤/多角色 UI、AI/聊天/语音和自动更新。
 

@@ -24,9 +24,9 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 - `fetch`：解析角色页、下载默认皮肤的基建模型、生成 `manifest.json`。
 - `validate`：不访问网络，按 manifest 复核本地文件大小、SHA-256、atlas texture pages 与 Spine 版本。
 - `debug`：打开有边框调试播放器，可枚举并切换全部动画。
-- `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌面预览窗口，默认循环播放 `Relax`；`run` 保留为同义入口。
+- `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌宠窗口；启动循环 `Relax`，随后在可配置的空闲/移动时段间切换，`Move` 同步驱动窗口在主显示器工作区内水平移动，点击角色播放一次完整 `Interact` 后返回 `Relax`。`run` 保留为同义入口。
 - `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
-- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Relax 启动、固定安全边界与捕获帧 alpha；截图写入 `.cache/amiya-desktop-smoke.png`。
+- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、固定安全边界、`IDLE → MOVE → INTERACT → IDLE`、真实窗口位移、workArea 边界、Interact completion 与捕获帧 alpha；截图写入 `.cache/amiya-desktop-smoke.png`。
 
 `debug` 和 `desktop` 都只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 

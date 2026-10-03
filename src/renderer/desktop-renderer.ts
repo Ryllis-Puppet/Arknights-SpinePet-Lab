@@ -3,6 +3,16 @@ import "@pixi/unsafe-eval";
 import { Spine } from "@pixi-spine/all-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
 import type { SkeletonData } from "@pixi-spine/runtime-3.8";
+import {
+  animationForState,
+  BEHAVIOR_CONFIG,
+  mapAnimations,
+  randomDuration,
+  transitionPetState,
+  type MoveDirection,
+  type PetEvent,
+  type PetState,
+} from "../main/fsm";
 import "./desktop-style.css";
 
 interface Manifest {
@@ -32,9 +42,32 @@ interface DesktopDiagnostics {
   runtimeErrors: string[];
 }
 
+interface DesktopBehaviorVerification {
+  initialState: PetState;
+  moveState: PetState;
+  moveAnimation: string;
+  interactFromMoveState: PetState;
+  interactAnimation: string;
+  interactLoop: boolean;
+  completedState: PetState;
+  completedAnimation: string;
+  runtimeErrors: string[];
+}
+
+interface DesktopPetBridge {
+  setMovement(direction: MoveDirection | 0): void;
+  onMovementEnded(listener: () => void): () => void;
+}
+
+interface DesktopTestApi {
+  verifyBehavior(): Promise<DesktopBehaviorVerification>;
+}
+
 declare global {
   interface Window {
     spineDesktopReady: Promise<DesktopDiagnostics>;
+    spineDesktop: DesktopTestApi;
+    desktopPet: DesktopPetBridge;
   }
 }
 
@@ -97,20 +130,98 @@ async function boot(): Promise<DesktopDiagnostics> {
     duration: animation.duration,
   }));
   if (!animations.length) throw new Error("Skeleton contains no animations");
-  const preferred = animations.some((animation) => animation.name === "Relax")
-    ? "Relax"
-    : ["Idle", "Default"].find((name) => animations.some((animation) => animation.name === name)) ?? animations[0]!.name;
+  const catalog = mapAnimations(animations.map((animation) => animation.name));
   const stableBounds = sampleAnimationBounds(pet, animations);
+  let state: PetState = "IDLE";
+  let facing: MoveDirection = 1;
+  let stateTimer: number | undefined;
 
-  const fit = (): void => fitCharacter(pet, stableBounds, app.screen.width, app.screen.height);
+  const fit = (): void => fitCharacter(pet, stableBounds, app.screen.width, app.screen.height, facing);
   new ResizeObserver(fit).observe(stage);
   fit();
   pet.state.clearTracks();
   pet.skeleton.setToSetupPose();
-  pet.state.setAnimation(0, preferred, true);
+
+  const clearStateTimer = (): void => {
+    if (stateTimer === undefined) return;
+    window.clearTimeout(stateTimer);
+    stateTimer = undefined;
+  };
+
+  const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
+    state = nextState;
+    clearStateTimer();
+    const animation = animationForState(state, catalog);
+    if (state === "MOVE") {
+      facing = moveDirection ?? (Math.random() < 0.5 ? -1 : 1);
+      fit();
+      pet.state.setAnimation(0, animation, true);
+      window.desktopPet.setMovement(facing);
+      stateTimer = window.setTimeout(
+        () => dispatch("MOVE_FINISHED"),
+        randomDuration(BEHAVIOR_CONFIG.moveMinMs, BEHAVIOR_CONFIG.moveMaxMs),
+      );
+      return;
+    }
+
+    window.desktopPet.setMovement(0);
+    if (state === "INTERACT") {
+      const entry = pet.state.setAnimation(0, animation, false);
+      entry.listener = {
+        complete: () => dispatch("INTERACT_COMPLETE"),
+      };
+      return;
+    }
+
+    pet.state.setAnimation(0, animation, true);
+    stateTimer = window.setTimeout(
+      () => dispatch("IDLE_TIMEOUT"),
+      randomDuration(BEHAVIOR_CONFIG.idleMinMs, BEHAVIOR_CONFIG.idleMaxMs),
+    );
+  };
+
+  const dispatch = (event: PetEvent, moveDirection?: MoveDirection): void => {
+    const nextState = transitionPetState(state, event);
+    if (nextState !== state) enterState(nextState, moveDirection);
+  };
+
+  window.desktopPet.onMovementEnded(() => dispatch("MOVE_FINISHED"));
+  pet.eventMode = "static";
+  pet.cursor = "pointer";
+  pet.on("pointertap", () => dispatch("CLICK"));
+  enterState("IDLE");
   pet.update(0);
   app.render();
   app.ticker.add(() => pet.update(app.ticker.deltaMS / 1000));
+
+  window.spineDesktop = {
+    verifyBehavior: async () => {
+      const initialState = state;
+      dispatch("IDLE_TIMEOUT", 1);
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+      const moveState = state;
+      const moveAnimation = pet.state.getCurrent(0)?.animation.name ?? "";
+      dispatch("CLICK");
+      const interactFromMoveState = state;
+      const interactEntry = pet.state.getCurrent(0);
+      const interactAnimation = interactEntry?.animation.name ?? "";
+      const interactLoop = interactEntry?.loop ?? true;
+      const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;
+      pet.update(duration + 0.01);
+      app.render();
+      return {
+        initialState,
+        moveState,
+        moveAnimation,
+        interactFromMoveState,
+        interactAnimation,
+        interactLoop,
+        completedState: state,
+        completedAnimation: pet.state.getCurrent(0)?.animation.name ?? "",
+        runtimeErrors: [...runtimeErrors],
+      };
+    },
+  };
 
   await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   const gl = (app.renderer as unknown as { gl: WebGLRenderingContext }).gl;
@@ -129,7 +240,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   return {
     characterName: manifest.characterName,
-    animation: preferred,
+    animation: animationForState(state, catalog),
     animations: animations.map((animation) => animation.name),
     spineVersion: pet.spineData.version,
     webgl: true,
@@ -250,13 +361,20 @@ function sampleAnimationBounds(
   return union;
 }
 
-function fitCharacter(pet: Spine, bounds: Rectangle, width: number, height: number): void {
+function fitCharacter(
+  pet: Spine,
+  bounds: Rectangle,
+  width: number,
+  height: number,
+  facing: MoveDirection,
+): void {
   const availableWidth = Math.max(1, width - SAFE_PADDING * 2);
   const availableHeight = Math.max(1, height - SAFE_PADDING * 2);
   const scale = Math.min(availableWidth / bounds.width, availableHeight / bounds.height);
-  pet.scale.set(scale);
+  const scaleX = scale * facing;
+  pet.scale.set(scaleX, scale);
   pet.position.set(
-    width / 2 - (bounds.x + bounds.width / 2) * scale,
+    width / 2 - (bounds.x + bounds.width / 2) * scaleX,
     height / 2 - (bounds.y + bounds.height / 2) * scale,
   );
 }
