@@ -12,9 +12,10 @@
     "check": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "vitest run --config vitest.config.ts",
     "test:player": "npm run build --silent && electron dist/main/main.js verify-player \"阿米娅(医疗)\"",
-    "verify": "npm test && npm run check && npm run build && npm run test:player",
+    "test:desktop": "npm run build --silent && electron dist/main/main.js verify-desktop \"阿米娅(医疗)\"",
+    "verify": "npm test && npm run check && npm run build && npm run test:player && npm run test:desktop",
     "spinepet": "npm run build --silent && electron dist/main/main.js",
-    "start": "npm run spinepet -- run \"阿米娅(医疗)\""
+    "start": "npm run spinepet -- desktop \"阿米娅(医疗)\""
   },
   "dependencies": {
     "@pixi-spine/all-3.8": "4.0.6",

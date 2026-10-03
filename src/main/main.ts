@@ -8,6 +8,7 @@ import { characterPageUrl, parseCharacterPage } from "./prts.js";
 import { downloadCharacter, hydrateResolved } from "./package-manager.js";
 import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "./runtime-validator.js";
 import { validateManifestFile } from "./validator.js";
+import { desktopWindowOptions } from "./desktop-window.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -167,9 +168,93 @@ async function openDebugPlayer(
   app.quit();
 }
 
+interface DesktopDiagnostics {
+  characterName: string;
+  animation: string;
+  animations: string[];
+  spineVersion: string;
+  webgl: true;
+  contextAlpha: boolean;
+  premultipliedAlpha: boolean;
+  devicePixelRatio: number;
+  rendererResolution: number;
+  logicalSize: { width: number; height: number };
+  pixelSize: { width: number; height: number };
+  renderedBounds: { x: number; y: number; width: number; height: number };
+  safePadding: number;
+  transparentSurfaces: boolean;
+  runtimeErrors: string[];
+}
+
+async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<void> {
+  const localPackage = await loadDebugPackage(name);
+  const win = new BrowserWindow(desktopWindowOptions());
+  win.setAlwaysOnTop(true);
+  win.setSkipTaskbar(true);
+  win.setMenuBarVisibility(false);
+  const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
+  await win.loadFile(renderer, {
+    query: { assetBase: "spine-asset://model/" },
+  });
+  const diagnostics = await win.webContents.executeJavaScript(
+    "window.spineDesktopReady",
+    true,
+  ) as DesktopDiagnostics;
+  if (diagnostics.runtimeErrors.length) {
+    throw new Error(`desktop renderer runtime errors:\n${diagnostics.runtimeErrors.join("\n")}`);
+  }
+  console.log(`[desktop] ${diagnostics.characterName}; ${diagnostics.animation}; Spine ${diagnostics.spineVersion}`);
+  console.log(`[desktop] ${diagnostics.logicalSize.width}x${diagnostics.logicalSize.height} logical; ${diagnostics.pixelSize.width}x${diagnostics.pixelSize.height} pixels; DPR ${diagnostics.devicePixelRatio}`);
+  console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
+  console.log(`[desktop] bounds=${JSON.stringify(diagnostics.renderedBounds)}; padding=${diagnostics.safePadding}`);
+
+  if (!verifyOnly) {
+    quitWhenWindowsClose = true;
+    win.show();
+    return;
+  }
+
+  if (diagnostics.animation !== "Relax") throw new Error(`desktop default animation is ${diagnostics.animation}, expected Relax`);
+  if (!diagnostics.webgl || !diagnostics.contextAlpha || !diagnostics.transparentSurfaces) {
+    throw new Error(`desktop transparency prerequisites failed: ${JSON.stringify(diagnostics)}`);
+  }
+  if (diagnostics.rendererResolution !== diagnostics.devicePixelRatio) {
+    throw new Error(`renderer resolution ${diagnostics.rendererResolution} does not match DPR ${diagnostics.devicePixelRatio}`);
+  }
+  if (!win.isAlwaysOnTop()) throw new Error("desktop window is not always on top");
+  const contentBounds = win.getContentBounds();
+  if (contentBounds.width !== diagnostics.logicalSize.width || contentBounds.height !== diagnostics.logicalSize.height) {
+    throw new Error(`window/content geometry mismatch: ${JSON.stringify(contentBounds)} vs ${JSON.stringify(diagnostics.logicalSize)}`);
+  }
+  await win.webContents.executeJavaScript(
+    "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+    true,
+  );
+  const image = await win.capturePage();
+  const bitmap = image.toBitmap();
+  let transparentPixels = 0;
+  let visiblePixels = 0;
+  for (let index = 3; index < bitmap.length; index += 4) {
+    const alpha = bitmap[index]!;
+    if (alpha === 0) transparentPixels++;
+    else visiblePixels++;
+  }
+  if (!transparentPixels || !visiblePixels) {
+    throw new Error(`captured desktop frame lacks mixed alpha: transparent=${transparentPixels}, visible=${visiblePixels}`);
+  }
+  const outputDir = join(projectRoot, ".cache");
+  await mkdir(outputDir, { recursive: true });
+  const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
+  await writeFile(screenshotPath, image.toPNG());
+  console.log(`[verify-desktop] Relax running / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
+  console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
+  win.destroy();
+  app.quit();
+}
+
 async function main(): Promise<void> {
-  const [command = "run", name = "阿米娅(医疗)"] = cliArgs();
-  if (["resolve", "fetch", "validate", "run", "debug", "verify-player"].includes(command)) {
+  const [command = "desktop", name = "阿米娅(医疗)"] = cliArgs();
+  if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop"].includes(command)) {
     if (command === "validate") {
       const manifestPath = localManifestPath(join(projectRoot, "assets", "characters"), name);
       const result = await validateManifestFile(manifestPath);
@@ -182,37 +267,17 @@ async function main(): Promise<void> {
       await openDebugPlayer(name, command === "verify-player");
       return;
     }
-    const result = await prepare(name);
+    if (command === "run" || command === "desktop" || command === "verify-desktop") {
+      await openDesktopPreview(name, command === "verify-desktop");
+      return;
+    }
     if (command === "resolve" || command === "fetch") {
+      await prepare(name);
       app.quit();
       return;
     }
-    const win = new BrowserWindow({
-      width: 520,
-      height: 520,
-      transparent: true,
-      frame: false,
-      backgroundColor: "#00000000",
-      alwaysOnTop: true,
-      resizable: false,
-      hasShadow: false,
-      webPreferences: {
-        contextIsolation: true,
-        sandbox: true,
-      },
-    });
-    const renderer = join(projectRoot, "dist", "renderer", "index.html");
-    await win.loadFile(renderer, {
-      query: {
-        manifest: result.manifestPath,
-        mode: "run",
-      },
-    });
-    quitWhenWindowsClose = true;
-    win.setSkipTaskbar(true);
-    return;
   }
-  throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|run|verify-player> <角色名>`);
+  throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop> <角色名>`);
 }
 
 app.whenReady().then(main).catch((error) => {

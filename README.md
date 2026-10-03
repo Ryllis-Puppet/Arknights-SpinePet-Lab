@@ -7,20 +7,28 @@ Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页�
 ## 当前使用
 
 ```powershell
-npm install
-npm run spinepet -- fetch "阿米娅(医疗)"
-npm run spinepet -- debug "阿米娅(医疗)"
-npm run spinepet -- run "阿米娅(医疗)"
-npm run test:player
+npm.cmd install
+npm.cmd run spinepet -- fetch "阿米娅(医疗)"
+npm.cmd run spinepet -- debug "阿米娅(医疗)"
+npm.cmd run spinepet -- desktop "阿米娅(医疗)"
+npm.cmd run test:player
+npm.cmd run test:desktop
+```
+
+以上命令应在项目目录执行。若当前 PowerShell 位于其他目录，或系统执行策略禁止运行 `npm.ps1`，可直接使用不修改系统策略的完整命令：
+
+```powershell
+npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run spinepet -- desktop "阿米娅(医疗)"
 ```
 
 - `fetch`：解析角色页、下载默认皮肤的基建模型、生成 `manifest.json`。
 - `validate`：不访问网络，按 manifest 复核本地文件大小、SHA-256、atlas texture pages 与 Spine 版本。
 - `debug`：打开有边框调试播放器，可枚举并切换全部动画。
-- `run`：打开透明、无边框、置顶桌宠窗口；点击模型优先播放 `Interact`/`Touch`/`Special` 后回待机。
+- `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌面预览窗口，默认循环播放 `Relax`；`run` 保留为同义入口。
 - `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
+- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Relax 启动、固定安全边界与捕获帧 alpha；截图写入 `.cache/amiya-desktop-smoke.png`。
 
-`debug` 只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
+`debug` 和 `desktop` 都只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 
 ## 数据与许可边界
 
@@ -32,8 +40,8 @@ npm run test:player
 ## 开发
 
 ```powershell
-npm test
-npm run check
-npm run build
+npm.cmd test
+npm.cmd run check
+npm.cmd run build
 ```
 

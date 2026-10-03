@@ -10,6 +10,7 @@ export default defineConfig({
       input: {
         main: "src/renderer/index.html",
         debug: "src/renderer/debug.html",
+        desktop: "src/renderer/desktop.html",
       },
     },
   },

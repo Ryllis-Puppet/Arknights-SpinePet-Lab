@@ -9,3 +9,9 @@ PRTS 本地纹理的物理像素尺寸小于 atlas 的声明坐标尺寸（阿�
 ## 页面元数据驱动，不猜文件名
 
 角色内部 ID 从 PRTS 角色页的 `#spine-root[data-id]` 读取；模型列表和资源前缀从 PRTS 的 `meta.json` 读取；只有 `.skel` / `.atlas` 后缀由 PRTS 当前生产播放器协议定义。纹理文件完全由下载后的 atlas 内容决定。
+
+## 透明桌面窗口与 DPI
+
+桌面模式使用独立的 Electron renderer 和固定 logical content geometry，不把调试 UI 隐藏后复用为产品窗口。BrowserWindow 采用 `transparent: true`、`frame: false`、透明背景色、不可调整尺寸和最小化的 `alwaysOnTop`；HTML、body、stage 与 canvas 全链路保持透明。
+
+Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 合成，实测 context 为 `alpha=true`、`premultipliedAlpha=true`。角色布局依据全部原始动画的联合边界一次性拟合并保留固定安全边距，窗口不随动画改变尺寸。renderer resolution 跟随 `devicePixelRatio`，由 `autoDensity` 保持 logical geometry 稳定；Windows 150% DPI 已验证为 `480×520` logical 对应 `720×780` backing pixels。
