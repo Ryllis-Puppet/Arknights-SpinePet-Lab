@@ -1,0 +1,35 @@
+# Arknights SpinePet Lab
+
+Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页读取模型 ID，从 PRTS 官方子域获取模型元数据，下载并缓存原始 `.skel` / `.atlas` / atlas 中声明的全部纹理页，再用 Spine 3.8 WebGL runtime 实时播放。
+
+> 本项目不包含、也不会提交游戏素材。下载的素材只进入本地 `assets/characters/`，该目录已被 Git 忽略。角色素材版权归其权利人所有。
+
+## 当前使用
+
+```powershell
+npm install
+npm run spinepet -- fetch "阿米娅(医疗)"
+npm run spinepet -- debug "阿米娅(医疗)"
+npm run spinepet -- run "阿米娅(医疗)"
+```
+
+- `fetch`：解析角色页、下载默认皮肤的基建模型、生成 `manifest.json`。
+- `validate`：不访问网络，按 manifest 复核本地文件大小、SHA-256、atlas texture pages 与 Spine 版本。
+- `debug`：打开有边框调试播放器，可枚举并切换全部动画。
+- `run`：打开透明、无边框、置顶桌宠窗口；点击模型优先播放 `Interact`/`Touch`/`Special` 后回待机。
+
+## 数据与许可边界
+
+- 角色页面和资源只允许 `prts.wiki` 及其子域；下载器在每一次请求前强制校验主机，并做串行限速和本地缓存。
+- `.atlas` 会被解析以发现真实 texture page，不假定只有一个 PNG。
+- 二次下载会先用旧 manifest 校验缓存；哈希匹配则复用，损坏时仅重新下载对应文件。
+- Spine runtime 的使用受 Esoteric Software Spine Runtimes License 约束。运行或分发本程序前，使用者必须确认自己拥有相应授权；本仓库不重新分发 runtime 源码。
+
+## 开发
+
+```powershell
+npm test
+npm run check
+npm run build
+```
+

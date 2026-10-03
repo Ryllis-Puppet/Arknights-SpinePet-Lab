@@ -1,0 +1,32 @@
+{
+  "name": "arknights-spinepet-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PRTS-backed Spine 3.8 Windows desktop pet laboratory",
+  "bin": {
+    "spinepet": "scripts/spinepet.mjs"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && vite build",
+    "check": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "test": "vitest run --config vitest.config.ts",
+    "spinepet": "npm run build --silent && electron dist/main/main.js",
+    "start": "npm run spinepet -- run \"阿米娅(医疗)\""
+  },
+  "dependencies": {
+    "@pixi-spine/all-3.8": "4.0.6",
+    "electron": "44.5.1",
+    "pixi.js": "7.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.7.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.9",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
+

@@ -1,0 +1,27 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #app, #stage { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { background: transparent; user-select: none; }
+canvas { display: block; -webkit-app-region: drag; }
+
+#debug {
+  position: fixed;
+  inset: 12px 12px auto auto;
+  width: 300px;
+  max-height: calc(100% - 24px);
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid #3c4655;
+  border-radius: 8px;
+  background: rgba(20, 24, 31, 0.92);
+  -webkit-app-region: no-drag;
+}
+
+#debug strong, #debug select, #debug button { display: block; width: 100%; margin-bottom: 8px; }
+#log { white-space: pre-wrap; font-size: 11px; user-select: text; }
+.failed { background: #3a1010; }
+

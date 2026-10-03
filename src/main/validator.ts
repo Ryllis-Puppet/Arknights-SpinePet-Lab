@@ -1,0 +1,56 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseAtlasPages } from "./atlas.js";
+import { digestFile } from "./fetcher.js";
+import { readSpineVersion } from "./spine-binary.js";
+import type { CharacterManifest } from "./types.js";
+
+export async function validateManifest(
+  manifest: CharacterManifest,
+  modelDir: string,
+): Promise<string[]> {
+  const errors: string[] = [];
+  const declared = new Set(manifest.files.map((entry) => entry.file));
+  for (const required of [manifest.skeleton, manifest.atlas, ...manifest.textures]) {
+    if (!declared.has(required)) errors.push(`manifest.files 缺少 ${required}`);
+  }
+  for (const entry of manifest.files) {
+    try {
+      const actual = await digestFile(join(modelDir, entry.file));
+      if (actual.bytes !== entry.bytes) errors.push(`${entry.file} 大小不符`);
+      if (actual.sha256 !== entry.sha256) errors.push(`${entry.file} SHA-256 不符`);
+    } catch (error) {
+      errors.push(`${entry.file} 无法读取: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  try {
+    const atlasPages = parseAtlasPages(await readFile(join(modelDir, manifest.atlas), "utf8"));
+    if (JSON.stringify(atlasPages) !== JSON.stringify(manifest.textures)) {
+      errors.push("atlas texture pages 与 manifest 不符");
+    }
+  } catch (error) {
+    errors.push(`atlas 无法解析: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  try {
+    const actualVersion = readSpineVersion(await readFile(join(modelDir, manifest.skeleton)));
+    if (!actualVersion) errors.push("无法识别 Spine 版本");
+    else if (actualVersion !== manifest.spineVersion) {
+      errors.push(`Spine 版本不符: manifest=${manifest.spineVersion ?? "null"}, actual=${actualVersion}`);
+    }
+    if (actualVersion && !actualVersion.startsWith("3.8")) {
+      errors.push(`当前资源层只验收 Spine 3.8，实际为 ${actualVersion}`);
+    }
+  } catch (error) {
+    errors.push(`skeleton 无法解析: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return errors;
+}
+
+export async function validateManifestFile(manifestPath: string): Promise<{
+  manifest: CharacterManifest;
+  errors: string[];
+}> {
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as CharacterManifest;
+  const errors = await validateManifest(manifest, join(manifestPath, ".."));
+  return { manifest, errors };
+}

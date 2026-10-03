@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.cache/
+coverage/
+*.log
+*.tmp
+
+# Downloaded third-party/game assets must remain local.
+assets/characters/**
+!assets/characters/.gitkeep
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
