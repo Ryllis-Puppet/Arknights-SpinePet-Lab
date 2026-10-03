@@ -10,6 +10,7 @@ import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "./runtime-va
 import { validateManifestFile } from "./validator.js";
 import {
   advanceHorizontalPosition,
+  DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   initialDesktopPosition,
 } from "./desktop-window.js";
@@ -205,7 +206,13 @@ interface DesktopBehaviorVerification {
 
 function installDesktopMovement(win: BrowserWindow): () => void {
   let direction: MoveDirection | 0 = 0;
-  let exactX = win.getBounds().x;
+  const lockedWindowBounds = win.getBounds();
+  const lockedContentBounds = win.getContentBounds();
+  const contentOffset = {
+    x: lockedContentBounds.x - lockedWindowBounds.x,
+    y: lockedContentBounds.y - lockedWindowBounds.y,
+  };
+  let exactX = lockedWindowBounds.x;
   let lastTick = performance.now();
 
   const stop = (notifyRenderer: boolean): void => {
@@ -237,7 +244,7 @@ function installDesktopMovement(win: BrowserWindow): () => void {
     };
     const step = advanceHorizontalPosition(
       exactX,
-      bounds.width,
+      lockedWindowBounds.width,
       workArea,
       direction,
       BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond,
@@ -246,10 +253,20 @@ function installDesktopMovement(win: BrowserWindow): () => void {
     exactX = step.x;
     const x = Math.round(exactX);
     const y = Math.min(
-      workArea.y + workArea.height - bounds.height,
+      workArea.y + workArea.height - lockedWindowBounds.height,
       Math.max(workArea.y, bounds.y),
     );
-    if (x !== bounds.x || y !== bounds.y) win.setPosition(x, y, false);
+    const contentBounds = win.getContentBounds();
+    if (x !== bounds.x || y !== bounds.y
+      || contentBounds.width !== lockedContentBounds.width
+      || contentBounds.height !== lockedContentBounds.height) {
+      win.setContentBounds({
+        x: x + contentOffset.x,
+        y: y + contentOffset.y,
+        width: lockedContentBounds.width,
+        height: lockedContentBounds.height,
+      }, false);
+    }
     if (step.reachedBoundary) stop(true);
   }, 16);
 
@@ -271,9 +288,14 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
     height: Math.max(0, displayWorkArea.height - 4),
   };
   const initialPosition = initialDesktopPosition(win.getBounds(), placementArea);
-  win.setPosition(initialPosition.x, initialPosition.y, false);
-  const disposeMovement = installDesktopMovement(win);
-  win.once("closed", disposeMovement);
+  const initialWindowBounds = win.getBounds();
+  const initialContentBounds = win.getContentBounds();
+  win.setContentBounds({
+    x: initialPosition.x + initialContentBounds.x - initialWindowBounds.x,
+    y: initialPosition.y + initialContentBounds.y - initialWindowBounds.y,
+    width: DESKTOP_WINDOW_GEOMETRY.width,
+    height: DESKTOP_WINDOW_GEOMETRY.height,
+  }, false);
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
@@ -292,6 +314,8 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   console.log(`[desktop] ${diagnostics.logicalSize.width}x${diagnostics.logicalSize.height} logical; ${diagnostics.pixelSize.width}x${diagnostics.pixelSize.height} pixels; DPR ${diagnostics.devicePixelRatio}`);
   console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
   console.log(`[desktop] bounds=${JSON.stringify(diagnostics.renderedBounds)}; padding=${diagnostics.safePadding}`);
+  const disposeMovement = installDesktopMovement(win);
+  win.once("closed", disposeMovement);
 
   if (!verifyOnly) {
     quitWhenWindowsClose = true;
@@ -312,11 +336,17 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
     throw new Error(`window/content geometry mismatch: ${JSON.stringify(contentBounds)} vs ${JSON.stringify(diagnostics.logicalSize)}`);
   }
   const beforeMove = win.getBounds();
+  const beforeMoveContent = win.getContentBounds();
   const behavior = await win.webContents.executeJavaScript(
     "window.spineDesktop.verifyBehavior()",
     true,
   ) as DesktopBehaviorVerification;
   const afterMove = win.getBounds();
+  const afterMoveContent = win.getContentBounds();
+  if (afterMoveContent.width !== beforeMoveContent.width
+    || afterMoveContent.height !== beforeMoveContent.height) {
+    throw new Error(`desktop MOVE changed content size: ${JSON.stringify(beforeMoveContent)} -> ${JSON.stringify(afterMoveContent)}`);
+  }
   if (afterMove.x <= beforeMove.x) {
     throw new Error(`desktop MOVE did not change window x: ${beforeMove.x} -> ${afterMove.x}`);
   }
@@ -358,7 +388,7 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   await mkdir(outputDir, { recursive: true });
   const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
   await writeFile(screenshotPath, image.toPNG());
-  console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT -> IDLE / window moved within workArea`);
+  console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT -> IDLE / content size stable / window moved within workArea`);
   console.log(`[verify-desktop] Relax loop / Interact once + completion callback / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
   win.destroy();

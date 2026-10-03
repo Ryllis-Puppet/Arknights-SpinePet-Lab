@@ -18,6 +18,7 @@
 - Move 朝向采用水平镜像：模型原始朝向用于向右，向左时镜像；角色仍使用全部动画联合边界的固定拟合，不改变窗口大小。点击可见 Spine 角色从 `IDLE` 或 `MOVE` 进入一次性 `INTERACT`，并立即停止窗口运动。
 - desktop preload 只暴露开始/停止移动与边界完成通知；Debug Player、PRTS asset pipeline、Spine runtime、atlas normalization 与 skeleton loader 均未改动。
 - 自动验证：6 个测试文件、12 个测试通过；严格 TypeScript 检查、生产构建、Debug Player 全 6 动画 1,227 帧 WebGL smoke、Desktop 真实窗口行为 smoke 全部通过。Desktop smoke 已验证 `IDLE → MOVE → INTERACT → IDLE`、Interact 非循环及 completion 回调、窗口水平位移与主显示器 workArea 边界、透明合成和 0 runtime exception。
+- 人工验收发现并修复 Windows 150% DPI 移动回归：反复使用 `BrowserWindow.setPosition()` 会让透明无边框窗口的 content size 在坐标换算中逐步增长，使 Pixi ResizeObserver 重新拟合并表现为角色持续放大、向屏幕顶端越界。移动现改为每帧显式保持 `480×520` content bounds；回归 smoke 连续移动 1 秒并断言 content size 不变，连续两次实测均保持 `480×520` logical / `720×780` backing pixels。
 - 当前阶段：最小桌宠行为闭环实现与自动验证完成，等待真实桌面窗口人工视觉验收。
 - 本轮明确未实现：Sit、Sleep、Special 自动触发、复杂随机行为、拖拽、鼠标穿透、多显示器、托盘、设置、皮肤/多角色 UI、AI/聊天/语音和自动更新。
 

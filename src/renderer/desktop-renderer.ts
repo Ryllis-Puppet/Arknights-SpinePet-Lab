@@ -198,7 +198,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     verifyBehavior: async () => {
       const initialState = state;
       dispatch("IDLE_TIMEOUT", 1);
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
       const moveState = state;
       const moveAnimation = pet.state.getCurrent(0)?.animation.name ?? "";
       dispatch("CLICK");
