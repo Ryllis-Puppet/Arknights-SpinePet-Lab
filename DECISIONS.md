@@ -1,8 +1,10 @@
 # Decisions
 
-## Electron + WebGL + Spine 3.8
+## Electron + PixiJS WebGL + @pixi-spine/runtime-3.8
 
-PRTS 当前生产播放器本身使用 WebGL Spine 3.8 runtime，并且参考模型包含 mesh、deform、constraint、clipping、draw-order 与混合模式等完整特性。采用 Electron 透明 `BrowserWindow` 和 Pixi Spine 3.8 可复用成熟 WebGL 渲染路径，同时直接获得 Windows 无边框透明窗口能力。Python 在当前机器不可用，也没有同等成熟的 Python Spine 3.8 runtime，因此不作为首选。
+阿米娅(医疗)的真实 `3.8.99` 二进制已由 `@pixi-spine/runtime-3.8@4.0.6` 成功解析，并在 PixiJS 7.4.3 WebGL 中完整执行 6 个动画、1,227 个渲染帧。该模型实际包含 weighted mesh、deform、clipping、draw-order、IK 和 transform constraint，且没有 two-color tint 或非 normal blend；因此当前基线采用 Electron 普通调试窗口 + PixiJS WebGL + 固定 3.8 runtime，而不自行实现 Spine parser/renderer。
+
+PRTS 本地纹理的物理像素尺寸小于 atlas 的声明坐标尺寸（阿米娅为 `448×448` 对 `672×672`，另外两个已缓存模型也有相同比例特征）。renderer 在构造 `TextureAtlas` 前把每页纹理规范化到 atlas 声明尺寸，否则 Pixi 会正确拒绝越界 region。这是资源坐标适配，不是隐藏、删除或预渲染异常部件。
 
 ## 页面元数据驱动，不猜文件名
 

@@ -11,11 +11,14 @@
     "build": "tsc -p tsconfig.main.json && vite build",
     "check": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "vitest run --config vitest.config.ts",
+    "test:player": "npm run build --silent && electron dist/main/main.js verify-player \"阿米娅(医疗)\"",
+    "verify": "npm test && npm run check && npm run build && npm run test:player",
     "spinepet": "npm run build --silent && electron dist/main/main.js",
     "start": "npm run spinepet -- run \"阿米娅(医疗)\""
   },
   "dependencies": {
     "@pixi-spine/all-3.8": "4.0.6",
+    "@pixi/unsafe-eval": "7.4.3",
     "electron": "44.5.1",
     "pixi.js": "7.4.3"
   },
@@ -29,4 +32,3 @@
     "node": ">=22"
   }
 }
-

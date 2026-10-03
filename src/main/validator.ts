@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseAtlasPages } from "./atlas.js";
 import { digestFile } from "./fetcher.js";
 import { readSpineVersion } from "./spine-binary.js";
@@ -51,6 +51,6 @@ export async function validateManifestFile(manifestPath: string): Promise<{
   errors: string[];
 }> {
   const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as CharacterManifest;
-  const errors = await validateManifest(manifest, join(manifestPath, ".."));
+  const errors = await validateManifest(manifest, dirname(manifestPath));
   return { manifest, errors };
 }

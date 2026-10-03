@@ -259,3 +259,44 @@ WebGL Canvas 必须以 alpha 上下文创建，并每帧以 `(0,0,0,0)` 清屏�
 7. 调试播放器必须枚举资源内动画，并使用 WebGL 渲染；Canvas 后端不得作为“全特性已验证”的证据。
 8. Electron 透明窗口在关闭 DevTools 的实际 Windows 环境验证 alpha、白边、DPI、鼠标交互；不要只靠截图或离屏渲染推断。
 
+## 7. 2026-10-04 调试播放器实证与最终选择
+
+本轮在现有 Electron + PixiJS 技术栈中对两条路线重新比较后，最终固定为：
+
+```text
+Electron 44 普通 BrowserWindow
+  → PixiJS 7.4.3 WebGL
+  → @pixi-spine/all-3.8 4.0.6
+  → @pixi-spine/runtime-3.8
+```
+
+`@pixi-spine/runtime-3.8` 是 PixiJS 社区维护的 Spine 3.8 runtime/renderer 集成，不是 Esoteric Software 当前官方 npm 包；其 3.8 runtime 源自官方 `spine-ts` 3.8 代码，并随包声明 `SEE SPINE-LICENSE`。选择它的依据不是新旧程度，而是：它与仓库既有 PixiJS 7 完整对接、明确区分 3.8 runtime，并已通过本项目真实 `3.8.99` 二进制和 WebGL 渲染验证。Spine 官方版本规则也要求导出数据的 major/minor 与 runtime 一致，因此不能用 4.x runtime 直接替代 3.8。[Spine 官方版本规则](https://en.esotericsoftware.com/spine-versioning) · [pixi-spine 版本兼容说明](https://github.com/pixijs-userland/spine/blob/master/README.md)
+
+阿米娅(医疗)默认/基建模型的实际解析结果：
+
+| 项目 | 结果 |
+|---|---:|
+| Spine version | 3.8.99 |
+| Texture pages | 1 |
+| Skins | 1 (`default`) |
+| Bones / slots | 259 / 116 |
+| Region attachments | 31 |
+| Mesh attachments | 83（其中 weighted 64） |
+| Clipping attachments | 2 |
+| IK / transform / path constraints | 8 / 18 / 0 |
+| Deform / draw-order timelines | 510 / 6 |
+| Two-color slots | 0 |
+| Blend modes | 116 个 slot 均为 normal |
+
+Skeleton 自动枚举出 6 个动画：`Default` (0s)、`Interact` (4s)、`Move` (3s)、`Relax` (4s)、`Sit` (4.6667s)、`Sleep` (4.6667s)。Node 侧 runtime 验证对每个动画执行完整周期并检查所有骨骼矩阵为有限值；Electron 侧使用真实纹理和 WebGL 对 6 个动画逐帧渲染共 1,227 帧，并逐帧检查 `gl.getError()`，结果为 0 runtime exception、0 WebGL error、无 parser/unsupported warning。
+
+### 7.1 PRTS atlas 与 PNG 尺寸适配
+
+真实缓存暴露了一个不能忽略的资源差异：阿米娅 atlas 声明 `672×672`，PNG 物理尺寸为 `448×448`；另外两份已验证角色包也呈现约 2/3 的 PNG/atlas 尺寸比例。直接交给 Pixi atlas loader 会因 region 坐标超出 BaseTexture 而失败，这解释了“资源校验通过但 renderer 不能加载”的差异。
+
+调试播放器以 atlas 的 page `size` 为坐标真值：先把每个 PNG 解码并规范化到对应 page 声明尺寸，再将得到的 BaseTexture 显式绑定给 `TextureAtlas`。之后 region、rotation、mesh UV、clipping 与 attachment switching 仍全部由成熟 runtime 执行；没有隐藏部件、删除动画或改用预渲染帧。
+
+### 7.2 当前兼容性边界
+
+本轮首要参考模型不使用 two-color tint 或非 normal blend，因此 Pixi 3.8 路线对该模型没有已知严重 unsupported feature。未来角色若实际包含 two-color tint、特殊 blend 或本模型未覆盖的 path constraint，必须重新做真实资产 WebGL 验证，不能从本轮结果外推。Runtime 及其衍生包仍受 Spine Runtimes License 约束，分发前必须按第 4 节确认许可。
+

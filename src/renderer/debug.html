@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' spine-asset:; connect-src 'self' spine-asset:; img-src 'self' spine-asset: blob:; script-src 'self'; style-src 'self'" />
+    <title>Spine 3.8 Debug Player</title>
+    <script type="module" src="/debug-renderer.ts"></script>
+  </head>
+  <body>
+    <main id="app">
+      <section id="stage" aria-label="Spine preview">
+        <div id="stage-error" hidden></div>
+      </section>
+      <aside id="debug">
+        <header>
+          <h1>Spine 3.8 Debug Player</h1>
+          <strong id="model-name">正在加载…</strong>
+        </header>
+        <section class="controls" aria-label="Playback controls">
+          <label>动画<select id="animations" aria-label="Animations"></select></label>
+          <div class="button-row">
+            <button id="play" type="button">暂停</button>
+            <button id="replay" type="button">重新播放</button>
+          </div>
+          <div class="inline-controls">
+            <label><input id="loop" type="checkbox" checked /> 循环</label>
+            <label>混合 <input id="mix" type="number" min="0" max="1" step="0.05" value="0.15" /></label>
+          </div>
+          <div id="playback-status">—</div>
+        </section>
+        <section>
+          <h2>Animations</h2>
+          <div id="animation-list"></div>
+        </section>
+        <section>
+          <h2>Runtime diagnostics</h2>
+          <pre id="log"></pre>
+        </section>
+      </aside>
+    </main>
+  </body>
+</html>

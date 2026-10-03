@@ -11,12 +11,16 @@ npm install
 npm run spinepet -- fetch "阿米娅(医疗)"
 npm run spinepet -- debug "阿米娅(医疗)"
 npm run spinepet -- run "阿米娅(医疗)"
+npm run test:player
 ```
 
 - `fetch`：解析角色页、下载默认皮肤的基建模型、生成 `manifest.json`。
 - `validate`：不访问网络，按 manifest 复核本地文件大小、SHA-256、atlas texture pages 与 Spine 版本。
 - `debug`：打开有边框调试播放器，可枚举并切换全部动画。
 - `run`：打开透明、无边框、置顶桌宠窗口；点击模型优先播放 `Interact`/`Touch`/`Special` 后回待机。
+- `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
+
+`debug` 只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 
 ## 数据与许可边界
 

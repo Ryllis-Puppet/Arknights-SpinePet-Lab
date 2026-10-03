@@ -1,8 +1,10 @@
 # Status
 
-- 已完成：从角色名打开 PRTS 角色页并读取页面提供的内部 ID；读取官方 `meta.json`；自动选择默认/基建模型；下载 `.skel`、`.atlas` 和 atlas 声明的全部 texture pages；生成 manifest；执行 SHA-256、文件大小、atlas 清单和 Spine 版本校验；按旧 manifest 验证并复用缓存，损坏缓存会定点重下。
-- 真实验证：阿米娅(医疗) `char_1037_amiya3`、塑心 `char_245_cello`、缄默德克萨斯 `char_1028_texas2` 均为默认/基建、3 个资源文件、Spine 3.8.99、`valid`；二次 fetch 均为 3/3 缓存命中；纯本地 validate 均通过。
-- 自动测试：4 个测试文件、5 个测试全部通过；严格 TypeScript 检查和生产构建通过。
-- Blocker：资源层无 blocker。当前机器的 Electron npm 下载器失败，开发环境使用从 Electron 官方 GitHub release 下载并经官方 SHA-256 清单验证的 ZIP 临时解阻；该操作未写入产品安装流程。
-- 下一步：进入独立 Spine 调试播放器，加载真实模型并枚举/逐一验证 animations。按当前范围要求，尚未继续透明窗口和桌宠行为。
+- 稳定资源基线保持不变：阿米娅(医疗) `char_1037_amiya3`、塑心 `char_245_cello`、缄默德克萨斯 `char_1028_texas2` 的默认/基建 Spine 3.8.99 本地包均已缓存并通过大小、SHA-256、atlas pages 与版本校验；本轮未修改 PRTS 获取管线。
+- Spine Debug Player 已完成：`debug` 直接读取本地 manifest，经受限 `spine-asset://model/` 协议向 renderer 提供 `.skel`、`.atlas` 与全部 texture pages；普通 Electron 窗口提供 animation 自动列表、duration、当前动画、loop、暂停、重播与 mixing 控制。
+- 阿米娅真实 runtime 结果：Spine `3.8.99`；1 个 skin；259 bones；116 slots；83 mesh（64 weighted）；31 region；2 clipping；8 IK；18 transform constraints；包含 deform 与 draw-order timeline；无 two-color tint；slot blend mode 均为 normal。
+- 自动枚举动画：`Default` 0.000s、`Interact` 4.000s、`Move` 3.000s、`Relax` 4.000s、`Sit` 4.667s、`Sleep` 4.667s。
+- 自动验证：5 个测试文件、6 个测试通过；每个动画在 3.8 runtime 中完整执行一轮；隐藏 Electron/WebGL 对全部 6 个动画渲染 1,227 帧，0 runtime exception、0 WebGL error；严格 TypeScript 检查和生产构建通过。
+- 兼容修复：PRTS PNG 的物理尺寸与 atlas 坐标尺寸不一致（阿米娅 `448×448` / `672×672`）；renderer 按 atlas page size 规范化纹理后再构造 atlas，所有 region 成功加载。
+- 当前阶段：已达到人工视觉验收节点。未继续透明窗口、桌宠移动、点击互动、自动状态机、多显示器、托盘或产品 UI。
 
