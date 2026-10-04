@@ -46,11 +46,13 @@ import {
   saveDesktopPosition,
 } from "./desktop-position-store.js";
 import { modelIdentityFromManifest } from "./model-descriptor.js";
+import { SingleDesktopSessionGuard } from "./desktop-session.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
 let activeAssetRoot = "";
 let assetProtocolInstalled = false;
+const desktopSessionGuard = new SingleDesktopSessionGuard();
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -867,9 +869,14 @@ async function openDesktopPreview(
   skin?: string,
   modelType?: ModelKind,
 ): Promise<void> {
+  const sessionLease = desktopSessionGuard.acquire();
+  let windowForCleanup: BrowserWindow | undefined;
+  try {
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
   const win = new BrowserWindow(desktopWindowOptions(preload));
+  windowForCleanup = win;
+  win.once("closed", sessionLease.release);
   const mousePassthrough = installDesktopMousePassthrough(win);
   win.once("closed", mousePassthrough.dispose);
   const displayWorkArea = screen.getPrimaryDisplay().workArea;
@@ -1421,6 +1428,11 @@ async function openDesktopPreview(
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
   win.destroy();
   app.quit();
+  } catch (error) {
+    if (windowForCleanup && !windowForCleanup.isDestroyed()) windowForCleanup.destroy();
+    sessionLease.release();
+    throw error;
+  }
 }
 
 async function main(): Promise<void> {
