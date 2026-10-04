@@ -52,7 +52,7 @@ import {
   saveDesktopPosition,
 } from "./desktop-position-store.js";
 import { modelIdentityFromManifest } from "./model-descriptor.js";
-import { SingleDesktopSessionGuard } from "./desktop-session.js";
+import { DesktopSession, SingleDesktopSessionGuard } from "./desktop-session.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -880,16 +880,16 @@ async function openDesktopPreview(
   skin?: string,
   modelType?: ModelKind,
 ): Promise<void> {
-  const sessionLease = desktopSessionGuard.acquire();
-  let windowForCleanup: BrowserWindow | undefined;
+  const session = new DesktopSession(
+    desktopSessionGuard,
+    (error) => console.error("[desktop] controller cleanup failed", error),
+  );
+  session.begin();
   try {
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
-  const win = new BrowserWindow(desktopWindowOptions(preload));
-  windowForCleanup = win;
-  win.once("closed", sessionLease.release);
-  const mousePassthrough = installDesktopMousePassthrough(win);
-  win.once("closed", mousePassthrough.dispose);
+  const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
+  const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
   const displayWorkArea = screen.getPrimaryDisplay().workArea;
   const placementArea = {
     x: displayWorkArea.x + 2,
@@ -921,12 +921,13 @@ async function openDesktopPreview(
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
-  const specialWindow = installDesktopSpecialWindow(win, mousePassthrough.refresh);
-  win.once("closed", specialWindow.dispose);
-  const scaleController = installDesktopScale(win, specialWindow);
-  win.once("closed", scaleController.dispose);
-  const disposeContextMenu = installDesktopContextMenu(win, () => scaleController.userScale);
-  win.once("closed", disposeContextMenu);
+  const specialWindow = session.install(() => (
+    installDesktopSpecialWindow(win, mousePassthrough.refresh)
+  ));
+  const scaleController = session.install(() => installDesktopScale(win, specialWindow));
+  session.installDisposer(
+    () => installDesktopContextMenu(win, () => scaleController.userScale),
+  );
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
   await win.loadFile(renderer, {
     query: {
@@ -963,14 +964,13 @@ async function openDesktopPreview(
   console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
   console.log(`[desktop] render bounds=${JSON.stringify(diagnostics.renderBounds)}; interaction bounds=${JSON.stringify(diagnostics.interactionBounds)}; window bounds=${JSON.stringify(diagnostics.windowBounds)}`);
   console.log(`[desktop] scale=${diagnostics.productionScale}*${diagnostics.userScale}=${diagnostics.effectiveScale}; Relax bottom=${diagnostics.relaxBottom.toFixed(3)}; Sit bottom=${diagnostics.sitBottom.toFixed(3)}; delta=${diagnostics.groundDelta.toFixed(3)}; Sit offset=${diagnostics.sitPoseOffsetY.toFixed(3)}px`);
-  const movement = installDesktopMovement(
+  const movement = session.install(() => installDesktopMovement(
     win,
     () => scaleController.userScale,
     () => mousePassthrough.interactionBounds,
     mousePassthrough.refresh,
-  );
-  win.once("closed", movement.dispose);
-  const disposeDrag = installDesktopDrag(
+  ));
+  session.installDisposer(() => installDesktopDrag(
     win,
     specialWindow,
     movement,
@@ -978,8 +978,7 @@ async function openDesktopPreview(
     verifyOnly
       ? undefined
       : (position) => saveDesktopPosition(positionFile, positionIdentity, position),
-  );
-  win.once("closed", disposeDrag);
+  ));
 
   if (!verifyOnly) {
     console.log("[desktop] size control: right-click the character, then choose 小（75%）/ 中（100%）/ 大（125%）");
@@ -1440,8 +1439,7 @@ async function openDesktopPreview(
   win.destroy();
   app.quit();
   } catch (error) {
-    if (windowForCleanup && !windowForCleanup.isDestroyed()) windowForCleanup.destroy();
-    sessionLease.release();
+    session.abort();
     throw error;
   }
 }

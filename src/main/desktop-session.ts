@@ -2,6 +2,16 @@ export interface DesktopSessionLease {
   release(): void;
 }
 
+export interface DesktopSessionWindow {
+  once(event: "closed", listener: () => void): unknown;
+  isDestroyed(): boolean;
+  destroy(): void;
+}
+
+export interface DesktopSessionController {
+  dispose(): void;
+}
+
 export class SingleDesktopSessionGuard {
   #activeToken: symbol | undefined;
 
@@ -23,5 +33,81 @@ export class SingleDesktopSessionGuard {
         if (this.#activeToken === token) this.#activeToken = undefined;
       },
     };
+  }
+}
+
+export class DesktopSession {
+  #lease: DesktopSessionLease | undefined;
+  #window: DesktopSessionWindow | undefined;
+  #disposers: Array<() => void> = [];
+  #disposed = true;
+
+  constructor(
+    private readonly guard: SingleDesktopSessionGuard,
+    private readonly reportCleanupError: (error: unknown) => void = () => undefined,
+  ) {}
+
+  begin(): void {
+    if (this.#lease) throw new Error("Desktop session has already started");
+    this.#lease = this.guard.acquire();
+    this.#disposed = false;
+  }
+
+  start<TWindow extends DesktopSessionWindow>(createWindow: () => TWindow): TWindow {
+    if (this.#window) throw new Error("Desktop session window has already started");
+    if (!this.#lease) this.begin();
+    try {
+      const win = createWindow();
+      this.#window = win;
+      win.once("closed", () => this.dispose());
+      return win;
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  install<TController extends DesktopSessionController>(
+    createController: () => TController,
+  ): TController {
+    this.assertActive();
+    const controller = createController();
+    this.#disposers.push(() => controller.dispose());
+    return controller;
+  }
+
+  installDisposer(createDisposer: () => () => void): () => void {
+    this.assertActive();
+    const dispose = createDisposer();
+    this.#disposers.push(dispose);
+    return dispose;
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    for (const dispose of this.#disposers.reverse()) {
+      try {
+        dispose();
+      } catch (error) {
+        this.reportCleanupError(error);
+      }
+    }
+    this.#disposers = [];
+    this.#window = undefined;
+    this.#lease?.release();
+    this.#lease = undefined;
+  }
+
+  abort(): void {
+    const win = this.#window;
+    if (win && !win.isDestroyed()) win.destroy();
+    this.dispose();
+  }
+
+  private assertActive(): void {
+    if (this.#disposed || !this.#lease) {
+      throw new Error("Desktop session is not active");
+    }
   }
 }

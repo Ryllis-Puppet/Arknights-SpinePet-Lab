@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { SingleDesktopSessionGuard } from "../src/main/desktop-session.js";
+import {
+  DesktopSession,
+  SingleDesktopSessionGuard,
+} from "../src/main/desktop-session.js";
+
+class FakeWindow {
+  destroyed = false;
+  #closed: (() => void) | undefined;
+
+  once(event: "closed", listener: () => void): void {
+    if (event === "closed") this.#closed = listener;
+  }
+
+  isDestroyed(): boolean {
+    return this.destroyed;
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.#closed?.();
+  }
+}
 
 describe("single desktop session invariant", () => {
   it("allows one active desktop session", () => {
@@ -34,5 +56,84 @@ describe("single desktop session invariant", () => {
     oldLease.release();
 
     expect(() => guard.acquire()).toThrow(/already active/);
+  });
+});
+
+describe("desktop session lifecycle", () => {
+  it("can reserve the single-session lease before asynchronous preparation", () => {
+    const guard = new SingleDesktopSessionGuard();
+    const session = new DesktopSession(guard);
+
+    session.begin();
+
+    expect(guard.active).toBe(true);
+    expect(() => guard.acquire()).toThrow(/already active/);
+    session.dispose();
+  });
+
+  it("owns the window and releases the process lease when it closes", () => {
+    const guard = new SingleDesktopSessionGuard();
+    const session = new DesktopSession(guard);
+    const win = session.start(() => new FakeWindow());
+
+    expect(guard.active).toBe(true);
+    win.destroy();
+    expect(guard.active).toBe(false);
+  });
+
+  it("disposes installed controllers in reverse order exactly once", () => {
+    const events: string[] = [];
+    const session = new DesktopSession(new SingleDesktopSessionGuard());
+    const win = session.start(() => new FakeWindow());
+    session.install(() => ({ dispose: () => events.push("mouse") }));
+    session.install(() => ({ dispose: () => events.push("scale") }));
+    session.installDisposer(() => () => events.push("drag"));
+
+    win.destroy();
+    session.dispose();
+
+    expect(events).toEqual(["drag", "scale", "mouse"]);
+  });
+
+  it("rolls back the lease when window creation fails", () => {
+    const guard = new SingleDesktopSessionGuard();
+    const session = new DesktopSession(guard);
+
+    expect(() => session.start(() => {
+      throw new Error("create failed");
+    })).toThrow("create failed");
+    expect(guard.active).toBe(false);
+  });
+
+  it("aborts an initialized session without leaking controllers or the lease", () => {
+    const events: string[] = [];
+    const guard = new SingleDesktopSessionGuard();
+    const session = new DesktopSession(guard);
+    const win = session.start(() => new FakeWindow());
+    session.install(() => ({ dispose: () => events.push("controller") }));
+
+    session.abort();
+
+    expect(win.destroyed).toBe(true);
+    expect(events).toEqual(["controller"]);
+    expect(guard.active).toBe(false);
+  });
+
+  it("reports cleanup failures and continues releasing older controllers", () => {
+    const events: string[] = [];
+    const failures: unknown[] = [];
+    const session = new DesktopSession(
+      new SingleDesktopSessionGuard(),
+      (error) => failures.push(error),
+    );
+    const win = session.start(() => new FakeWindow());
+    session.install(() => ({ dispose: () => events.push("oldest") }));
+    session.install(() => ({ dispose: () => { throw new Error("cleanup failed"); } }));
+
+    win.destroy();
+
+    expect(events).toEqual(["oldest"]);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toEqual(expect.objectContaining({ message: "cleanup failed" }));
   });
 });
