@@ -89,3 +89,13 @@ main process 是 committed `userScale` 的唯一 owner；menu checked state、Mo
 ## 测试分层与真实素材边界
 
 普通 Vitest suite 不读取 Git ignored PRTS 素材，必须能在干净 checkout 中运行。真实 skeleton/runtime 与 Electron/WebGL 验证属于 local acceptance；缺少 manifest 时明确 skip，并输出对应 `fetch` 命令，不把游戏素材加入 Git。完整 verify 同时保留阿米娅默认/Special 基线，并加入塑心「无我唯识」作为非阿米娅 desktop core smoke，不允许为该角色增加专用 production 分支。
+
+## 角色/皮肤切换使用完整 DesktopSession rebuild
+
+模型切换的稳定请求使用 `ModelSwitchRequest(characterId, skinId, modelId)`；角色名、皮肤名和模型类型只用于查找与 UI。用户输入中文角色名后，先由既有 PRTS resolver 得到真实 Character/Skin/Model descriptor，再生成稳定请求。皮肤菜单直接枚举该 descriptor 的真实 skins，每个 skin 第一版只选择 meta 明确的基建/default model。
+
+切换是 prepare/commit 两阶段事务。prepare 在旧 session 继续存活时复用既有 PRTS 下载、逐文件缓存校验、atlas pages、SHA-256、manifest 与 Spine runtime validation；任何失败都恢复旧 renderer 的自动调度。commit 只在新包完整有效后发生：保存旧 identity 的 normal content position，销毁旧 `DesktopSession`，更新 asset root，创建并验证新 session。若新 session boot 失败，立即用保留的旧 validated package 重建。`SingleDesktopSessionGuard` 在销毁和创建之间继续保证最多一个 active desktop pet session，不引入多 session IPC bus，也不在同一个 renderer/Pixi app 中替换 skeleton。
+
+main process 的同一个 `CommittedUserScale` 实例跨 session rebuild 复用；新 renderer 启动时从它同步 75%/100%/125% 当前档位。位置继续严格按 schema v2 `ModelIdentity` 分离并在新 renderer 提供 Interaction Bounds 后 clamp。capabilities、Render/Interaction/Special bounds、Sit correction 和 movement geometry 均由新 skeleton/session 重新计算，旧模型几何不跨 session 复用。
+
+切换开始前 renderer 原子检查 gesture 与行为状态：Drag、Interact、Special 直接拒绝；Relax/Move/Sit/Sleep 清除新的自动行为 timer 并停止窗口 Move。准备失败会恢复调度；成功销毁窗口后，旧 completion、drag callback 和 IPC listener 随 session dispose 失效。此规则刻意不设计动画中断或 pending-switch 系统。

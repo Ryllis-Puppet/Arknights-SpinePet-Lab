@@ -25,4 +25,15 @@ describe("skin/model CLI selection", () => {
       skin: "无我唯识",
     });
   });
+
+  it("parses a generic switch acceptance sequence", () => {
+    expect(parseCliOptions([
+      "verify-switch",
+      "initial",
+      "--sequence",
+      "second/skin-a|third/skin-b",
+    ])).toMatchObject({
+      switchSequence: "second/skin-a|third/skin-b",
+    });
+  });
 });

@@ -69,3 +69,12 @@
 - 测试已分层：普通 `npm test` 为 16 files / 105 tests，不依赖 Git ignored 游戏素材；真实素材 runtime 与 Electron smoke 位于 local acceptance 层，素材缺失时显式 skip 并打印 fetch 命令。新增塑心「无我唯识」基建真实 desktop smoke，覆盖 7 个动画、Interaction Bounds、三档 scale、Move/drag、Special 动态窗口与 150% DPI。
 - 收敛后的完整 `npm run verify` 已通过：unit、strict TypeScript、production build、2 项 runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop，以及塑心非阿米娅 desktop smoke 全部成功；未升级 Spine/Pixi/Electron，未加入新产品功能。
 
+## Single-session Model Switch
+
+- 右键菜单已扩展为“角色 / 皮肤 / 尺寸 / 退出”。“更换角色…”使用极简输入窗口接受任意 PRTS 中文角色名；皮肤列表来自当前角色实时 meta，没有硬编码产品 catalog，skin 内默认使用 meta 的基建/default model。
+- `ModelSwitchRequest` 使用稳定 `characterId + skinId + modelId`。prepare 阶段保持旧桌宠存活，复用现有 PRTS resolve/download/cache/SHA-256/atlas/runtime validation；成功后才 dispose 旧 `DesktopSession` 并创建新 session。新 session boot 失败会重建旧 validated package。
+- Special、Interact、Drag 期间明确拒绝切换；Relax/Move/Sit/Sleep 允许。prepare 期间暂停新的自动 behavior 和窗口 Move，失败后恢复；没有 renderer hot swap、复杂中断、pending switch、多窗口或多 session bus。
+- committed `userScale` 由同一个 main-process owner 跨 session 保留。位置继续按 ModelIdentity schema v2 分离；新模型的 capabilities、Interaction/Render/Special bounds、Sit correction 与 movement geometry 全部由新 skeleton/session 重算。
+- 普通 suite 新增 `desktop-switch.test.ts`，覆盖稳定请求、prepare failure 保活、prepare 成功后 dispose、single-session commit 顺序、并发串行、Drag/Interact/Special 拒绝、activation rollback 与 scale 保留。当前普通回归为 17 files / 116 tests。
+- 新增真实 `verify-switch` acceptance：阿米娅(医疗)默认 → 塑心「无我唯识」→ 阿米娅默认 → 缄默德克萨斯默认 → 阿米娅「寰宇独奏」全部完成 session rebuild；每次保持 125% committed scale，并验证无 Special/有 Special capability 随新 skeleton 刷新。产品路径没有角色专用 runtime 分支；角色名只存在于 acceptance sequence。
+

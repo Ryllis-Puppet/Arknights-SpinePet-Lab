@@ -31,7 +31,14 @@ describe("committed desktop user scale owner", () => {
     const owner = new CommittedUserScale();
     owner.request({ userScale: 1.25 }, true);
 
-    const submenu = desktopContextMenuTemplate(owner.current, () => {})[0]?.submenu;
+    const submenu = desktopContextMenuTemplate({
+      currentScale: owner.current,
+      switchAllowed: true,
+      skins: [],
+      onChangeCharacter: () => {},
+      onSelectScale: () => {},
+      onExit: () => {},
+    })[2]?.submenu;
 
     expect(Array.isArray(submenu) && submenu.find((item) => item.checked)?.label)
       .toBe("大（125%）");

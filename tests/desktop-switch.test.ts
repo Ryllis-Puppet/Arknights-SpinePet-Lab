@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  DesktopModelSwitchTransaction,
+  type ModelSwitchRequest,
+  type SwitchableDesktopSession,
+} from "../src/main/desktop-switch.js";
+import { CommittedUserScale } from "../src/main/desktop-scale.js";
+
+interface Prepared {
+  id: string;
+}
+
+const request: ModelSwitchRequest = {
+  characterId: "char_245_cello",
+  skinId: "char_245_cello@epoque#12",
+  modelId: "char_245_cello@epoque#12/基建",
+  characterName: "塑心",
+  skinName: "无我唯识",
+  modelType: "基建",
+};
+
+function fakeSession(
+  prepared: Prepared,
+  events: string[],
+  readiness: Awaited<ReturnType<SwitchableDesktopSession<Prepared>["beginSwitch"]>> = {
+    allowed: true,
+  },
+): SwitchableDesktopSession<Prepared> {
+  return {
+    prepared,
+    beginSwitch: async () => {
+      events.push(`pause:${prepared.id}`);
+      return readiness;
+    },
+    cancelSwitch: async () => {
+      events.push(`resume:${prepared.id}`);
+    },
+    savePosition: async () => {
+      events.push(`save:${prepared.id}`);
+    },
+    dispose: () => {
+      events.push(`dispose:${prepared.id}`);
+    },
+  };
+}
+
+describe("desktop model switch transaction", () => {
+  it("uses stable model identity in switch requests", () => {
+    expect(request).toMatchObject({
+      characterId: "char_245_cello",
+      skinId: "char_245_cello@epoque#12",
+      modelId: "char_245_cello@epoque#12/基建",
+    });
+    expect(request.characterName).toBe("塑心");
+  });
+
+  it("keeps the old session alive when preparation fails", async () => {
+    const events: string[] = [];
+    const initial = fakeSession({ id: "amiya" }, events);
+    const transaction = new DesktopModelSwitchTransaction(
+      initial,
+      async () => {
+        events.push("prepare");
+        throw new Error("download failed");
+      },
+      async (prepared) => fakeSession(prepared, events),
+    );
+
+    await expect(transaction.switch(request)).resolves.toMatchObject({
+      switched: false,
+      reason: "prepare-failed",
+    });
+    expect(events).toEqual(["pause:amiya", "save:amiya", "prepare", "resume:amiya"]);
+    expect(transaction.current).toBe(initial);
+  });
+
+  it("disposes the old session only after preparation succeeds", async () => {
+    const events: string[] = [];
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      async () => {
+        events.push("prepare:cello");
+        return { id: "cello" };
+      },
+      async (prepared) => {
+        events.push(`activate:${prepared.id}`);
+        return fakeSession(prepared, events);
+      },
+    );
+
+    await expect(transaction.switch(request)).resolves.toEqual({ switched: true });
+    expect(events).toEqual([
+      "pause:amiya",
+      "save:amiya",
+      "prepare:cello",
+      "dispose:amiya",
+      "activate:cello",
+    ]);
+    expect(transaction.current.prepared.id).toBe("cello");
+  });
+
+  it.each([
+    ["drag-active"],
+    ["interact-active"],
+    ["special-active"],
+  ] as const)("rejects %s without preparing", async (reason) => {
+    const events: string[] = [];
+    const prepare = vi.fn(async () => ({ id: "cello" }));
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events, { allowed: false, reason }),
+      prepare,
+      async (prepared) => fakeSession(prepared, events),
+    );
+
+    await expect(transaction.switch(request)).resolves.toEqual({ switched: false, reason });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(events).toEqual(["pause:amiya"]);
+  });
+
+  it("restores the old prepared model if new-session activation fails", async () => {
+    const events: string[] = [];
+    let activeSessions = 1;
+    let maxActiveSessions = 1;
+    const initial = fakeSession({ id: "amiya" }, events);
+    initial.dispose = () => {
+      events.push("dispose:amiya");
+      activeSessions--;
+    };
+    const transaction = new DesktopModelSwitchTransaction(
+      initial,
+      async () => ({ id: "cello" }),
+      async (prepared) => {
+        events.push(`activate:${prepared.id}`);
+        if (prepared.id === "cello") throw new Error("renderer boot failed");
+        activeSessions++;
+        maxActiveSessions = Math.max(maxActiveSessions, activeSessions);
+        return fakeSession(prepared, events);
+      },
+    );
+
+    await expect(transaction.switch(request)).resolves.toMatchObject({
+      switched: false,
+      reason: "activation-failed",
+    });
+    expect(transaction.current.prepared.id).toBe("amiya");
+    expect(maxActiveSessions).toBe(1);
+    expect(activeSessions).toBe(1);
+  });
+
+  it("serializes concurrent requests", async () => {
+    const events: string[] = [];
+    let finishPrepare!: (value: Prepared) => void;
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      () => new Promise((resolve) => { finishPrepare = resolve; }),
+      async (prepared) => fakeSession(prepared, events),
+    );
+
+    const first = transaction.switch(request);
+    await Promise.resolve();
+    await expect(transaction.switch(request)).resolves.toEqual({ switched: false, reason: "busy" });
+    finishPrepare({ id: "cello" });
+    await expect(first).resolves.toEqual({ switched: true });
+  });
+
+  it("keeps one committed userScale owner across rebuilt sessions", async () => {
+    const events: string[] = [];
+    const scale = new CommittedUserScale();
+    scale.request({ userScale: 1.25 }, true);
+    const activatedScales: number[] = [];
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      async () => ({ id: "cello" }),
+      async (prepared) => {
+        activatedScales.push(scale.current);
+        return fakeSession(prepared, events);
+      },
+    );
+
+    await transaction.switch(request);
+
+    expect(activatedScales).toEqual([1.25]);
+    expect(scale.current).toBe(1.25);
+  });
+});

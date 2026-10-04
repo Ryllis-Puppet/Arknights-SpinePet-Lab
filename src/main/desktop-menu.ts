@@ -7,17 +7,55 @@ export const DESKTOP_SIZE_OPTIONS = [
   { label: "大（125%）", userScale: 1.25 },
 ] as const satisfies ReadonlyArray<{ label: string; userScale: UserScale }>;
 
+export interface DesktopSkinMenuItem {
+  id: string;
+  label: string;
+  checked: boolean;
+  onSelect(): void;
+}
+
+export interface DesktopContextMenuOptions {
+  currentScale: UserScale;
+  switchAllowed: boolean;
+  skins: readonly DesktopSkinMenuItem[];
+  onChangeCharacter(): void;
+  onSelectScale(userScale: UserScale): void;
+  onExit(): void;
+}
+
 export function desktopContextMenuTemplate(
-  currentScale: UserScale,
-  onSelectScale: (userScale: UserScale) => void,
+  options: DesktopContextMenuOptions,
 ): MenuItemConstructorOptions[] {
-  return [{
-    label: "尺寸",
-    submenu: DESKTOP_SIZE_OPTIONS.map((option) => ({
-      label: option.label,
+  const skinSubmenu: MenuItemConstructorOptions[] = options.skins.length
+    ? options.skins.map((skin) => ({
+      id: skin.id,
+      label: skin.label,
       type: "radio" as const,
-      checked: option.userScale === currentScale,
-      click: () => onSelectScale(option.userScale),
-    })),
-  }];
+      checked: skin.checked,
+      enabled: options.switchAllowed && !skin.checked,
+      click: skin.onSelect,
+    }))
+    : [{ label: "正在获取可用皮肤…", enabled: false }];
+  return [
+    {
+      label: "角色",
+      submenu: [{
+        label: "更换角色…",
+        enabled: options.switchAllowed,
+        click: options.onChangeCharacter,
+      }],
+    },
+    { label: "皮肤", submenu: skinSubmenu },
+    {
+      label: "尺寸",
+      submenu: DESKTOP_SIZE_OPTIONS.map((option) => ({
+        label: option.label,
+        type: "radio" as const,
+        checked: option.userScale === options.currentScale,
+        click: () => options.onSelectScale(option.userScale),
+      })),
+    },
+    { type: "separator" },
+    { label: "退出", click: options.onExit },
+  ];
 }

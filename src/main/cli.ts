@@ -5,6 +5,7 @@ export interface CliOptions {
   characterName: string;
   skin?: string;
   modelType?: ModelKind;
+  switchSequence?: string;
 }
 
 export function parseCliOptions(args: string[]): CliOptions {
@@ -17,6 +18,7 @@ export function parseCliOptions(args: string[]): CliOptions {
     : "阿米娅(医疗)";
   let skin: string | undefined;
   let modelType: ModelKind | undefined;
+  let switchSequence: string | undefined;
   while (index < args.length) {
     const option = args[index++];
     const value = args[index++];
@@ -25,7 +27,14 @@ export function parseCliOptions(args: string[]): CliOptions {
     }
     if (option === "--skin") skin = value;
     else if (option === "--model" || option === "--model-type") modelType = value;
+    else if (option === "--sequence") switchSequence = value;
     else throw new Error(`未知选项 ${option}`);
   }
-  return { command, characterName, ...(skin ? { skin } : {}), ...(modelType ? { modelType } : {}) };
+  return {
+    command,
+    characterName,
+    ...(skin ? { skin } : {}),
+    ...(modelType ? { modelType } : {}),
+    ...(switchSequence ? { switchSequence } : {}),
+  };
 }

@@ -1,11 +1,11 @@
-import { app, BrowserWindow, ipcMain, Menu, net, protocol, screen } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen } from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 import { loadLocalCharacterPackage, localManifestPath } from "./local-package.js";
 import { characterPageUrl, parseCharacterPage } from "./prts.js";
-import { downloadCharacter, hydrateResolved } from "./package-manager.js";
+import { downloadCharacter, hydrateResolved, selectModel } from "./package-manager.js";
 import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "./runtime-validator.js";
 import { validateManifestFile } from "./validator.js";
 import {
@@ -38,8 +38,11 @@ import {
   type InteractionBounds,
   type Point,
 } from "./desktop-interaction.js";
-import type { ModelKind, ResolvedCharacter } from "./types.js";
-import { desktopContextMenuTemplate } from "./desktop-menu.js";
+import type { CharacterManifest, ModelKind, ResolvedCharacter } from "./types.js";
+import {
+  desktopContextMenuTemplate,
+  type DesktopSkinMenuItem,
+} from "./desktop-menu.js";
 import {
   DESKTOP_DRAG_THRESHOLD,
   DesktopWindowDragController,
@@ -53,9 +56,17 @@ import {
 } from "./desktop-position-store.js";
 import { modelIdentityFromManifest } from "./model-descriptor.js";
 import { DesktopSession, SingleDesktopSessionGuard } from "./desktop-session.js";
+import {
+  DesktopModelSwitchTransaction,
+  sameModelIdentity,
+  type ModelSwitchRequest,
+  type SwitchReadiness,
+  type SwitchableDesktopSession,
+} from "./desktop-switch.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
+let desktopSwitchInProgress = false;
 let activeAssetRoot = "";
 let assetProtocolInstalled = false;
 const desktopSessionGuard = new SingleDesktopSessionGuard();
@@ -436,6 +447,11 @@ interface DesktopMovementController {
   dispose(): void;
 }
 
+interface DesktopDragController {
+  readonly dragging: boolean;
+  dispose(): void;
+}
+
 function boundsInsideWindow(bounds: InteractionBounds, windowBounds: InteractionBounds): boolean {
   return bounds.width > 0
     && bounds.height > 0
@@ -616,9 +632,8 @@ function installDesktopSpecialWindow(
 function installDesktopScale(
   win: BrowserWindow,
   specialWindow: DesktopSpecialWindowController,
+  owner = new CommittedUserScale(),
 ): DesktopScaleController {
-  const owner = new CommittedUserScale();
-
   ipcMain.handle("desktop:set-user-scale", (event, value: unknown) => {
     if (event.sender !== win.webContents) throw new Error("Invalid desktop scale request");
     if (!value || typeof value !== "object" || !("userScale" in value)) {
@@ -680,13 +695,27 @@ function installDesktopScale(
 function installDesktopContextMenu(
   win: BrowserWindow,
   getUserScale: () => UserScale,
+  options: {
+    getSwitchAllowed?: () => Promise<boolean>;
+    getSkins?: () => DesktopSkinMenuItem[];
+    onChangeCharacter?: () => void;
+    onExit?: () => void;
+  } = {},
 ): () => void {
-  const onShowContextMenu = (event: Electron.IpcMainEvent): void => {
+  const onShowContextMenu = async (event: Electron.IpcMainEvent): Promise<void> => {
     if (event.sender !== win.webContents) return;
+    const switchAllowed = await options.getSwitchAllowed?.() ?? true;
+    if (win.isDestroyed()) return;
     const menu = Menu.buildFromTemplate(desktopContextMenuTemplate(
-      getUserScale(),
-      (userScale) => {
+      {
+        currentScale: getUserScale(),
+        switchAllowed,
+        skins: options.getSkins?.() ?? [],
+        onChangeCharacter: options.onChangeCharacter ?? (() => undefined),
+        onSelectScale: (userScale) => {
         if (!win.isDestroyed()) win.webContents.send("desktop:user-scale-selected", userScale);
+        },
+        onExit: options.onExit ?? (() => app.quit()),
       },
     ));
     menu.popup({ window: win });
@@ -779,7 +808,7 @@ function installDesktopDrag(
   movement: DesktopMovementController,
   mousePassthrough: DesktopMousePassthrough,
   savePosition?: (position: Point) => Promise<void>,
-): () => void {
+): DesktopDragController {
   const placementArea = (): Electron.Rectangle => {
     const workArea = screen.getPrimaryDisplay().workArea;
     return {
@@ -854,14 +883,19 @@ function installDesktopDrag(
   ipcMain.handle("desktop:update-drag", onUpdate);
   ipcMain.handle("desktop:end-drag", onEnd);
   ipcMain.handle("desktop:cancel-drag", onCancel);
-  return () => {
-    controller.cancel();
-    mousePassthrough.setDragging(false);
-    ipcMain.removeHandler("desktop:prepare-drag");
-    ipcMain.removeHandler("desktop:start-drag");
-    ipcMain.removeHandler("desktop:update-drag");
-    ipcMain.removeHandler("desktop:end-drag");
-    ipcMain.removeHandler("desktop:cancel-drag");
+  return {
+    get dragging() {
+      return controller.dragging;
+    },
+    dispose: () => {
+      controller.cancel();
+      mousePassthrough.setDragging(false);
+      ipcMain.removeHandler("desktop:prepare-drag");
+      ipcMain.removeHandler("desktop:start-drag");
+      ipcMain.removeHandler("desktop:update-drag");
+      ipcMain.removeHandler("desktop:end-drag");
+      ipcMain.removeHandler("desktop:cancel-drag");
+    },
   };
 }
 
@@ -874,12 +908,429 @@ function isDragPrepareRequest(value: unknown): value is {
   return isPoint(request.point) && isInteractionBounds(request.interactionBounds);
 }
 
+interface PreparedDesktopModel {
+  request: ModelSwitchRequest;
+  localPackage: Awaited<ReturnType<typeof loadLocalCharacterPackage>>;
+  diagnostics: RuntimeDiagnostics;
+}
+
+interface RendererSwitchPreparation {
+  accepted: boolean;
+  reason?: "drag-active" | "interact-active" | "special-active";
+}
+
+function switchRequestFromManifest(manifest: CharacterManifest): ModelSwitchRequest {
+  return {
+    ...modelIdentityFromManifest(manifest),
+    characterName: manifest.characterName,
+    skinName: manifest.skin,
+    modelType: manifest.modelType,
+  };
+}
+
+function switchRequestFromResolved(
+  resolved: ResolvedCharacter,
+  requestedSkin?: string,
+): ModelSwitchRequest {
+  const model = selectModel(resolved, requestedSkin);
+  return {
+    characterId: model.characterId,
+    skinId: model.skinId,
+    modelId: model.id,
+    characterName: model.characterName,
+    skinName: model.skinName,
+    modelType: model.modelType,
+  };
+}
+
+async function loadPreparedDesktopModel(
+  name: string,
+  skin?: string,
+  modelType?: ModelKind,
+): Promise<PreparedDesktopModel> {
+  const manifestPath = localManifestPath(
+    join(projectRoot, "assets", "characters"),
+    name,
+    skin,
+    modelType,
+  );
+  const localPackage = await loadLocalCharacterPackage(manifestPath);
+  const diagnostics = await inspectAndExerciseRuntime(
+    localPackage.manifest,
+    localPackage.modelDir,
+  );
+  printDiagnostics(localPackage.manifest.characterName, diagnostics);
+  return {
+    request: switchRequestFromManifest(localPackage.manifest),
+    localPackage,
+    diagnostics,
+  };
+}
+
+async function promptForCharacterName(parent: BrowserWindow): Promise<string | undefined> {
+  if (parent.isDestroyed()) return undefined;
+  const promptWindow = new BrowserWindow({
+    parent,
+    modal: true,
+    width: 390,
+    height: 190,
+    show: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    title: "更换角色",
+    backgroundColor: "#f5f5f5",
+    webPreferences: { contextIsolation: true, sandbox: true },
+  });
+  const html = `<!doctype html><meta charset="utf-8"><title>更换角色</title>
+    <style>body{font:14px system-ui;margin:24px;background:#f5f5f5;color:#202124}label{display:block;margin-bottom:8px}input{box-sizing:border-box;width:100%;padding:8px;border:1px solid #aaa;border-radius:4px}footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}button{padding:6px 18px}</style>
+    <form id="form"><label for="name">输入 PRTS 角色中文名</label><input id="name" autofocus placeholder="例如：塑心、阿米娅(医疗)、缄默德克萨斯"><footer><button id="cancel" type="button">取消</button><button type="submit">切换</button></footer></form>`;
+  await promptWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  const closed = new Promise<null>((resolveClosed) => promptWindow.once("closed", () => resolveClosed(null)));
+  const entered = promptWindow.webContents.executeJavaScript(`new Promise((resolve) => {
+    const form = document.getElementById('form');
+    const input = document.getElementById('name');
+    document.getElementById('cancel').addEventListener('click', () => resolve(null), { once: true });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      resolve(input.value.trim() || null);
+    }, { once: true });
+  })`, true).catch(() => null) as Promise<string | null>;
+  promptWindow.show();
+  const result = await Promise.race([entered, closed]);
+  if (!promptWindow.isDestroyed()) promptWindow.destroy();
+  return typeof result === "string" && result ? result : undefined;
+}
+
+async function showSwitchMessage(
+  parent: BrowserWindow | undefined,
+  title: string,
+  message: string,
+): Promise<void> {
+  const options = { type: "warning" as const, title, message, buttons: ["确定"] };
+  if (parent && !parent.isDestroyed()) await dialog.showMessageBox(parent, options);
+  else await dialog.showMessageBox(options);
+}
+
+async function openSwitchableDesktopPreview(
+  name: string,
+  skin?: string,
+  modelType?: ModelKind,
+  verificationSequence?: string,
+): Promise<void> {
+  const initial = await loadPreparedDesktopModel(name, skin, modelType);
+  const scaleOwner = new CommittedUserScale();
+  const catalogs = new Map<string, ResolvedCharacter>();
+  const assetsRoot = join(projectRoot, "assets", "characters");
+  const positionFile = join(app.getPath("userData"), "desktop-positions.json");
+  let transaction: DesktopModelSwitchTransaction<PreparedDesktopModel>;
+
+  const prepareSwitch = async (request: ModelSwitchRequest): Promise<PreparedDesktopModel> => {
+    const resolved = catalogs.get(request.characterId);
+    if (!resolved) throw new Error(`缺少角色 ${request.characterName} 的已解析 PRTS metadata`);
+    const result = await downloadCharacter(
+      resolved,
+      assetsRoot,
+      request.skinId,
+      request.modelType,
+    );
+    const identity = modelIdentityFromManifest(result.manifest);
+    if (!sameModelIdentity(identity, request)) {
+      throw new Error(`准备结果 identity 与切换请求不一致: ${JSON.stringify(identity)}`);
+    }
+    const localPackage = await loadLocalCharacterPackage(result.manifestPath);
+    const diagnostics = await inspectAndExerciseRuntime(localPackage.manifest, localPackage.modelDir);
+    if (diagnostics.warnings.length) {
+      console.warn(`[switch] runtime warnings: ${diagnostics.warnings.join("; ")}`);
+    }
+    return { request, localPackage, diagnostics };
+  };
+
+  const reportResult = async (
+    result: Awaited<ReturnType<DesktopModelSwitchTransaction<PreparedDesktopModel>["switch"]>>,
+  ): Promise<void> => {
+    if (result.switched) {
+      const current = transaction.current.prepared.request;
+      console.log(`[switch] committed ${current.characterName} / ${current.skinName} / ${current.modelType}`);
+      return;
+    }
+    const activeWindow = (transaction.current as ActiveDesktopRuntime).win;
+    const messages = {
+      busy: "另一个角色切换仍在进行中。",
+      "drag-active": "拖拽期间不能切换角色或皮肤。",
+      "interact-active": "互动动画播放期间不能切换，请稍后重试。",
+      "special-active": "Special 播放期间不能切换，请稍后重试。",
+      "prepare-failed": `新模型准备失败，当前桌宠保持运行。\n\n${String(result.error)}`,
+      "activation-failed": `新桌宠启动失败，已恢复原桌宠。\n\n${String(result.error)}`,
+    } as const;
+    console.error(`[switch] ${result.reason}`, result.error ?? "");
+    await showSwitchMessage(activeWindow, "切换未完成", messages[result.reason]);
+  };
+
+  const performSwitch = async (request: ModelSwitchRequest) => {
+    desktopSwitchInProgress = true;
+    try {
+      return await transaction.switch(request);
+    } finally {
+      desktopSwitchInProgress = false;
+    }
+  };
+
+  const resolveAndSwitch = async (
+    characterName: string,
+    requestedSkin?: string,
+  ): Promise<void> => {
+    let resolved: ResolvedCharacter;
+    try {
+      resolved = await discover(characterName);
+      catalogs.set(resolved.id, resolved);
+    } catch (error) {
+      await showSwitchMessage(
+        (transaction.current as ActiveDesktopRuntime).win,
+        "找不到角色",
+        `无法从 PRTS 解析“${characterName}”。当前桌宠保持运行。\n\n${String(error)}`,
+      );
+      return;
+    }
+    let request: ModelSwitchRequest;
+    try {
+      request = switchRequestFromResolved(resolved, requestedSkin);
+    } catch (error) {
+      await showSwitchMessage(
+        (transaction.current as ActiveDesktopRuntime).win,
+        "皮肤不可用",
+        `${String(error)}\n\n当前桌宠保持运行。`,
+      );
+      return;
+    }
+    if (sameModelIdentity(request, transaction.current.prepared.request)) return;
+    await reportResult(await performSwitch(request));
+  };
+
+  class ActiveDesktopRuntime implements SwitchableDesktopSession<PreparedDesktopModel> {
+    constructor(
+      readonly prepared: PreparedDesktopModel,
+      readonly session: DesktopSession,
+      readonly win: BrowserWindow,
+      private readonly drag: DesktopDragController,
+    ) {}
+
+    async beginSwitch(): Promise<SwitchReadiness> {
+      if (this.drag.dragging) return { allowed: false, reason: "drag-active" };
+      const response = await this.win.webContents.executeJavaScript(
+        "window.spineDesktop.setSwitchPreparing(true)",
+        true,
+      ) as RendererSwitchPreparation;
+      return response.accepted
+        ? { allowed: true }
+        : { allowed: false, reason: response.reason ?? "interact-active" };
+    }
+
+    async cancelSwitch(): Promise<void> {
+      if (this.win.isDestroyed()) return;
+      await this.win.webContents.executeJavaScript(
+        "window.spineDesktop.setSwitchPreparing(false)",
+        true,
+      );
+    }
+
+    async savePosition(): Promise<void> {
+      if (this.win.isDestroyed()) return;
+      const bounds = this.win.getContentBounds();
+      await saveDesktopPosition(positionFile, this.prepared.request, { x: bounds.x, y: bounds.y });
+    }
+
+    dispose(): void {
+      this.session.abort();
+    }
+  }
+
+  const activate = async (prepared: PreparedDesktopModel): Promise<ActiveDesktopRuntime> => {
+    installAssetProtocol(prepared.localPackage.modelDir);
+    const session = new DesktopSession(
+      desktopSessionGuard,
+      (error) => console.error("[desktop] controller cleanup failed", error),
+    );
+    session.begin();
+    try {
+      const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
+      const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
+      const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
+      const displayWorkArea = screen.getPrimaryDisplay().workArea;
+      const placementArea = {
+        x: displayWorkArea.x + 2,
+        y: displayWorkArea.y + 2,
+        width: Math.max(0, displayWorkArea.width - 4),
+        height: Math.max(0, displayWorkArea.height - 4),
+      };
+      const savedPosition = await loadDesktopPosition(
+        positionFile,
+        prepared.request,
+        {
+          characterName: prepared.request.characterName,
+          skinName: prepared.request.skinName,
+          modelName: prepared.request.modelType,
+        },
+      );
+      const initialPosition = restoreDesktopPosition(
+        savedPosition,
+        DESKTOP_WINDOW_GEOMETRY,
+        placementArea,
+      );
+      win.setContentBounds({ ...initialPosition, ...DESKTOP_WINDOW_GEOMETRY }, false);
+      win.setAlwaysOnTop(true);
+      win.setSkipTaskbar(true);
+      win.setMenuBarVisibility(false);
+      const specialWindow = session.install(() => (
+        installDesktopSpecialWindow(win, mousePassthrough.refresh)
+      ));
+      const scaleController = session.install(() => (
+        installDesktopScale(win, specialWindow, scaleOwner)
+      ));
+      const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
+      await win.loadFile(renderer, {
+        query: {
+          assetBase: "spine-asset://model/",
+          ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
+        },
+      });
+      const desktopDiagnostics = await win.webContents.executeJavaScript(
+        "window.spineDesktopReady",
+        true,
+      ) as DesktopDiagnostics;
+      if (desktopDiagnostics.runtimeErrors.length) {
+        throw new Error(`desktop renderer runtime errors:\n${desktopDiagnostics.runtimeErrors.join("\n")}`);
+      }
+      if (savedPosition) {
+        const restoredPosition = restoreDesktopPosition(
+          savedPosition,
+          DESKTOP_WINDOW_GEOMETRY,
+          placementArea,
+          desktopDiagnostics.interactionBounds,
+        );
+        const currentBounds = win.getContentBounds();
+        if (currentBounds.x !== restoredPosition.x || currentBounds.y !== restoredPosition.y) {
+          win.setContentBounds({ ...currentBounds, ...restoredPosition }, false);
+          mousePassthrough.refresh();
+        }
+      }
+      const movement = session.install(() => installDesktopMovement(
+        win,
+        () => scaleController.userScale,
+        () => mousePassthrough.interactionBounds,
+        mousePassthrough.refresh,
+      ));
+      const drag = session.install(() => installDesktopDrag(
+        win,
+        specialWindow,
+        movement,
+        mousePassthrough,
+        (position) => saveDesktopPosition(positionFile, prepared.request, position),
+      ));
+      const runtime = new ActiveDesktopRuntime(prepared, session, win, drag);
+      session.installDisposer(() => installDesktopContextMenu(
+        win,
+        () => scaleController.userScale,
+        {
+          getSwitchAllowed: async () => {
+            if (transaction?.switching || drag.dragging || win.isDestroyed()) return false;
+            const snapshot = await win.webContents.executeJavaScript(
+              "window.spineDesktop.getInteractionSnapshot()",
+              true,
+            ) as InteractionSnapshot;
+            return snapshot.state !== "SPECIAL" && snapshot.state !== "INTERACT";
+          },
+          getSkins: () => {
+            const resolved = catalogs.get(prepared.request.characterId);
+            if (!resolved) return [];
+            return resolved.skins.map((candidate) => ({
+              id: candidate.id,
+              label: candidate.name,
+              checked: candidate.id === prepared.request.skinId,
+              onSelect: () => { void resolveAndSwitch(resolved.name, candidate.id); },
+            }));
+          },
+          onChangeCharacter: () => {
+            void promptForCharacterName(win).then((characterName) => {
+              if (characterName) return resolveAndSwitch(characterName);
+              return undefined;
+            });
+          },
+          onExit: () => app.quit(),
+        },
+      ));
+      console.log(`[desktop] ${desktopDiagnostics.characterName} / ${desktopDiagnostics.skin} / ${desktopDiagnostics.modelType}; ${desktopDiagnostics.animation}; Spine ${desktopDiagnostics.spineVersion}`);
+      console.log(`[desktop] userScale=${scaleController.userScale}; identity=${JSON.stringify(prepared.request)}`);
+      quitWhenWindowsClose = true;
+      win.show();
+      return runtime;
+    } catch (error) {
+      session.abort();
+      throw error;
+    }
+  };
+
+  const initialRuntime = await activate(initial);
+  transaction = new DesktopModelSwitchTransaction(initialRuntime, prepareSwitch, activate);
+  console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 退出");
+  if (verificationSequence) {
+    scaleOwner.request({ userScale: 1.25 }, true);
+    const targets = verificationSequence.split("|").map((target) => {
+      const separator = target.lastIndexOf("/");
+      if (separator <= 0 || separator === target.length - 1) {
+        throw new Error(`invalid switch verification target: ${target}`);
+      }
+      return {
+        characterName: target.slice(0, separator),
+        skinName: target.slice(separator + 1),
+      };
+    });
+    const specialStatuses = new Set<string>();
+    const verifyTarget = async (characterName: string, skinName?: string): Promise<void> => {
+      const resolved = await discover(characterName);
+      catalogs.set(resolved.id, resolved);
+      const request = switchRequestFromResolved(resolved, skinName);
+      const result = await performSwitch(request);
+      if (!result.switched) {
+        throw new Error(`switch verification failed for ${characterName}/${skinName ?? "default"}: ${String(result.error ?? result.reason)}`);
+      }
+      if (!sameModelIdentity(transaction.current.prepared.request, request)) {
+        throw new Error("active desktop model identity did not match committed switch request");
+      }
+      if (scaleOwner.current !== 1.25) {
+        throw new Error(`committed userScale was lost during switch: ${scaleOwner.current}`);
+      }
+      const specialStatus = transaction.current.prepared.localPackage.manifest.capabilities
+        ?.special.status;
+      if (specialStatus) specialStatuses.add(specialStatus);
+    };
+    for (const target of targets) {
+      await verifyTarget(target.characterName, target.skinName);
+    }
+    if (!specialStatuses.has("unavailable") || !specialStatuses.has("available")) {
+      throw new Error(`switch verification must cover models without and with Special: ${[...specialStatuses].join(", ")}`);
+    }
+    console.log(`[verify-switch] ${initial.request.characterName}/${initial.request.skinName} -> ${targets.map((target) => `${target.characterName}/${target.skinName}`).join(" -> ")}`);
+    console.log("[verify-switch] stable identity / single session / 125% scale / capability refresh / rollback transaction passed");
+    transaction.current.dispose();
+    app.quit();
+    return;
+  }
+  void discover(initial.request.characterName)
+    .then((resolved) => catalogs.set(resolved.id, resolved))
+    .catch((error) => console.warn(`[desktop] initial skin discovery failed: ${String(error)}`));
+}
+
 async function openDesktopPreview(
   name: string,
   verifyOnly: boolean,
   skin?: string,
   modelType?: ModelKind,
 ): Promise<void> {
+  if (!verifyOnly) {
+    await openSwitchableDesktopPreview(name, skin, modelType);
+    return;
+  }
   const session = new DesktopSession(
     desktopSessionGuard,
     (error) => console.error("[desktop] controller cleanup failed", error),
@@ -970,7 +1421,7 @@ async function openDesktopPreview(
     () => mousePassthrough.interactionBounds,
     mousePassthrough.refresh,
   ));
-  session.installDisposer(() => installDesktopDrag(
+  session.install(() => installDesktopDrag(
     win,
     specialWindow,
     movement,
@@ -1445,8 +1896,8 @@ async function openDesktopPreview(
 }
 
 async function main(): Promise<void> {
-  const { command, characterName: name, skin, modelType } = parseCliOptions(cliArgs());
-  if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop"].includes(command)) {
+  const { command, characterName: name, skin, modelType, switchSequence } = parseCliOptions(cliArgs());
+  if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop", "verify-switch"].includes(command)) {
     if (command === "validate") {
       const manifestPath = localManifestPath(
         join(projectRoot, "assets", "characters"),
@@ -1468,6 +1919,11 @@ async function main(): Promise<void> {
       await openDesktopPreview(name, command === "verify-desktop", skin, modelType);
       return;
     }
+    if (command === "verify-switch") {
+      if (!switchSequence) throw new Error("verify-switch requires --sequence <角色/皮肤|...>");
+      await openSwitchableDesktopPreview(name, skin, modelType, switchSequence);
+      return;
+    }
     if (command === "resolve") {
       await discover(name);
       app.quit();
@@ -1479,7 +1935,7 @@ async function main(): Promise<void> {
       return;
     }
   }
-  throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop> <角色名> [--skin <皮肤名>] [--model <模型类型>]`);
+  throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop|verify-switch> <角色名> [--skin <皮肤名>] [--model <模型类型>]`);
 }
 
 app.whenReady().then(main).catch((error) => {
@@ -1488,6 +1944,6 @@ app.whenReady().then(main).catch((error) => {
 });
 
 app.on("window-all-closed", () => {
-  if (quitWhenWindowsClose) app.quit();
+  if (quitWhenWindowsClose && !desktopSwitchInProgress) app.quit();
 });
 

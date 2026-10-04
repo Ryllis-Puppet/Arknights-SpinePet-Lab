@@ -234,6 +234,12 @@ interface InteractionSnapshot {
 }
 
 interface DesktopTestApi {
+  setSwitchPreparing(preparing: boolean): {
+    accepted: boolean;
+    reason?: "drag-active" | "interact-active" | "special-active";
+    state: PetState;
+    dragging: boolean;
+  };
   verifyBehavior(): Promise<DesktopBehaviorVerification>;
   setUserScale(userScale: number): Promise<UserScaleSnapshot>;
   selectUserScale(userScale: number): Promise<ScaleTransitionSnapshot>;
@@ -394,6 +400,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   let animationRevision = 0;
   let facing: MoveDirection = 1;
   let stateTimer: number | undefined;
+  let switchPreparing = false;
   let lastActivityAt = performance.now();
   let lastSpecialAt = performance.now();
   let poseOffsetY = 0;
@@ -473,6 +480,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const scheduleAutomaticBehavior = (): void => {
     clearStateTimer();
+    if (switchPreparing) return;
     if (state === "IDLE") {
       const ordinaryDelay = randomDuration(behaviorConfig.idleMinMs, behaviorConfig.idleMaxMs);
       const untilSit = Math.max(0, behaviorConfig.sitAfterMs - inactivityMs());
@@ -839,7 +847,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     void dragLifecycle.cancelGesture(reason).catch(recordRuntimeError);
   };
   const handleMouseDown = (event: MouseEvent): void => {
-    if (event.button !== 0 || state === "SPECIAL"
+    if (event.button !== 0 || switchPreparing || state === "SPECIAL"
       || !containsInteractionPoint(currentInteractionBounds(), clientPoint(event))) return;
     dragLifecycle.press(
       clientPoint(event),
@@ -892,6 +900,28 @@ async function boot(): Promise<DesktopDiagnostics> {
   app.ticker.add(() => advancePet(app.ticker.deltaMS / 1000));
 
   window.spineDesktop = {
+    setSwitchPreparing: (preparing) => {
+      const dragging = dragLifecycle.active || dragLifecycle.dragging;
+      if (preparing) {
+        if (dragging) return { accepted: false, reason: "drag-active", state, dragging };
+        if (state === "SPECIAL") {
+          return { accepted: false, reason: "special-active", state, dragging };
+        }
+        if (state === "INTERACT") {
+          return { accepted: false, reason: "interact-active", state, dragging };
+        }
+        switchPreparing = true;
+        clearStateTimer();
+        window.desktopPet.setMovement(0);
+        return { accepted: true, state, dragging };
+      }
+      if (switchPreparing) {
+        switchPreparing = false;
+        if (state === "MOVE") enterState("IDLE");
+        else scheduleAutomaticBehavior();
+      }
+      return { accepted: true, state, dragging };
+    },
     setUserScale,
     selectUserScale,
     getScaleSnapshot: scaleTransitionSnapshot,

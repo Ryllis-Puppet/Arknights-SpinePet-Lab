@@ -36,9 +36,13 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医疗)"
 ```
 
-桌面模式运行期间，在角色主体上点击鼠标右键，打开原生功能菜单，再从“尺寸”中选择“小（75%） / 中（100%） / 大（125%）”。人物倍率使用约 200ms 的平滑 ease-out 过渡；缩放不会重载角色、重置动画或重启窗口。透明区域继续穿透，鼠标滚轮不再承担尺寸控制。
+桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 退出”原生功能菜单。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
 
-尺寸只在当前进程内生效，重启恢复 100%。为保持 Special 动态扩窗事务原子性，Special 播放期间拒绝尺寸切换；Special 完成后立即恢复。
+角色或皮肤切换不会在现有 renderer 内热替换 skeleton。新模型先复用既有 PRTS download/cache/SHA-256/atlas/runtime validation 管线完成准备；成功后才销毁旧 `DesktopSession` 并创建新 session。准备失败时旧桌宠继续运行；新 session 启动失败时使用已验证的旧包重建回滚。任意时刻仍只允许一个 active desktop session。Special、Interact 或拖拽期间拒绝切换；其他状态会暂停新的自动行为直至准备成功或失败恢复。
+
+“尺寸”提供“小（75%） / 中（100%） / 大（125%）”。人物倍率使用约 200ms 的平滑 ease-out 过渡；同一个 main-process committed `userScale` 会跨 session rebuild 保留。缩放不会重载角色、重置动画或重启窗口。透明区域继续穿透，鼠标滚轮不再承担尺寸控制。
+
+尺寸只在当前进程内生效，重启恢复 100%。为保持 Special 动态扩窗事务原子性，Special 播放期间拒绝尺寸与模型切换；Special 完成后立即恢复。
 
 角色主体支持左键拖放：轻点并在 `6 logical px` 阈值内松开仍触发 `Interact`，超过阈值后进入拖拽且不会触发交互动画。拖拽会暂停自动 `Move`，保持当前 `productionScale × userScale` 与 ground/world anchor，松开后停在新位置并短暂保持 `Relax`，再恢复正常行为。边界以角色 Interaction Bounds 为准，固定 `600×650` 透明容器可以部分移出屏幕，因此角色能真正靠近 workArea 四边。最后位置按角色、皮肤和模型保存到 Electron 本地 userData；下次启动优先恢复，并按当前主显示器 `workArea` 自动夹回角色可见区域。第一版只处理主显示器；Special 播放期间禁止拖拽。
 
