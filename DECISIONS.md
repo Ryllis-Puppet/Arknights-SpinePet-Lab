@@ -67,3 +67,25 @@ Model descriptor 同时记录角色与皮肤身份、模型类型、meta 提供�
 候选拖拽按下时暂停自动 Move；正式拖拽期间 MousePassthroughController 临时保持窗口捕获，即使 cursor 到达 workArea 边缘也能可靠收到 mouseup。结束后立刻恢复 Interaction Bounds 命中驱动的 ignore/forward 状态，进入 Relax 并设置 1.5s idle cooldown，随后才继续普通自动行为。
 
 持久化记录 normal content origin，而不是可能含平台边框差异的 outer window bounds，也不保存 Special 扩窗几何。键由 character/skin/model 三元组组成，配置原子写入 Electron userData 下的 `desktop-positions.json`；启动时等待 renderer 提供 Relax Interaction Bounds，再按当前主显示器 workArea 重新夹取角色可见区域。verify 模式隔离真实用户配置。本阶段明确不做多显示器迁移。
+
+## 手势取消与状态 transition revision
+
+拖拽候选、正式拖拽和 IPC transaction 共享一个 renderer gesture lifecycle；所有异常出口调用同一 cancel 语义，同时结束 main prepared drag、mouse capture 和行为暂停。`mouseleave` 只在候选阶段取消，正式拖拽继续允许 cursor 到达屏幕边缘；blur、页面隐藏/销毁、丢失 mouseup 与 IPC reject 会强制取消。正常 click/drag 语义及 Interaction Bounds clamp 不变。
+
+每次实际行为状态进入都会推进 transition revision。animation completion、Move timer 和 Special async window transaction 在开始时捕获 revision，只允许当前 revision 的 callback 提交副作用。revision 是现有 FSM 的异步有效性令牌，不改变状态图、优先级、mix 或资源 animation timing。
+
+## Stable ModelIdentity 与 Position Store v2
+
+需要持久化的模型身份统一使用 manifest 的 `internalId + skinId + modelId`，类型名为 `ModelIdentity`；schema v1 manifest 缺少 skin/model ID 时，仅在兼容边界生成稳定 fallback。显示名继续用于 UI 和现有本地缓存路径，不再作为新位置记录的主键。
+
+`desktop-positions.json` schema v2 分开保存 stable-ID positions 与保留的 legacy display-name positions。读取顺序为 v2 stable key 优先；若只存在有效 v1 key，则使用旧位置并原子迁移到 v2，同时不删除旧 key。损坏或非有限记录安全回退。现有素材缓存目录不进行破坏性重命名；stable-ID 新目录与旧缓存双路径迁移留到独立资产管线阶段。
+
+## 单 DesktopSession 与 committed scale owner
+
+当前明确支持一个 Electron process 同时最多一个 active desktop pet session。`SingleDesktopSessionGuard` 在加载模型、写入进程级 asset root 和安装固定 IPC handler 前取得租约；重复创建直接失败。`DesktopSession` 只编排窗口 start/stop、controller 安装后的逆序 dispose、失败回滚和 cleanup error 上报，不吸收任何 movement、drag、Special geometry、scale 或 PRTS 算法。
+
+main process 是 committed `userScale` 的唯一 owner；menu checked state、Move speed、Special 拒绝和 renderer 请求均从同一值决策。renderer 只保留 `scaleTarget` 与 `displayUserScale`，main 接受后才改变目标；IPC 失败时重新读取 main snapshot 并回滚视觉目标。固定 `productionScale=0.5` 与 `effectiveScale=productionScale×userScale` 的数学定义仍由既有 scale module 提供。
+
+## 测试分层与真实素材边界
+
+普通 Vitest suite 不读取 Git ignored PRTS 素材，必须能在干净 checkout 中运行。真实 skeleton/runtime 与 Electron/WebGL 验证属于 local acceptance；缺少 manifest 时明确 skip，并输出对应 `fetch` 命令，不把游戏素材加入 Git。完整 verify 同时保留阿米娅默认/Special 基线，并加入塑心「无我唯识」作为非阿米娅 desktop core smoke，不允许为该角色增加专用 production 分支。

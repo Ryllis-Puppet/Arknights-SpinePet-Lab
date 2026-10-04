@@ -239,3 +239,51 @@ npm.cmd run verify
 
 第一次在受限沙箱执行 Vitest 时，esbuild 因无权读取配置解析所需的父目录而启动失败；同一条命令在允许的正常执行环境中完整通过。该失败属于审计执行环境限制，不是项目缺陷。
 
+## Debt Convergence v1 Resolution
+
+本轮遵循“抽取，不重写；显式化，不重新设计”，没有发现或修复 P0，没有改变已验收的视觉/交互语义，也没有升级 Spine、PixiJS 或 Electron。
+
+### P1-1 — partially resolved
+
+新增 `DesktopSession` 生命周期壳与显式 single-session guard。BrowserWindow 关闭、controller 逆序 dispose、启动失败回滚、租约释放和 cleanup error 上报不再由 `main.ts` 分散维护。PRTS、movement、drag、Special geometry、scale 算法和大型 verify driver 仍留在原模块；完整拆出 desktop runtime/acceptance driver 风险较高，留待独立阶段。`main.ts` 从基线约 1,407 行增至约 1,493 行，增长来自 typed scale/session 接入与保留 smoke driver，而非新增产品行为。
+
+### P1-2 — partially resolved
+
+为 renderer 增加统一 drag lifecycle/cancel 路径和 transition revision guard，解决本轮直接相关的异常交叉逻辑；没有完整拆分 behavior、scale、Special、pointer/drag session。`desktop-renderer.ts` 从基线约 1,408 行增至约 1,449 行。该文件仍是中高风险入口，后续只应按现有测试 seam 分阶段移动职责。
+
+### P1-3 — resolved
+
+main process 的 `CommittedUserScale` 成为唯一 committed owner；renderer 仅持有视觉 target/display 值。typed request/result、Special reject、IPC failure resync、menu state 和 reload snapshot 均有定向测试。现有 75%/100%/125%、Move speed、Interaction Bounds、Sit correction、Special Window Bounds 和 `productionScale=0.5` 均由完整 smoke 验证未变。
+
+### P1-4 — deferred
+
+本轮未重写或合并 Render / Window / Interaction Bounds 与 ground anchor，也未改变 placementArea/DPI/Special 事务。现有几何 smoke 继续通过；集中抽取 placement/anchor 和进一步统一 Special transaction 仍是后续独立工作。
+
+### P1-5 — resolved
+
+所有实际状态进入推进 transition revision；Move timer、Spine completion 与 Special async transaction 提交前校验捕获的 revision。旧 Interact、旧 Special、drag 后迟到 callback 与正常 completion 均有回归测试，现有 FSM 状态图和优先级未改。完整 renderer 职责拆分仍计入 P1-2，不影响此竞态项关闭。
+
+### P1-6 — resolved
+
+统一 gesture cancellation 已覆盖 threshold 前 mouseleave、drag 中 blur、visibility change/page teardown、lost mouseup，以及 prepare/start/update/end IPC reject。取消会成对清理 renderer/main drag 状态、mouse ownership 和行为暂停；后续 click、drag 与 Relax/Move 调度恢复有测试。合法拖到屏幕边缘仍由真实 Electron smoke 保持。
+
+### P1-7 — resolved for the current single-session product invariant
+
+在写入 `activeAssetRoot` 或注册 process-global IPC 前获取 session 租约；第二个 active desktop session fail fast，dispose 后可重建，旧租约不能释放新 session。没有引入多实例 IPC bus；真正的多窗口/多模型并存仍明确不支持，若产品需求改变必须重新设计 session-scoped asset/IPC routing。
+
+### P1-8 — partially resolved
+
+`ModelIdentity`、position schema v2、v1 display-key 无损迁移、同名不同 internal ID 隔离、损坏数据 fallback、测试分层和塑心非阿米娅真实 desktop smoke 均已完成。现有素材缓存目录继续使用兼容显示名路径，未做会使缓存失效的破坏性重命名；stable-ID package directory migration 明确 deferred。
+
+### 新增技术债
+
+未引入新的 P0/P1。新增的 local acceptance wrapper 复用构建产物中的 `localManifestPath`，没有复制路径编码规则。既有 P2（renderer teardown、旧入口、测试 hook、bundle warning、重复 build、日志系统与依赖版本）均保持原记录状态，本轮未顺带处理。
+
+### 收敛后验证
+
+- 普通 suite：16 files / 105 tests，且不依赖游戏素材。
+- Local runtime acceptance：1 file / 2 tests。
+- Electron acceptance：阿米娅默认 Debug Player、默认 desktop、寰宇独奏 Special desktop，以及塑心「无我唯识」非阿米娅 desktop 全部通过；两项 Special 均连续 10 次动态窗口往返无漂移，0 runtime errors。
+- TypeScript strict check 与 Vite production build 通过；约 608 kB chunk warning 是保留的 P2。
+- PRTS 素材继续由 `.gitignore` 排除，没有素材进入 Git。
+

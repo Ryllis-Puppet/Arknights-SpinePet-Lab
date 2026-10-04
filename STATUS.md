@@ -59,3 +59,13 @@
 - 自动回归现为 15 个测试文件、69 个测试；新增覆盖 click/drag threshold、drag 不产生 click、窗口 seam 更新与松开保持、透明容器越界而角色贴边、自动 Move 不拉回、位置保存/读取、损坏与越界恢复、三档 userScale、150% DPI logical delta、Interaction Bounds 及拖拽期间 mouse capture/结束后 passthrough。默认与真实 Special 隐藏 Electron smoke 均已通过三档真实窗口拖拽、Move→Drag→Relax cooldown、scale/content/DPI 不变、现有点击 Interact 与透明穿透，以及 Special 禁拖拽。
 - “拖拽 + 位置记忆 + 角色主体边界”阶段已完成人工验收并正式冻结：click/drag 固定使用 `6 logical px` threshold；drag 暂停自动 Move 且不触发 Interact；松开保持位置并进入短暂 idle cooldown；位置按 character/skin/model 保存和恢复；越界恢复、手动拖拽与自动 Move 统一以角色 Interaction Bounds 夹取到主显示器 workArea，禁止再以整个透明 BrowserWindow 作为角色边界；Special 期间禁止拖拽；75%/100%/125% 与 Windows 150% DPI 均通过。本阶段完成后停止，不继续开发其他功能。
 
+## Technical Debt Convergence v1
+
+- 拖拽异常生命周期已收口为统一 cancel：覆盖未过阈值离窗、blur、页面隐藏/teardown、丢失 mouseup，以及 prepare/start/update/end IPC reject；取消会同步清理 renderer/main 手势状态、mouse capture 和自动行为暂停，下一次 click/drag 与 Relax/Move 调度均可恢复。
+- 行为 transition 已增加 revision guard。旧 Interact animation completion、延迟 Special window promise/completion 与 drag 后到达的旧 callback 不再能修改新状态；既有 FSM 状态图、优先级、动画 timing 与视觉语义未改。
+- 持久化身份改为 `ModelIdentity(characterId, skinId, modelId)`；位置文件升级为 schema v2。启动优先读取 stable-ID key，未命中时兼容读取 schema v1 display-name key、原子写入 v2，并保留旧数据。现有本地素材目录仍兼容原显示名路径，破坏性的目录迁移明确 deferred。
+- 当前产品假设已显式化为“一个 Electron process 同时最多一个 active desktop session”。重复 session 会 fail fast；`DesktopSession` 统一持有窗口、controller 逆序清理、启动失败回滚与 cleanup error 上报，但不承载 movement/drag/Special/scale 算法。
+- committed `userScale` 现在只由 main process 拥有；renderer 只保留 `displayUserScale`/`scaleTarget` 等视觉过渡状态。typed request/result 支持 Special 拒绝、IPC failure resync 与 renderer reload 同步；`productionScale=0.5` 和三档视觉结果不变。
+- 测试已分层：普通 `npm test` 为 16 files / 105 tests，不依赖 Git ignored 游戏素材；真实素材 runtime 与 Electron smoke 位于 local acceptance 层，素材缺失时显式 skip 并打印 fetch 命令。新增塑心「无我唯识」基建真实 desktop smoke，覆盖 7 个动画、Interaction Bounds、三档 scale、Move/drag、Special 动态窗口与 150% DPI。
+- 收敛后的完整 `npm run verify` 已通过：unit、strict TypeScript、production build、2 项 runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop，以及塑心非阿米娅 desktop smoke 全部成功；未升级 Spine/Pixi/Electron，未加入新产品功能。
+
