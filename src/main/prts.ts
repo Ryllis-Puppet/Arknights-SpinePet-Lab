@@ -52,7 +52,8 @@ export function validateMeta(value: unknown): PrtsSpineMeta {
   for (const [skinName, models] of Object.entries(meta.skin)) {
     if (!models || typeof models !== "object") throw new Error(`皮肤 ${skinName} 无模型表`);
     for (const [kind, entry] of Object.entries(models)) {
-      if (!entry || typeof entry.file !== "string" || entry.file.includes("..")) {
+      if (!entry || typeof entry.file !== "string" || !entry.file || entry.file.includes("..")
+        || entry.file.startsWith("/") || entry.file.startsWith("\\")) {
         throw new Error(`皮肤 ${skinName}/${kind} 的 file 非法`);
       }
     }

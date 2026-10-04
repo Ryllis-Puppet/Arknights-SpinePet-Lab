@@ -1,0 +1,31 @@
+import type { ModelKind } from "./types.js";
+
+export interface CliOptions {
+  command: string;
+  characterName: string;
+  skin?: string;
+  modelType?: ModelKind;
+}
+
+export function parseCliOptions(args: string[]): CliOptions {
+  let index = 0;
+  const command = args[index] && !args[index]!.startsWith("--")
+    ? args[index++]!
+    : "desktop";
+  const characterName = args[index] && !args[index]!.startsWith("--")
+    ? args[index++]!
+    : "阿米娅(医疗)";
+  let skin: string | undefined;
+  let modelType: ModelKind | undefined;
+  while (index < args.length) {
+    const option = args[index++];
+    const value = args[index++];
+    if (!value || value.startsWith("--")) {
+      throw new Error(`选项 ${option} 缺少值`);
+    }
+    if (option === "--skin") skin = value;
+    else if (option === "--model" || option === "--model-type") modelType = value;
+    else throw new Error(`未知选项 ${option}`);
+  }
+  return { command, characterName, ...(skin ? { skin } : {}), ...(modelType ? { modelType } : {}) };
+}

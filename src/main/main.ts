@@ -15,6 +15,16 @@ import {
   initialDesktopPosition,
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
+import { parseCliOptions } from "./cli.js";
+import { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./pose-ground.js";
+import {
+  containsInteractionPoint,
+  MousePassthroughController,
+  screenPointToContent,
+  type InteractionBounds,
+  type Point,
+} from "./desktop-interaction.js";
+import type { ModelKind, ResolvedCharacter } from "./types.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -52,27 +62,47 @@ async function resolveViaPage(name: string): Promise<{ internalId: string; title
   }
 }
 
-async function prepare(name: string) {
+async function discover(name: string): Promise<ResolvedCharacter> {
+  const assetsRoot = join(projectRoot, "assets", "characters");
   console.log(`[resolve] PRTS 角色页: ${characterPageUrl(name)}`);
   const page = await resolveViaPage(name);
   console.log(`[resolve] ${page.title} -> ${page.internalId}`);
-  const resolved = await hydrateResolved(page.title, page.sourcePage, page.internalId);
-  const models = Object.entries(resolved.meta.skin).flatMap(([skin, entries]) =>
-    Object.keys(entries).map((kind) => `${skin}/${kind}`),
+  const resolved = await hydrateResolved(
+    page.title,
+    page.sourcePage,
+    page.internalId,
+    assetsRoot,
   );
-  console.log(`[resolve] 可用模型: ${models.join(", ")}`);
-  const result = await downloadCharacter(resolved, join(projectRoot, "assets", "characters"));
+  for (const skin of resolved.skins) {
+    console.log(`[resolve] skin ${skin.name} (${skin.id})`);
+    for (const model of skin.models) {
+      console.log(`  - ${model.modelType}: ${model.assetPath}`);
+    }
+  }
+  return resolved;
+}
+
+async function prepare(name: string, skin?: string, modelType?: ModelKind) {
+  const assetsRoot = join(projectRoot, "assets", "characters");
+  const resolved = await discover(name);
+  const result = await downloadCharacter(resolved, assetsRoot, skin, modelType);
   console.log(`[download] ${result.manifest.files.map((file) => file.file).join(", ")}`);
   console.log(`[cache] ${result.cacheHits}/${result.manifest.files.length} files reused`);
   console.log(`[validate] ${result.manifest.validation.status}; Spine ${result.manifest.spineVersion ?? "unknown"}`);
+  console.log(`[model] ${result.model.skinName}/${result.model.modelType}; ${result.model.assetPath}`);
+  console.log(`[capabilities] ${Object.entries(result.model.capabilities)
+    .map(([name, capability]) => `${name}=${capability.status}`)
+    .join(", ")}`);
   console.log(`[manifest] ${result.manifestPath}`);
   return result;
 }
 
-async function loadDebugPackage(name: string) {
+async function loadDebugPackage(name: string, skin?: string, modelType?: ModelKind) {
   const manifestPath = localManifestPath(
     join(projectRoot, "assets", "characters"),
     name,
+    skin,
+    modelType,
   );
   const localPackage = await loadLocalCharacterPackage(manifestPath);
   const diagnostics = await inspectAndExerciseRuntime(
@@ -122,8 +152,10 @@ function printDiagnostics(characterName: string, diagnostics: RuntimeDiagnostics
 async function openDebugPlayer(
   name: string,
   verifyOnly: boolean,
+  skin?: string,
+  modelType?: ModelKind,
 ): Promise<void> {
-  const localPackage = await loadDebugPackage(name);
+  const localPackage = await loadDebugPackage(name, skin, modelType);
   const win = new BrowserWindow({
     width: 1120,
     height: 760,
@@ -176,6 +208,8 @@ async function openDebugPlayer(
 
 interface DesktopDiagnostics {
   characterName: string;
+  skin: string;
+  modelType: string;
   animation: string;
   animations: string[];
   spineVersion: string;
@@ -186,7 +220,18 @@ interface DesktopDiagnostics {
   rendererResolution: number;
   logicalSize: { width: number; height: number };
   pixelSize: { width: number; height: number };
-  renderedBounds: { x: number; y: number; width: number; height: number };
+  relaxLocalBounds: InteractionBounds;
+  renderBounds: InteractionBounds;
+  windowBounds: InteractionBounds;
+  interactionBounds: InteractionBounds;
+  productionScale: number;
+  userScale: number;
+  effectiveScale: number;
+  groundY: number;
+  relaxBottom: number;
+  sitBottom: number;
+  groundDelta: number;
+  sitPoseOffsetY: number;
   safePadding: number;
   transparentSurfaces: boolean;
   runtimeErrors: string[];
@@ -204,6 +249,16 @@ interface DesktopBehaviorVerification {
   sitAnimation: string;
   sitLoop: boolean;
   sitCompletedState: string;
+  relaxBeforeSitBottom: number;
+  sitStartBottom: number;
+  sitEndBottom: number;
+  sitTransitionBottomMin: number;
+  sitTransitionBottomMax: number;
+  relaxAfterSitBottom: number;
+  relaxTransitionBottomMin: number;
+  relaxTransitionBottomMax: number;
+  initialScaleY: number;
+  sitScaleY: number;
   interactFromSitState: string;
   sleepState: string;
   sleepAnimation: string;
@@ -211,12 +266,125 @@ interface DesktopBehaviorVerification {
   interactFromSleepState: string;
   specialAvailable: boolean;
   specialSchedulerEvent: string | null;
+  specialState: string | null;
+  specialAnimation: string | null;
+  specialLoop: boolean | null;
+  specialDuration: number | null;
+  specialProtectedState: string | null;
+  specialCompletedState: string | null;
   completedState: string;
   completedAnimation: string;
+  interactionBounds: {
+    initial: InteractionBounds;
+    move: InteractionBounds;
+    sit: InteractionBounds;
+    sleep: InteractionBounds;
+    special: InteractionBounds | null;
+  };
   runtimeErrors: string[];
 }
 
-function installDesktopMovement(win: BrowserWindow): () => void {
+interface InteractionSnapshot {
+  state: string;
+  animation: string;
+  loop: boolean;
+  bounds: InteractionBounds;
+}
+
+interface DesktopMousePassthrough {
+  readonly ignoringMouse: boolean;
+  refresh(): void;
+  dispose(): void;
+}
+
+function boundsInsideWindow(bounds: InteractionBounds, windowBounds: InteractionBounds): boolean {
+  return bounds.width > 0
+    && bounds.height > 0
+    && bounds.x >= windowBounds.x - 1
+    && bounds.y >= windowBounds.y - 1
+    && bounds.x + bounds.width <= windowBounds.x + windowBounds.width + 1
+    && bounds.y + bounds.height <= windowBounds.y + windowBounds.height + 1;
+}
+
+function sameBounds(left: InteractionBounds, right: InteractionBounds, tolerance = 0.01): boolean {
+  return Math.abs(left.x - right.x) <= tolerance
+    && Math.abs(left.y - right.y) <= tolerance
+    && Math.abs(left.width - right.width) <= tolerance
+    && Math.abs(left.height - right.height) <= tolerance;
+}
+
+function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthrough {
+  const controller = new MousePassthroughController((ignore, forward) => {
+    if (win.isDestroyed()) return;
+    if (ignore) win.setIgnoreMouseEvents(true, { forward });
+    else win.setIgnoreMouseEvents(false);
+  });
+  let interactionBounds: InteractionBounds | undefined;
+  let pointerScreenPosition: Point | undefined;
+
+  const refresh = (): void => {
+    if (!interactionBounds || !pointerScreenPosition || win.isDestroyed()) {
+      controller.setInteractive(false);
+      return;
+    }
+    const contentBounds = win.getContentBounds();
+    controller.setInteractive(containsInteractionPoint(
+      interactionBounds,
+      screenPointToContent(pointerScreenPosition, contentBounds),
+    ));
+  };
+  const onInteractionBounds = (event: Electron.IpcMainEvent, value: unknown): void => {
+    if (event.sender !== win.webContents || !isInteractionBounds(value)) return;
+    interactionBounds = value;
+    refresh();
+  };
+  const onPointer = (event: Electron.IpcMainEvent, value: unknown): void => {
+    if (event.sender !== win.webContents || !isPoint(value)) return;
+    const contentBounds = win.getContentBounds();
+    pointerScreenPosition = {
+      x: contentBounds.x + value.x,
+      y: contentBounds.y + value.y,
+    };
+    refresh();
+  };
+  const onPointerCleared = (event: Electron.IpcMainEvent): void => {
+    if (event.sender !== win.webContents) return;
+    pointerScreenPosition = undefined;
+    refresh();
+  };
+  ipcMain.on("desktop:set-interaction-bounds", onInteractionBounds);
+  ipcMain.on("desktop:update-pointer", onPointer);
+  ipcMain.on("desktop:clear-pointer", onPointerCleared);
+
+  return {
+    get ignoringMouse() {
+      return controller.ignoringMouse;
+    },
+    refresh,
+    dispose: () => {
+      ipcMain.removeListener("desktop:set-interaction-bounds", onInteractionBounds);
+      ipcMain.removeListener("desktop:update-pointer", onPointer);
+      ipcMain.removeListener("desktop:clear-pointer", onPointerCleared);
+    },
+  };
+}
+
+function isPoint(value: unknown): value is Point {
+  if (!value || typeof value !== "object") return false;
+  const point = value as Partial<Point>;
+  return Number.isFinite(point.x) && Number.isFinite(point.y);
+}
+
+function isInteractionBounds(value: unknown): value is InteractionBounds {
+  if (!isPoint(value)) return false;
+  const bounds = value as Partial<InteractionBounds>;
+  return Number.isFinite(bounds.width)
+    && Number.isFinite(bounds.height)
+    && (bounds.width ?? 0) > 0
+    && (bounds.height ?? 0) > 0;
+}
+
+function installDesktopMovement(win: BrowserWindow, onWindowMoved?: () => void): () => void {
   let direction: MoveDirection | 0 = 0;
   const lockedWindowBounds = win.getBounds();
   const lockedContentBounds = win.getContentBounds();
@@ -278,6 +446,7 @@ function installDesktopMovement(win: BrowserWindow): () => void {
         width: lockedContentBounds.width,
         height: lockedContentBounds.height,
       }, false);
+      onWindowMoved?.();
     }
     if (step.reachedBoundary) stop(true);
   }, 16);
@@ -288,10 +457,17 @@ function installDesktopMovement(win: BrowserWindow): () => void {
   };
 }
 
-async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<void> {
-  const localPackage = await loadDebugPackage(name);
+async function openDesktopPreview(
+  name: string,
+  verifyOnly: boolean,
+  skin?: string,
+  modelType?: ModelKind,
+): Promise<void> {
+  const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
   const win = new BrowserWindow(desktopWindowOptions(preload));
+  const mousePassthrough = installDesktopMousePassthrough(win);
+  win.once("closed", mousePassthrough.dispose);
   const displayWorkArea = screen.getPrimaryDisplay().workArea;
   const placementArea = {
     x: displayWorkArea.x + 2,
@@ -325,11 +501,12 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   if (diagnostics.runtimeErrors.length) {
     throw new Error(`desktop renderer runtime errors:\n${diagnostics.runtimeErrors.join("\n")}`);
   }
-  console.log(`[desktop] ${diagnostics.characterName}; ${diagnostics.animation}; Spine ${diagnostics.spineVersion}`);
+  console.log(`[desktop] ${diagnostics.characterName} / ${diagnostics.skin} / ${diagnostics.modelType}; ${diagnostics.animation}; Spine ${diagnostics.spineVersion}`);
   console.log(`[desktop] ${diagnostics.logicalSize.width}x${diagnostics.logicalSize.height} logical; ${diagnostics.pixelSize.width}x${diagnostics.pixelSize.height} pixels; DPR ${diagnostics.devicePixelRatio}`);
   console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
-  console.log(`[desktop] bounds=${JSON.stringify(diagnostics.renderedBounds)}; padding=${diagnostics.safePadding}`);
-  const disposeMovement = installDesktopMovement(win);
+  console.log(`[desktop] render bounds=${JSON.stringify(diagnostics.renderBounds)}; interaction bounds=${JSON.stringify(diagnostics.interactionBounds)}; window bounds=${JSON.stringify(diagnostics.windowBounds)}`);
+  console.log(`[desktop] scale=${diagnostics.productionScale}*${diagnostics.userScale}=${diagnostics.effectiveScale}; Relax bottom=${diagnostics.relaxBottom.toFixed(3)}; Sit bottom=${diagnostics.sitBottom.toFixed(3)}; delta=${diagnostics.groundDelta.toFixed(3)}; Sit offset=${diagnostics.sitPoseOffsetY.toFixed(3)}px`);
+  const disposeMovement = installDesktopMovement(win, mousePassthrough.refresh);
   win.once("closed", disposeMovement);
 
   if (!verifyOnly) {
@@ -339,16 +516,30 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   }
 
   if (diagnostics.animation !== "Relax") throw new Error(`desktop default animation is ${diagnostics.animation}, expected Relax`);
+  if (!mousePassthrough.ignoringMouse) {
+    throw new Error("desktop window did not start with mouse events ignored");
+  }
   if (!diagnostics.webgl || !diagnostics.contextAlpha || !diagnostics.transparentSurfaces) {
     throw new Error(`desktop transparency prerequisites failed: ${JSON.stringify(diagnostics)}`);
   }
   if (diagnostics.rendererResolution !== diagnostics.devicePixelRatio) {
     throw new Error(`renderer resolution ${diagnostics.rendererResolution} does not match DPR ${diagnostics.devicePixelRatio}`);
   }
+  if (diagnostics.productionScale !== PRODUCTION_SCALE
+    || diagnostics.userScale !== DEFAULT_USER_SCALE
+    || diagnostics.effectiveScale !== PRODUCTION_SCALE * DEFAULT_USER_SCALE
+    || Math.abs(diagnostics.sitPoseOffsetY + diagnostics.groundDelta * diagnostics.effectiveScale) > 1e-6) {
+    throw new Error(`desktop scale/pose correction mismatch: ${JSON.stringify(diagnostics)}`);
+  }
   if (!win.isAlwaysOnTop()) throw new Error("desktop window is not always on top");
   const contentBounds = win.getContentBounds();
   if (contentBounds.width !== diagnostics.logicalSize.width || contentBounds.height !== diagnostics.logicalSize.height) {
     throw new Error(`window/content geometry mismatch: ${JSON.stringify(contentBounds)} vs ${JSON.stringify(diagnostics.logicalSize)}`);
+  }
+  if (!boundsInsideWindow(diagnostics.interactionBounds, diagnostics.windowBounds)
+    || diagnostics.interactionBounds.width * diagnostics.interactionBounds.height
+      >= diagnostics.windowBounds.width * diagnostics.windowBounds.height * 0.75) {
+    throw new Error(`desktop interaction bounds are not a bounded character region: ${JSON.stringify(diagnostics)}`);
   }
   const beforeMove = win.getBounds();
   const beforeMoveContent = win.getContentBounds();
@@ -372,6 +563,44 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
     || afterMove.y + afterMove.height > verifiedWorkArea.y + verifiedWorkArea.height) {
     throw new Error(`desktop window escaped workArea: ${JSON.stringify(afterMove)} vs ${JSON.stringify(verifiedWorkArea)}`);
   }
+  const specialVerificationPassed = behavior.specialAvailable
+    ? behavior.specialSchedulerEvent === "SPECIAL_TRIGGER"
+      && behavior.specialState === "SPECIAL"
+      && behavior.specialAnimation === "Special"
+      && behavior.specialLoop === false
+      && behavior.specialDuration !== null
+      && behavior.specialDuration > 0
+      && behavior.specialProtectedState === "SPECIAL"
+      && behavior.specialCompletedState === "IDLE"
+    : behavior.specialSchedulerEvent === "IDLE_TIMEOUT"
+      && behavior.specialState === null
+      && behavior.specialAnimation === null
+      && behavior.specialLoop === null
+      && behavior.specialDuration === null
+      && behavior.specialProtectedState === null
+      && behavior.specialCompletedState === null;
+  const groundTolerance = 1.5;
+  const sitGroundVerificationPassed =
+    Math.abs(behavior.sitStartBottom - behavior.relaxBeforeSitBottom) <= groundTolerance
+    && Math.abs(behavior.sitEndBottom - diagnostics.groundY) <= groundTolerance
+    && behavior.sitTransitionBottomMax <= diagnostics.groundY + groundTolerance
+    && Math.abs(behavior.relaxAfterSitBottom - behavior.relaxBeforeSitBottom) <= groundTolerance
+    && behavior.relaxTransitionBottomMax <= diagnostics.groundY + groundTolerance
+    && behavior.initialScaleY === diagnostics.effectiveScale
+    && behavior.sitScaleY === diagnostics.effectiveScale;
+  const behaviorInteractionBounds = [
+    behavior.interactionBounds.initial,
+    behavior.interactionBounds.move,
+    behavior.interactionBounds.sit,
+    behavior.interactionBounds.sleep,
+    ...(behavior.interactionBounds.special ? [behavior.interactionBounds.special] : []),
+  ];
+  const interactionBoundsVerificationPassed = behaviorInteractionBounds.every((bounds) =>
+    boundsInsideWindow(bounds, diagnostics.windowBounds))
+    && (behavior.specialAvailable
+      ? behavior.interactionBounds.special !== null
+        && sameBounds(behavior.interactionBounds.special, behavior.interactionBounds.initial)
+      : behavior.interactionBounds.special === null);
   if (behavior.initialState !== "IDLE"
     || behavior.moveState !== "MOVE"
     || behavior.moveAnimation !== "Move"
@@ -383,17 +612,77 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
     || behavior.sitAnimation !== "Sit"
     || behavior.sitLoop
     || behavior.sitCompletedState !== "SIT"
+    || !sitGroundVerificationPassed
     || behavior.interactFromSitState !== "INTERACT"
     || behavior.sleepState !== "SLEEP"
     || behavior.sleepAnimation !== "Sleep"
     || !behavior.sleepLoop
     || behavior.interactFromSleepState !== "INTERACT"
-    || behavior.specialAvailable
-    || behavior.specialSchedulerEvent !== "IDLE_TIMEOUT"
+    || !specialVerificationPassed
+    || !interactionBoundsVerificationPassed
     || behavior.completedState !== "IDLE"
     || behavior.completedAnimation !== "Relax"
     || behavior.runtimeErrors.length) {
     throw new Error(`desktop behavior verification failed: ${JSON.stringify(behavior)}`);
+  }
+
+  const pointerBounds = await win.webContents.executeJavaScript(
+    "window.spineDesktop.getInteractionSnapshot().bounds",
+    true,
+  ) as InteractionBounds;
+  const dispatchRendererMouseMove = async (point: { x: number; y: number }): Promise<void> => {
+    await win.webContents.executeJavaScript(
+      `window.dispatchEvent(new MouseEvent("mousemove", { clientX: ${point.x}, clientY: ${point.y} }))`,
+      true,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  };
+  const outsidePoint = { x: 1, y: 1 };
+  await dispatchRendererMouseMove(outsidePoint);
+  if (!mousePassthrough.ignoringMouse) {
+    throw new Error("transparent window area unexpectedly captured mouse events");
+  }
+
+  const insidePoint = {
+    x: Math.round(pointerBounds.x + pointerBounds.width / 2),
+    y: Math.round(pointerBounds.y + pointerBounds.height / 2),
+  };
+  await dispatchRendererMouseMove(insidePoint);
+  if (mousePassthrough.ignoringMouse) {
+    throw new Error(`character interaction bounds did not capture mouse at ${JSON.stringify(insidePoint)}`);
+  }
+  win.webContents.sendInputEvent({
+    type: "mouseDown",
+    ...insidePoint,
+    button: "left",
+    clickCount: 1,
+  });
+  win.webContents.sendInputEvent({
+    type: "mouseUp",
+    ...insidePoint,
+    button: "left",
+    clickCount: 1,
+  });
+  await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  const pointerInteraction = await win.webContents.executeJavaScript(
+    "window.spineDesktop.getInteractionSnapshot()",
+    true,
+  ) as InteractionSnapshot;
+  if (pointerInteraction.state !== "INTERACT"
+    || pointerInteraction.animation !== "Interact"
+    || pointerInteraction.loop) {
+    throw new Error(`character pointer click did not start Interact: ${JSON.stringify(pointerInteraction)}`);
+  }
+  const pointerCompletion = await win.webContents.executeJavaScript(
+    "window.spineDesktop.completeInteractionForVerification()",
+    true,
+  ) as InteractionSnapshot;
+  if (pointerCompletion.state !== "IDLE" || pointerCompletion.animation !== "Relax") {
+    throw new Error(`character pointer Interact did not complete to Relax: ${JSON.stringify(pointerCompletion)}`);
+  }
+  await dispatchRendererMouseMove(outsidePoint);
+  if (!mousePassthrough.ignoringMouse) {
+    throw new Error("mouse passthrough was not restored after leaving interaction bounds");
   }
   await win.webContents.executeJavaScript(
     "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
@@ -416,7 +705,10 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
   await writeFile(screenshotPath, image.toPNG());
   console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT / IDLE -> SIT -> SLEEP / click wake-up`);
-  console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL disabled for this model`);
+  console.log(`[verify-desktop] Sit ground correction ${diagnostics.sitPoseOffsetY.toFixed(3)}px; endpoints ${behavior.relaxBeforeSitBottom.toFixed(3)} -> ${behavior.sitStartBottom.toFixed(3)} -> ${behavior.sitEndBottom.toFixed(3)} -> ${behavior.relaxAfterSitBottom.toFixed(3)}`);
+  console.log(`[verify-desktop] ground transition ranges: Relax->Sit ${behavior.sitTransitionBottomMin.toFixed(3)}..${behavior.sitTransitionBottomMax.toFixed(3)}; Sit->Relax ${behavior.relaxTransitionBottomMin.toFixed(3)}..${behavior.relaxTransitionBottomMax.toFixed(3)}`);
+  console.log(`[verify-desktop] mouse passthrough outside -> capture inside -> Interact -> Relax -> passthrough outside`);
+  console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
   console.log(`[verify-desktop] content size stable / window moved within workArea / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
   win.destroy();
@@ -424,10 +716,15 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
 }
 
 async function main(): Promise<void> {
-  const [command = "desktop", name = "阿米娅(医疗)"] = cliArgs();
+  const { command, characterName: name, skin, modelType } = parseCliOptions(cliArgs());
   if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop"].includes(command)) {
     if (command === "validate") {
-      const manifestPath = localManifestPath(join(projectRoot, "assets", "characters"), name);
+      const manifestPath = localManifestPath(
+        join(projectRoot, "assets", "characters"),
+        name,
+        skin,
+        modelType,
+      );
       const result = await validateManifestFile(manifestPath);
       console.log(`[validate] ${result.errors.length ? "invalid" : "valid"}; ${result.manifest.characterName}; Spine ${result.manifest.spineVersion ?? "unknown"}`);
       for (const error of result.errors) console.error(`[validate:error] ${error}`);
@@ -435,20 +732,25 @@ async function main(): Promise<void> {
       return;
     }
     if (command === "debug" || command === "verify-player") {
-      await openDebugPlayer(name, command === "verify-player");
+      await openDebugPlayer(name, command === "verify-player", skin, modelType);
       return;
     }
     if (command === "run" || command === "desktop" || command === "verify-desktop") {
-      await openDesktopPreview(name, command === "verify-desktop");
+      await openDesktopPreview(name, command === "verify-desktop", skin, modelType);
       return;
     }
-    if (command === "resolve" || command === "fetch") {
-      await prepare(name);
+    if (command === "resolve") {
+      await discover(name);
+      app.quit();
+      return;
+    }
+    if (command === "fetch") {
+      await prepare(name, skin, modelType);
       app.quit();
       return;
     }
   }
-  throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop> <角色名>`);
+  throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop> <角色名> [--skin <皮肤名>] [--model <模型类型>]`);
 }
 
 app.whenReady().then(main).catch((error) => {

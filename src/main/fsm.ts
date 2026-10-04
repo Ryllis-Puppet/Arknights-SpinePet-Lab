@@ -1,3 +1,5 @@
+import { detectAnimationCapabilities } from "./animation-capabilities.js";
+
 export type PetState = "IDLE" | "MOVE" | "INTERACT" | "SIT" | "SLEEP" | "SPECIAL";
 
 export type PetEvent =
@@ -58,29 +60,25 @@ export const DEBUG_BEHAVIOR_CONFIG: BehaviorConfig = {
   specialChance: 0.35,
 };
 
-const CANDIDATES: Record<keyof AnimationCatalog, string[]> = {
-  idle: ["Relax", "Idle", "Stand"],
-  move: ["Move", "Walk", "Run"],
-  interact: ["Interact", "Touch"],
-  sit: ["Sit"],
-  sleep: ["Sleep"],
-  special: ["Special"],
-};
-
 export function mapAnimations(names: string[]): AnimationCatalog {
-  const lookup = new Map(names.map((name) => [name.toLowerCase(), name]));
-  const find = (key: keyof AnimationCatalog) =>
-    CANDIDATES[key].map((name) => lookup.get(name.toLowerCase())).find(Boolean);
-  const idle = find("idle");
-  const move = find("move");
-  const interact = find("interact");
-  const sit = find("sit");
-  const sleep = find("sleep");
-  const special = find("special");
+  const capabilities = detectAnimationCapabilities(names);
+  const idle = availableAnimation(capabilities.relax);
+  const move = availableAnimation(capabilities.move);
+  const interact = availableAnimation(capabilities.interact);
+  const sit = availableAnimation(capabilities.sit);
+  const sleep = availableAnimation(capabilities.sleep);
+  const special = availableAnimation(capabilities.special);
   if (!idle || !move || !interact || !sit || !sleep) {
     throw new Error(`Desktop behavior requires idle, move, interact, sit and sleep animations; found: ${names.join(", ")}`);
   }
   return { idle, move, interact, sit, sleep, ...(special ? { special } : {}) };
+}
+
+function availableAnimation(capability: {
+  status: "unknown" | "available" | "unavailable";
+  animation: string | null;
+}): string | undefined {
+  return capability.status === "available" ? capability.animation ?? undefined : undefined;
 }
 
 export function animationForState(state: PetState, catalog: AnimationCatalog): string {

@@ -8,7 +8,7 @@
 - 人工视觉验收：阿米娅(医疗)的 `Default`、`Interact`、`Move`、`Relax`、`Sit`、`Sleep` 全部通过；未发现 mesh 爆炸、部件错位或消失、纹理偏移、clipping/draw-order/alpha 错误及严重 loop boundary 异常。
 - 兼容修复：PRTS PNG 的物理尺寸与 atlas 坐标尺寸不一致（阿米娅 `448×448` / `672×672`）；renderer 按 atlas page size 规范化纹理后再构造 atlas，所有 region 成功加载。
 - Windows desktop preview 已完成并作为独立入口：`npm.cmd run spinepet -- desktop "阿米娅(医疗)"`。它只读取并校验本地角色包，不触发网络下载；保留原 `debug` player，不隐藏或复用调试 UI 充当桌面模式。
-- 桌面窗口当前为固定 `480×520` logical content area，`transparent: true`、`frame: false`、`backgroundColor: #00000000`、`alwaysOnTop: true`、不可调整尺寸、无阴影并跳过任务栏。角色按全部 6 个原始动画的联合边界固定拟合，保留 24 logical px 安全边距，不随动画改变窗口大小。
+- 桌面窗口当前为固定 `480×520` logical content area，`transparent: true`、`frame: false`、`backgroundColor: #00000000`、`alwaysOnTop: true`、不可调整尺寸、无阴影并跳过任务栏。角色使用 Spine 原素材绝对 `productionScale = 0.5`（`userScale = 1.0`），不进行自动 fit、bounds/身高归一化或角色特例；Relax 以距窗口底部 24 logical px 为 ground reference。
 - Desktop renderer 保持 PixiJS 7.4.3 WebGL + `@pixi-spine/runtime-3.8@4.0.6` 与既有 atlas/texture normalization；HTML、body、stage、canvas 均为透明背景，WebGL context 实测 `alpha=true`、`premultipliedAlpha=true`，默认循环播放 `Relax`，无调试 UI。
 - 当前机器 Windows 150% DPI 实测：`480×520` logical 对应 `720×780` backing pixels，renderer resolution 与 DPR 1.5 一致；角色未越过固定安全边界。100% 与 125% 仍列为后续兼容性验证项。
 - 自动验证：6 个测试文件、7 个测试通过；严格 TypeScript 检查和生产构建通过；desktop smoke 捕获到 468,312 个全透明像素与 93,288 个可见像素，Relax 正常、0 runtime exception；原 debug player 仍完成 6 动画、1,227 帧、0 runtime/WebGL error。
@@ -26,5 +26,15 @@
 - 所有正式/人工验收行为参数集中在 `fsm.ts`；正式默认 `Sit=45s`、`Sleep=105s`。Special cooldown `20s`、每次稳定空闲决策概率 `7%` 只在当前模型实际提供 `Special` 时生效。仅设置 `SPINEPET_DEBUG_TIMING=1` 时使用缩短的人工验收计时。
 - 新增状态机与行为测试覆盖：`IDLE → SIT`、`SIT/IDLE → SLEEP`、Sit/Sleep 点击唤醒、inactivity 重置、原 `Relax / Move / Interact` 闭环、无 Special 时禁用调度，以及有 Special 模型的 `IDLE → SPECIAL → IDLE` 与优先级。真实 desktop smoke 验证当前阿米娅的五种可用行为、Special capability 缺失、150% DPI、移动与固定 `480×520` content size。
 - optional Special 修正后的完整 `npm run verify` 已通过：6 个测试文件、21 个测试，strict TypeScript、production build、Debug Player 6 动画 1,227 帧 WebGL smoke、Desktop 五种可用行为/Special capability 缺失/透明合成/移动/content-size smoke 均成功；未继续开发范围外功能。
-- 本轮仍未实现：复杂概率模型、拖拽、鼠标穿透、多显示器、托盘、设置、皮肤/多角色 UI、AI/聊天/语音和自动更新。
+- 本轮仍未实现：复杂概率模型、拖拽、多显示器、托盘、设置、皮肤/多角色 UI、AI/聊天/语音和自动更新。
+- 角色/皮肤/模型发现已通用化：`resolve` 只读取角色页与 live PRTS meta，输出标准 `Character → Skin → Model` descriptor；`fetch --skin/--model` 只下载所选模型。显式不存在的 skin/model 会失败，未指定 model 时优先真实基建模型，不猜资源路径。
+- schema v2 模型包记录 skin/model identity、meta asset path、本地路径、Spine version、真实 animation name/duration 与 capability 状态；metadata-only descriptor 使用 unknown，skeleton 检查后使用 available/unavailable。行为核心不再维护另一份 animation 候选逻辑，`Default` 仍不产生 capability。
+- live meta 实测：阿米娅(医疗)含「寰宇独奏/默认」两个 skin，均各有正面/背面/基建模型；只按需缓存了「寰宇独奏/基建」，第二次 fetch 为 3/3 SHA-256 cache hit。
+- Special 真实样本：阿米娅(医疗)「寰宇独奏」基建，Spine 3.8.99；animations 为 `Default 0.000s / Interact 3.833s / Move 1.500s / Relax 4.000s / Sit 4.000s / Sleep 6.000s / Special 21.567s`。全动画 WebGL smoke 为 7 animations / 2,463 frames / 0 runtime errors。
+- Special 桌面 smoke 已通过：真实 `Special` 非循环，duration 21.567s；播放中 IDLE/MOVE、Sit、Sleep 自动事件与点击均不能抢断，Spine completion 后返回 IDLE/Relax。透明合成、mesh/deform、固定 `480×520` logical content、Windows 150% DPI `720×780` backing pixels 与窗口移动尺寸回归均通过。
+- 通用 Sit Pose Ground Correction 已实现：加载模型时使用隔离 Spine probe 自动计算 Relax 与 Sit 终态 bottom，按 `-(sitBottom - relaxBottom) × effectiveScale` 修正 display Y；0.15s Spine mix 期间使用当前 blended pose bottom 逐帧 ground lock。Skeleton、Sleep 及其他行为不受该规则影响。默认基建实测：阿米娅(医疗)约 `-54.247px`、塑心约 `-59.103px`、缄默德克萨斯约 `-56.395px`，三者 Relax→Sit 与 Sit→Relax 的采样 bottom 范围均为 `496.000..496.000`。
+- 扩展后的自动验证为 9 个测试文件、34 个测试；`npm run verify` 覆盖默认阿米娅回归、「寰宇独奏」Special desktop smoke、固定 0.5 scale、Sit ground transition、透明/WebGL 与 Windows 150% DPI。当前停在三角色人工视觉验收节点，不继续开发范围外功能。
+- 透明区域鼠标穿透已实现：窗口默认 mouse-ignore + `forward:true`；renderer 上报状态化 Interaction Bounds 与转发鼠标位置，main process 在主体命中时恢复鼠标事件、离开时立即重新穿透。Interaction Bounds 随 position、朝向、绝对 scale、Sit placement 和 BrowserWindow Move 更新；Special 强制使用 Relax 交互几何，不让大型特效扩大命中区域。
+- Bounds 语义已拆分为当前绘制的 Render Bounds、固定 `480×520` 的 Window Bounds、角色主体 Interaction Bounds。自动测试现为 10 个测试文件、40 个测试；隐藏 Electron smoke 已验证 outside→ignore、inside→capture、真实 pointer click→Interact→completion→Relax、leave→ignore，以及 Windows 150% DPI。
+- “透明区域鼠标穿透 + 角色主体交互区域”阶段已完成人工验收：角色主体点击可正常触发 Interact；透明区域可操作后方桌面与其他应用；角色边缘无明显抢占、闪烁或抖动；Interaction Bounds 在 Move、Sit、Sleep 中正确跟随；既有行为无明显回归。本阶段正式完成，后续 Special 动态窗口、拖拽、托盘、多显示器及其他产品功能保持暂停。
 

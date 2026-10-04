@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { parseAtlasPages } from "./atlas.js";
 import { digestFile } from "./fetcher.js";
 import { readSpineVersion } from "./spine-binary.js";
+import { detectAnimationCapabilities } from "./animation-capabilities.js";
 import type { CharacterManifest } from "./types.js";
 
 export async function validateManifest(
@@ -10,6 +11,31 @@ export async function validateManifest(
   modelDir: string,
 ): Promise<string[]> {
   const errors: string[] = [];
+  if (manifest.schemaVersion === 2) {
+    for (const [field, value] of [
+      ["skinId", manifest.skinId],
+      ["modelId", manifest.modelId],
+      ["assetPath", manifest.assetPath],
+      ["localPackagePath", manifest.localPackagePath],
+    ] as const) {
+      if (!value) errors.push(`schema v2 缺少 ${field}`);
+    }
+    const animationNames = manifest.animations.map((animation) => animation.name);
+    if (new Set(animationNames).size !== animationNames.length) {
+      errors.push("animation descriptor 名称重复");
+    }
+    if (manifest.animations.some((animation) =>
+      !animation.name || !Number.isFinite(animation.duration) || animation.duration < 0,
+    )) {
+      errors.push("animation descriptor 非法");
+    }
+    if (!manifest.capabilities) {
+      errors.push("schema v2 缺少 capabilities");
+    } else if (JSON.stringify(manifest.capabilities)
+      !== JSON.stringify(detectAnimationCapabilities(manifest.animations))) {
+      errors.push("capabilities 与 animation descriptors 不符");
+    }
+  }
   const declared = new Set(manifest.files.map((entry) => entry.file));
   for (const required of [manifest.skeleton, manifest.atlas, ...manifest.textures]) {
     if (!declared.has(required)) errors.push(`manifest.files 缺少 ${required}`);

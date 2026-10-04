@@ -1,5 +1,55 @@
 export type ModelKind = "基建" | "正面" | "背面" | string;
 
+export type BehaviorCapability =
+  | "relax"
+  | "move"
+  | "interact"
+  | "sit"
+  | "sleep"
+  | "special";
+
+export interface AnimationDescriptor {
+  name: string;
+  duration: number;
+}
+
+export interface AnimationCapability {
+  status: "unknown" | "available" | "unavailable";
+  animation: string | null;
+}
+
+export type AnimationCapabilities = Record<BehaviorCapability, AnimationCapability>;
+
+export interface ModelDescriptor {
+  id: string;
+  characterId: string;
+  characterName: string;
+  skinId: string;
+  skinName: string;
+  modelType: ModelKind;
+  assetPath: string;
+  localPackagePath: string;
+  spineVersion: string | null;
+  animations: AnimationDescriptor[];
+  capabilities: AnimationCapabilities;
+}
+
+export interface SkinDescriptor {
+  id: string;
+  name: string;
+  models: ModelDescriptor[];
+}
+
+export interface CharacterDescriptor {
+  id: string;
+  name: string;
+  source: "PRTS Wiki";
+  sourcePage: string;
+  spineMetaUrl: string;
+  resourcePrefix: string;
+  skins: SkinDescriptor[];
+}
+
 export interface PrtsModelEntry {
   file: string;
   skin?: string;
@@ -11,14 +61,7 @@ export interface PrtsSpineMeta {
   skin: Record<string, Record<ModelKind, PrtsModelEntry>>;
 }
 
-export interface ResolvedCharacter {
-  characterName: string;
-  source: "PRTS Wiki";
-  sourcePage: string;
-  spineMetaUrl: string;
-  internalId: string;
-  meta: PrtsSpineMeta;
-}
+export type ResolvedCharacter = CharacterDescriptor;
 
 export interface AssetFile {
   file: string;
@@ -28,21 +71,26 @@ export interface AssetFile {
 }
 
 export interface CharacterManifest {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   characterName: string;
   internalId: string;
   source: "PRTS Wiki";
   sourcePage: string;
   spineMetaUrl: string;
   skin: string;
+  skinId?: string;
+  modelId?: string;
   modelType: ModelKind;
+  assetPath?: string;
+  localPackagePath?: string;
   resourcePrefix: string;
   skeleton: string;
   atlas: string;
   textures: string[];
   files: AssetFile[];
   spineVersion: string | null;
-  animations: string[];
+  animations: AnimationDescriptor[];
+  capabilities?: AnimationCapabilities;
   validation: {
     status: "valid" | "invalid";
     checkedAt: string;

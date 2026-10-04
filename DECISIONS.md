@@ -14,7 +14,13 @@ PRTS 本地纹理的物理像素尺寸小于 atlas 的声明坐标尺寸（阿�
 
 桌面模式使用独立的 Electron renderer 和固定 logical content geometry，不把调试 UI 隐藏后复用为产品窗口。BrowserWindow 采用 `transparent: true`、`frame: false`、透明背景色、不可调整尺寸和最小化的 `alwaysOnTop`；HTML、body、stage 与 canvas 全链路保持透明。
 
-Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 合成，实测 context 为 `alpha=true`、`premultipliedAlpha=true`。角色布局依据全部原始动画的联合边界一次性拟合并保留固定安全边距，窗口不随动画改变尺寸。renderer resolution 跟随 `devicePixelRatio`，由 `autoDensity` 保持 logical geometry 稳定；Windows 150% DPI 已验证为 `480×520` logical 对应 `720×780` backing pixels。
+Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 合成，实测 context 为 `alpha=true`、`premultipliedAlpha=true`。角色使用绝对 `productionScale = 0.5` 与 Relax ground reference，窗口不随角色或动画改变尺寸。renderer resolution 跟随 `devicePixelRatio`，由 `autoDensity` 保持 logical geometry 稳定；Windows 150% DPI 已验证为 `480×520` logical 对应 `720×780` backing pixels。
+
+## Render / Window / Interaction Bounds
+
+Render Bounds 是当前 Spine 绘制结果，允许被动画和 Special 特效扩大；Window Bounds 是固定 Electron content geometry；Interaction Bounds 是独立的角色主体命中矩形。三者不互相替代。每个普通行为使用其真实动画的本地联合 bounds，经角色 position、朝向、`effectiveScale` 与 pose placement 变换到 content logical coordinates；Special 明确复用 Relax bounds，避免外围粒子和光效截获鼠标。
+
+BrowserWindow 创建后立即进入 `setIgnoreMouseEvents(true, { forward: true })`。renderer 只上报 Interaction Bounds 和由 Windows forward 提供的 content 内鼠标位置；main process 保存对应屏幕坐标并执行命中判定，进入主体时关闭 ignore，离开时立即恢复 ignore+forward。窗口 Move 和姿态 placement 更新会主动重算命中，因此不依赖过期的 client 坐标；同一稳定动画 bounds 只在变化时上报，避免角色边缘反复 IPC 切换。不使用 GPU alpha readback。
 
 ## 桌宠状态与可选 Special capability
 
@@ -25,3 +31,13 @@ Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 
 实际姿态数据表明 `Sit` 起止姿态不同，采用单次播放并在完成后保持末帧，等待更长 inactivity 后进入 `SLEEP`；`Sleep` 起止姿态一致，采用循环播放。`Interact` 与 `Sit` 使用 Spine completion，不用 `setTimeout` 猜动画长度。若所选模型支持 `Special`，它也使用 completion 回到 `IDLE`，且播放期间不被自动行为或点击抢断。点击 `Sit` 或 `Sleep` 会重置 inactivity 并进入 `INTERACT`。
 
 正式计时与人工验收用缩短计时都集中定义在行为配置中；只有显式设置当前进程环境变量 `SPINEPET_DEBUG_TIMING=1` 才启用缩短值，产品默认保持自然计时。
+
+## Character → Skin → Model descriptor
+
+PRTS `meta.json` 只停留在 resolver 边界。resolver 把 meta 实际列出的内容标准化为 Character、Skin、Model descriptor；不会补猜不存在的模型，也不会在发现阶段下载任何 skin 资源。显式选择不存在的 skin/model 会报错，省略 model type 时依次优先 `基建 / build / base`，最后才使用 meta 中第一个真实模型。
+
+Model descriptor 同时记录角色与皮肤身份、模型类型、meta 提供的 asset path、本地包路径、Spine 版本、animation descriptors 和 capabilities。未下载时 runtime 字段为 unknown；按需下载并用 Spine 3.8 runtime 解析后，capability 只由真实 animation 名称推导为 available/unavailable。行为状态机只消费标准 capability/catalog，不依赖 PRTS JSON 或单个角色。
+
+真实 Special 验收样本为阿米娅(医疗)「寰宇独奏」基建模型。它由 live meta 发现，Skeleton 3.8.99 提供 `Default / Interact / Move / Relax / Sit / Sleep / Special`；其中 `Special` 为 21.567s、非循环，completion 返回 IDLE，播放期间继续沿用既有不可抢断规则。
+
+角色生产缩放固定为 Spine 原素材绝对 `productionScale = 0.5`，并预留 `effectiveScale = productionScale × userScale`（当前 `userScale = 1.0`）。禁止窗口占比 fit、bounds/身高归一化及角色特例。Relax bounds 是 ground reference；Sit 使用隔离的 Spine probe 自动读取其非循环终态 bounds，计算 `groundDelta = sitBottom - relaxBottom`，再在最终 display placement 层应用 `-groundDelta × effectiveScale`。由于 Spine 混合期间 mesh bounds 并非线性变化，进入/退出 Sit 的 0.15s mix 使用当前 blended pose bottom 逐帧执行相同 ground 公式，终态仍严格收敛到预计算 correction；不修改 skeleton，也不把该规则推断到 Sleep 或其他行为。

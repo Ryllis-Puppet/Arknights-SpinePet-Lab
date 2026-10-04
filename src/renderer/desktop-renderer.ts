@@ -15,10 +15,23 @@ import {
   type PetEvent,
   type PetState,
 } from "../main/fsm";
+import {
+  calculateSitGroundCorrection,
+  DEFAULT_USER_SCALE,
+  PRODUCTION_SCALE,
+} from "../main/pose-ground";
+import {
+  interactionPoseForState,
+  transformInteractionBounds,
+  type InteractionBounds,
+  type InteractionPose,
+} from "../main/desktop-interaction";
 import "./desktop-style.css";
 
 interface Manifest {
   characterName: string;
+  skin: string;
+  modelType: string;
   skeleton: string;
   atlas: string;
   textures: string[];
@@ -27,6 +40,8 @@ interface Manifest {
 
 interface DesktopDiagnostics {
   characterName: string;
+  skin: string;
+  modelType: string;
   animation: string;
   animations: string[];
   spineVersion: string;
@@ -37,8 +52,18 @@ interface DesktopDiagnostics {
   rendererResolution: number;
   logicalSize: { width: number; height: number };
   pixelSize: { width: number; height: number };
-  sampledBounds: { x: number; y: number; width: number; height: number };
-  renderedBounds: { x: number; y: number; width: number; height: number };
+  relaxLocalBounds: InteractionBounds;
+  renderBounds: InteractionBounds;
+  windowBounds: InteractionBounds;
+  interactionBounds: InteractionBounds;
+  productionScale: number;
+  userScale: number;
+  effectiveScale: number;
+  groundY: number;
+  relaxBottom: number;
+  sitBottom: number;
+  groundDelta: number;
+  sitPoseOffsetY: number;
   safePadding: number;
   transparentSurfaces: boolean;
   runtimeErrors: string[];
@@ -56,6 +81,16 @@ interface DesktopBehaviorVerification {
   sitAnimation: string;
   sitLoop: boolean;
   sitCompletedState: PetState;
+  relaxBeforeSitBottom: number;
+  sitStartBottom: number;
+  sitEndBottom: number;
+  sitTransitionBottomMin: number;
+  sitTransitionBottomMax: number;
+  relaxAfterSitBottom: number;
+  relaxTransitionBottomMin: number;
+  relaxTransitionBottomMax: number;
+  initialScaleY: number;
+  sitScaleY: number;
   interactFromSitState: PetState;
   sleepState: PetState;
   sleepAnimation: string;
@@ -63,18 +98,43 @@ interface DesktopBehaviorVerification {
   interactFromSleepState: PetState;
   specialAvailable: boolean;
   specialSchedulerEvent: PetEvent | null;
+  specialState: PetState | null;
+  specialAnimation: string | null;
+  specialLoop: boolean | null;
+  specialDuration: number | null;
+  specialProtectedState: PetState | null;
+  specialCompletedState: PetState | null;
   completedState: PetState;
   completedAnimation: string;
+  interactionBounds: {
+    initial: InteractionBounds;
+    move: InteractionBounds;
+    sit: InteractionBounds;
+    sleep: InteractionBounds;
+    special: InteractionBounds | null;
+  };
   runtimeErrors: string[];
 }
 
 interface DesktopPetBridge {
+  setInteractionBounds(bounds: InteractionBounds): void;
+  updatePointer(point: { x: number; y: number }): void;
+  clearPointer(): void;
   setMovement(direction: MoveDirection | 0): void;
   onMovementEnded(listener: () => void): () => void;
 }
 
+interface InteractionSnapshot {
+  state: PetState;
+  animation: string;
+  loop: boolean;
+  bounds: InteractionBounds;
+}
+
 interface DesktopTestApi {
   verifyBehavior(): Promise<DesktopBehaviorVerification>;
+  getInteractionSnapshot(): InteractionSnapshot;
+  completeInteractionForVerification(): InteractionSnapshot;
 }
 
 declare global {
@@ -86,6 +146,7 @@ declare global {
 }
 
 const SAFE_PADDING = 24;
+const POSE_MIX_SECONDS = 0.15;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
 const behaviorConfig = query.get("behaviorTiming") === "debug"
@@ -132,7 +193,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   }>("desktop-skeleton");
   const pet = new Spine(asset.spineData);
   pet.autoUpdate = false;
-  pet.stateData.defaultMix = 0.15;
+  pet.stateData.defaultMix = POSE_MIX_SECONDS;
   app.stage.addChild(pet);
 
   if (pet.spineData.version !== manifest.spineVersion) {
@@ -148,16 +209,90 @@ async function boot(): Promise<DesktopDiagnostics> {
   }));
   if (!animations.length) throw new Error("Skeleton contains no animations");
   const catalog = mapAnimations(animations.map((animation) => animation.name));
-  const stableBounds = sampleAnimationBounds(pet, animations);
+  const relaxAnimation = requiredAnimation(animations, catalog.idle);
+  const sitAnimation = requiredAnimation(animations, catalog.sit);
+  const relaxProbe = new Spine(asset.spineData);
+  const stableBounds = sampleAnimationBounds(relaxProbe, [relaxAnimation]);
+  relaxProbe.destroy();
+  const sitProbe = new Spine(asset.spineData);
+  const sitBounds = sampleAnimationEndBounds(sitProbe, sitAnimation);
+  sitProbe.destroy();
+  const interactionLocalBoundsByPose: Record<InteractionPose, Rectangle> = {
+    IDLE: stableBounds.clone(),
+    MOVE: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.move)),
+    INTERACT: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.interact)),
+    SIT: measureAnimationBounds(asset.spineData, sitAnimation),
+    SLEEP: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.sleep)),
+  };
+  const userScale = DEFAULT_USER_SCALE;
+  const sitGroundCorrection = calculateSitGroundCorrection(
+    stableBounds,
+    sitBounds,
+    PRODUCTION_SCALE,
+    userScale,
+  );
   let state: PetState = "IDLE";
   let facing: MoveDirection = 1;
   let stateTimer: number | undefined;
   let lastActivityAt = performance.now();
   let lastSpecialAt = performance.now();
+  let poseOffsetY = 0;
+  let sitExitGroundLockSeconds = 0;
+  let publishedInteractionBounds: InteractionBounds | undefined;
 
-  const fit = (): void => fitCharacter(pet, stableBounds, app.screen.width, app.screen.height, facing);
-  new ResizeObserver(fit).observe(stage);
-  fit();
+  const currentInteractionLocalBounds = (): Rectangle =>
+    interactionLocalBoundsByPose[interactionPoseForState(state)];
+  const currentInteractionBounds = (): InteractionBounds => transformInteractionBounds(
+    currentInteractionLocalBounds(),
+    {
+      x: pet.position.x,
+      y: pet.position.y,
+      scaleX: pet.scale.x,
+      scaleY: pet.scale.y,
+    },
+  );
+  const publishInteractionBounds = (): void => {
+    const localBounds = currentInteractionLocalBounds();
+    pet.hitArea = localBounds;
+    const bounds = currentInteractionBounds();
+    if (publishedInteractionBounds
+      && Math.abs(publishedInteractionBounds.x - bounds.x) < 0.01
+      && Math.abs(publishedInteractionBounds.y - bounds.y) < 0.01
+      && Math.abs(publishedInteractionBounds.width - bounds.width) < 0.01
+      && Math.abs(publishedInteractionBounds.height - bounds.height) < 0.01) return;
+    publishedInteractionBounds = bounds;
+    window.desktopPet.setInteractionBounds(bounds);
+  };
+
+  const applyPlacement = (): void => {
+    placeCharacterAtRelaxGround(
+      pet,
+      stableBounds,
+      app.screen.width,
+      app.screen.height,
+      facing,
+      sitGroundCorrection.effectiveScale,
+      poseOffsetY,
+    );
+    publishInteractionBounds();
+  };
+  const updatePoseGroundLock = (deltaSeconds: number): void => {
+    const groundLocked = state === "SIT" || sitExitGroundLockSeconds > 0;
+    poseOffsetY = groundLocked
+      ? -(pet.getLocalBounds().bottom - sitGroundCorrection.relaxBottom)
+        * sitGroundCorrection.effectiveScale
+      : 0;
+    if (state !== "SIT") {
+      sitExitGroundLockSeconds = Math.max(0, sitExitGroundLockSeconds - Math.max(0, deltaSeconds));
+    }
+    applyPlacement();
+  };
+  const advancePet = (deltaSeconds: number): void => {
+    pet.update(deltaSeconds);
+    updatePoseGroundLock(deltaSeconds);
+  };
+  new ResizeObserver(applyPlacement).observe(stage);
+  applyPlacement();
   pet.state.clearTracks();
   pet.skeleton.setToSetupPose();
 
@@ -198,12 +333,16 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
+    const previousState = state;
     state = nextState;
     clearStateTimer();
+    if (state === "MOVE") facing = moveDirection ?? (Math.random() < 0.5 ? -1 : 1);
+    sitExitGroundLockSeconds = previousState === "SIT" && state !== "SIT"
+      ? POSE_MIX_SECONDS
+      : 0;
+    updatePoseGroundLock(0);
     const animation = animationForState(state, catalog);
     if (state === "MOVE") {
-      facing = moveDirection ?? (Math.random() < 0.5 ? -1 : 1);
-      fit();
       pet.state.setAnimation(0, animation, true);
       window.desktopPet.setMovement(facing);
       stateTimer = window.setTimeout(
@@ -251,18 +390,27 @@ async function boot(): Promise<DesktopDiagnostics> {
   pet.eventMode = "static";
   pet.cursor = "pointer";
   pet.on("pointertap", () => dispatch("CLICK"));
+  window.addEventListener("mousemove", (event) => {
+    window.desktopPet.updatePointer({ x: event.clientX, y: event.clientY });
+  }, { passive: true });
+  window.addEventListener("mouseleave", () => {
+    window.desktopPet.clearPointer();
+  });
   enterState("IDLE");
-  pet.update(0);
+  advancePet(0);
   app.render();
-  app.ticker.add(() => pet.update(app.ticker.deltaMS / 1000));
+  app.ticker.add(() => advancePet(app.ticker.deltaMS / 1000));
 
   window.spineDesktop = {
     verifyBehavior: async () => {
       const initialState = state;
+      const initialScaleY = pet.scale.y;
+      const initialInteractionBounds = currentInteractionBounds();
       dispatch("IDLE_TIMEOUT", 1);
       await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
       const moveState = state;
       const moveAnimation = pet.state.getCurrent(0)?.animation.name ?? "";
+      const moveInteractionBounds = currentInteractionBounds();
       dispatch("CLICK");
       const interactFromMoveState = state;
       const interactEntry = pet.state.getCurrent(0);
@@ -270,27 +418,55 @@ async function boot(): Promise<DesktopDiagnostics> {
       const interactLoop = interactEntry?.loop ?? true;
       const inactivityAfterClickMs = inactivityMs();
       const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;
-      pet.update(duration + 0.01);
+      advancePet(duration + 0.01);
       app.render();
 
       enterState("IDLE");
+      advancePet(POSE_MIX_SECONDS);
+      app.render();
+      const relaxBeforeSitBottom = pet.getBounds().bottom;
       dispatch("SIT_TIMEOUT");
+      advancePet(0);
+      app.render();
+      const sitStartBottom = pet.getBounds().bottom;
+      const sitTransitionBottoms = [sitStartBottom];
+      for (let step = 0; step < 6; step++) {
+        advancePet(POSE_MIX_SECONDS / 6);
+        app.render();
+        sitTransitionBottoms.push(pet.getBounds().bottom);
+      }
       const sitState = state;
       const sitEntry = pet.state.getCurrent(0);
       const sitAnimation = sitEntry?.animation.name ?? "";
       const sitLoop = sitEntry?.loop ?? true;
+      const sitScaleY = pet.scale.y;
       const sitDuration = animations.find((animation) => animation.name === catalog.sit)?.duration ?? 0;
-      pet.update(sitDuration + 0.01);
+      advancePet(Math.max(0, sitDuration - POSE_MIX_SECONDS) + 0.01);
+      app.render();
+      const sitEndBottom = pet.getBounds().bottom;
+      const sitInteractionBounds = currentInteractionBounds();
       const sitCompletedState = state;
+      enterState("IDLE");
+      const relaxTransitionBottoms = [pet.getBounds().bottom];
+      for (let step = 0; step < 6; step++) {
+        advancePet(POSE_MIX_SECONDS / 6);
+        app.render();
+        relaxTransitionBottoms.push(pet.getBounds().bottom);
+      }
+      const relaxAfterSitBottom = pet.getBounds().bottom;
+      enterState("SIT");
+      advancePet(POSE_MIX_SECONDS);
       dispatch("CLICK");
       const interactFromSitState = state;
 
       enterState("SIT");
       dispatch("SLEEP_TIMEOUT");
+      advancePet(0);
       const sleepState = state;
       const sleepEntry = pet.state.getCurrent(0);
       const sleepAnimation = sleepEntry?.animation.name ?? "";
       const sleepLoop = sleepEntry?.loop ?? false;
+      const sleepInteractionBounds = currentInteractionBounds();
       dispatch("CLICK");
       const interactFromSleepState = state;
 
@@ -304,6 +480,30 @@ async function boot(): Promise<DesktopDiagnostics> {
         () => 0,
         behaviorConfig,
       );
+      let specialState: PetState | null = null;
+      let specialAnimation: string | null = null;
+      let specialLoop: boolean | null = null;
+      let specialDuration: number | null = null;
+      let specialProtectedState: PetState | null = null;
+      let specialCompletedState: PetState | null = null;
+      let specialInteractionBounds: InteractionBounds | null = null;
+      if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
+        dispatch(specialSchedulerEvent);
+        advancePet(0);
+        specialState = state;
+        specialInteractionBounds = currentInteractionBounds();
+        const specialEntry = pet.state.getCurrent(0);
+        specialAnimation = specialEntry?.animation.name ?? null;
+        specialLoop = specialEntry?.loop ?? null;
+        specialDuration = animations.find((animation) => animation.name === catalog.special)?.duration ?? null;
+        dispatch("IDLE_TIMEOUT");
+        dispatch("SIT_TIMEOUT");
+        dispatch("SLEEP_TIMEOUT");
+        dispatch("CLICK");
+        specialProtectedState = state;
+        if (specialDuration !== null) advancePet(specialDuration + 0.01);
+        specialCompletedState = state;
+      }
       app.render();
       return {
         initialState,
@@ -317,6 +517,16 @@ async function boot(): Promise<DesktopDiagnostics> {
         sitAnimation,
         sitLoop,
         sitCompletedState,
+        relaxBeforeSitBottom,
+        sitStartBottom,
+        sitEndBottom,
+        sitTransitionBottomMin: Math.min(...sitTransitionBottoms),
+        sitTransitionBottomMax: Math.max(...sitTransitionBottoms),
+        relaxAfterSitBottom,
+        relaxTransitionBottomMin: Math.min(...relaxTransitionBottoms),
+        relaxTransitionBottomMax: Math.max(...relaxTransitionBottoms),
+        initialScaleY,
+        sitScaleY,
         interactFromSitState,
         sleepState,
         sleepAnimation,
@@ -324,9 +534,40 @@ async function boot(): Promise<DesktopDiagnostics> {
         interactFromSleepState,
         specialAvailable,
         specialSchedulerEvent,
+        specialState,
+        specialAnimation,
+        specialLoop,
+        specialDuration,
+        specialProtectedState,
+        specialCompletedState,
         completedState: state,
         completedAnimation: pet.state.getCurrent(0)?.animation.name ?? "",
+        interactionBounds: {
+          initial: initialInteractionBounds,
+          move: moveInteractionBounds,
+          sit: sitInteractionBounds,
+          sleep: sleepInteractionBounds,
+          special: specialInteractionBounds,
+        },
         runtimeErrors: [...runtimeErrors],
+      };
+    },
+    getInteractionSnapshot: () => ({
+      state,
+      animation: pet.state.getCurrent(0)?.animation.name ?? "",
+      loop: pet.state.getCurrent(0)?.loop ?? false,
+      bounds: currentInteractionBounds(),
+    }),
+    completeInteractionForVerification: () => {
+      if (state !== "INTERACT") throw new Error(`Expected INTERACT, received ${state}`);
+      const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;
+      advancePet(duration + 0.01);
+      app.render();
+      return {
+        state,
+        animation: pet.state.getCurrent(0)?.animation.name ?? "",
+        loop: pet.state.getCurrent(0)?.loop ?? false,
+        bounds: currentInteractionBounds(),
       };
     },
   };
@@ -348,6 +589,8 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   return {
     characterName: manifest.characterName,
+    skin: manifest.skin,
+    modelType: manifest.modelType,
     animation: animationForState(state, catalog),
     animations: animations.map((animation) => animation.name),
     spineVersion: pet.spineData.version,
@@ -358,8 +601,18 @@ async function boot(): Promise<DesktopDiagnostics> {
     rendererResolution: app.renderer.resolution,
     logicalSize: { width: app.screen.width, height: app.screen.height },
     pixelSize: { width: canvas.width, height: canvas.height },
-    sampledBounds: rectangleData(stableBounds),
-    renderedBounds: rectangleData(renderedBounds),
+    relaxLocalBounds: rectangleData(stableBounds),
+    renderBounds: rectangleData(renderedBounds),
+    windowBounds: { x: 0, y: 0, width: app.screen.width, height: app.screen.height },
+    interactionBounds: currentInteractionBounds(),
+    productionScale: PRODUCTION_SCALE,
+    userScale,
+    effectiveScale: sitGroundCorrection.effectiveScale,
+    groundY: app.screen.height - SAFE_PADDING,
+    relaxBottom: sitGroundCorrection.relaxBottom,
+    sitBottom: sitGroundCorrection.sitBottom,
+    groundDelta: sitGroundCorrection.groundDelta,
+    sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
     safePadding: SAFE_PADDING,
     transparentSurfaces,
     runtimeErrors: [...runtimeErrors],
@@ -469,22 +722,58 @@ function sampleAnimationBounds(
   return union;
 }
 
-function fitCharacter(
+function sampleAnimationEndBounds(
+  pet: Spine,
+  animation: { name: string; duration: number },
+): Rectangle {
+  pet.state.clearTracks();
+  pet.skeleton.setToSetupPose();
+  pet.state.setAnimation(0, animation.name, false);
+  // Advance one render frame beyond completion so Spine clamps the non-looping
+  // track to its terminal pose instead of landing on the exact track-end edge.
+  pet.update(animation.duration + 1 / 60);
+  const bounds = pet.getLocalBounds();
+  if (!Number.isFinite(bounds.x + bounds.y + bounds.width + bounds.height)
+    || bounds.width <= 0 || bounds.height <= 0) {
+    throw new Error(`无法从 ${animation.name} 终帧计算有效角色边界`);
+  }
+  return bounds.clone();
+}
+
+function measureAnimationBounds(
+  skeletonData: SkeletonData,
+  animation: { name: string; duration: number },
+): Rectangle {
+  const probe = new Spine(skeletonData);
+  const bounds = sampleAnimationBounds(probe, [animation]);
+  probe.destroy();
+  return bounds;
+}
+
+function placeCharacterAtRelaxGround(
   pet: Spine,
   bounds: Rectangle,
   width: number,
   height: number,
   facing: MoveDirection,
+  effectiveScale: number,
+  poseOffsetY: number,
 ): void {
-  const availableWidth = Math.max(1, width - SAFE_PADDING * 2);
-  const availableHeight = Math.max(1, height - SAFE_PADDING * 2);
-  const scale = Math.min(availableWidth / bounds.width, availableHeight / bounds.height);
-  const scaleX = scale * facing;
-  pet.scale.set(scaleX, scale);
+  const scaleX = effectiveScale * facing;
+  pet.scale.set(scaleX, effectiveScale);
   pet.position.set(
     width / 2 - (bounds.x + bounds.width / 2) * scaleX,
-    height / 2 - (bounds.y + bounds.height / 2) * scale,
+    height - SAFE_PADDING - bounds.bottom * effectiveScale + poseOffsetY,
   );
+}
+
+function requiredAnimation(
+  animations: Array<{ name: string; duration: number }>,
+  name: string,
+): { name: string; duration: number } {
+  const animation = animations.find((candidate) => candidate.name === name);
+  if (!animation) throw new Error(`Skeleton is missing required animation ${name}`);
+  return animation;
 }
 
 function rectangleData(rectangle: Rectangle): { x: number; y: number; width: number; height: number } {

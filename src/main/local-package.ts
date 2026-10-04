@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { safePathSegment } from "./model-descriptor.js";
 import type { CharacterManifest, ModelKind } from "./types.js";
 import { validateManifestFile } from "./validator.js";
 
@@ -10,9 +11,9 @@ export function localManifestPath(
 ): string {
   return join(
     assetsRoot,
-    safeSegment(characterName),
-    safeSegment(skin),
-    safeSegment(modelType),
+    safePathSegment(characterName),
+    safePathSegment(skin),
+    safePathSegment(modelType),
     "manifest.json",
   );
 }
@@ -30,10 +31,4 @@ export async function loadLocalCharacterPackage(manifestPath: string): Promise<{
   }
   if (!manifest.textures.length) throw new Error("manifest 没有 texture pages");
   return { manifest, modelDir: dirname(manifestPath) };
-}
-
-function safeSegment(value: string): string {
-  const segment = value.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
-  if (!segment || segment === "." || segment === "..") throw new Error(`非法路径段: ${value}`);
-  return segment;
 }

@@ -27,6 +27,18 @@ describe("desktop-pet state machine", () => {
     expect(animationForState("SPECIAL", specialCatalog)).toBe("Special");
   });
 
+  it("uses the same behavior core when switching skin/model animation inventories", () => {
+    const defaultSkin = mapAnimations(["Default", "Relax", "Move", "Interact", "Sit", "Sleep"]);
+    const specialSkin = mapAnimations(["Default", "Relax", "Move", "Interact", "Sit", "Sleep", "Special"]);
+    for (const selected of [defaultSkin, specialSkin]) {
+      expect(animationForState("IDLE", selected)).toBe("Relax");
+      expect(transitionPetState("IDLE", "CLICK")).toBe("INTERACT");
+      expect(transitionPetState("INTERACT", "INTERACT_COMPLETE")).toBe("IDLE");
+    }
+    expect(defaultSkin.special).toBeUndefined();
+    expect(specialSkin.special).toBe("Special");
+  });
+
   it("never uses a zero-duration Default entry as an idle behavior fallback", () => {
     expect(() => mapAnimations(["Default", "Move", "Interact", "Sit", "Sleep"]))
       .toThrow(/requires idle/);
