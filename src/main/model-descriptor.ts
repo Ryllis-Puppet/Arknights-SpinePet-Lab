@@ -3,6 +3,7 @@ import type {
   AnimationDescriptor,
   CharacterDescriptor,
   ModelDescriptor,
+  ModelIdentity,
   ModelKind,
   PrtsSpineMeta,
 } from "./types.js";
@@ -10,6 +11,21 @@ import {
   detectAnimationCapabilities,
   unknownAnimationCapabilities,
 } from "./animation-capabilities.js";
+
+export function modelIdentityFromManifest(manifest: {
+  internalId: string;
+  skin: string;
+  skinId?: string;
+  modelType: ModelKind;
+  modelId?: string;
+}): ModelIdentity {
+  const skinId = manifest.skinId ?? manifest.skin;
+  return {
+    characterId: manifest.internalId,
+    skinId,
+    modelId: manifest.modelId ?? `${skinId}/${manifest.modelType}`,
+  };
+}
 
 export function normalizePrtsCharacter(
   characterName: string,

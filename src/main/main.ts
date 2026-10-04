@@ -41,11 +41,11 @@ import {
   type DesktopDragSnapshot,
 } from "./desktop-drag.js";
 import {
-  desktopPositionKey,
   loadDesktopPosition,
   restoreDesktopPosition,
   saveDesktopPosition,
 } from "./desktop-position-store.js";
+import { modelIdentityFromManifest } from "./model-descriptor.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -880,14 +880,15 @@ async function openDesktopPreview(
     height: Math.max(0, displayWorkArea.height - 4),
   };
   const positionFile = join(app.getPath("userData"), "desktop-positions.json");
-  const positionKey = desktopPositionKey(
-    localPackage.manifest.characterName,
-    localPackage.manifest.skin,
-    localPackage.manifest.modelType,
-  );
+  const positionIdentity = modelIdentityFromManifest(localPackage.manifest);
+  const positionDisplayIdentity = {
+    characterName: localPackage.manifest.characterName,
+    skinName: localPackage.manifest.skin,
+    modelName: localPackage.manifest.modelType,
+  };
   const savedPosition = verifyOnly
     ? undefined
-    : await loadDesktopPosition(positionFile, positionKey);
+    : await loadDesktopPosition(positionFile, positionIdentity, positionDisplayIdentity);
   const initialPosition = restoreDesktopPosition(
     savedPosition,
     DESKTOP_WINDOW_GEOMETRY,
@@ -958,7 +959,7 @@ async function openDesktopPreview(
     mousePassthrough,
     verifyOnly
       ? undefined
-      : (position) => saveDesktopPosition(positionFile, positionKey, position),
+      : (position) => saveDesktopPosition(positionFile, positionIdentity, position),
   );
   win.once("closed", disposeDrag);
 

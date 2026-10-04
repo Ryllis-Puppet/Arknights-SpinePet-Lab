@@ -1,5 +1,17 @@
 export type ModelKind = "基建" | "正面" | "背面" | string;
 
+export interface ModelIdentity {
+  characterId: string;
+  skinId: string;
+  modelId: string;
+}
+
+export interface ModelDisplayIdentity {
+  characterName: string;
+  skinName: string;
+  modelName: string;
+}
+
 export type BehaviorCapability =
   | "relax"
   | "move"

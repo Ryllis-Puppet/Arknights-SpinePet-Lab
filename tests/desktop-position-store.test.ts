@@ -4,32 +4,101 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   desktopPositionKey,
+  legacyDesktopPositionKey,
   loadDesktopPosition,
   restoreDesktopPosition,
   saveDesktopPosition,
 } from "../src/main/desktop-position-store.js";
+import type { ModelIdentity } from "../src/main/types.js";
+
+const amiyaDefault: ModelIdentity = {
+  characterId: "char_1037_amiya3",
+  skinId: "默认",
+  modelId: "默认/基建",
+};
+
+const amiyaDisplay = {
+  characterName: "阿米娅(医疗)",
+  skinName: "默认",
+  modelName: "基建",
+};
 
 describe("desktop position persistence", () => {
-  it("saves and reads the last position for the same pet", async () => {
+  it("writes schema v2 and reads by stable model identity", async () => {
     const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
     const file = join(directory, "desktop-positions.json");
-    const key = desktopPositionKey("阿米娅(医疗)", "默认", "基建");
 
-    await saveDesktopPosition(file, key, { x: 420, y: 180 });
+    await saveDesktopPosition(file, amiyaDefault, { x: 420, y: 180 });
 
-    expect(await loadDesktopPosition(file, key)).toEqual({ x: 420, y: 180 });
-    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ version: 1 });
+    expect(await loadDesktopPosition(file, amiyaDefault, amiyaDisplay))
+      .toEqual({ x: 420, y: 180 });
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ version: 2 });
   });
 
-  it("keeps positions isolated by character, skin, and model", async () => {
+  it.each([
+    [{ ...amiyaDefault, characterId: "char_other" }, "characterId"],
+    [{ ...amiyaDefault, skinId: "skin_other" }, "skinId"],
+    [{ ...amiyaDefault, modelId: "model_other" }, "modelId"],
+  ] as const)("keeps positions isolated when %s changes", async (otherIdentity) => {
     const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
     const file = join(directory, "desktop-positions.json");
-    const defaultKey = desktopPositionKey("阿米娅(医疗)", "默认", "基建");
-    const skinKey = desktopPositionKey("阿米娅(医疗)", "寰宇独奏", "基建");
 
-    await saveDesktopPosition(file, defaultKey, { x: 420, y: 180 });
+    await saveDesktopPosition(file, amiyaDefault, { x: 420, y: 180 });
 
-    expect(await loadDesktopPosition(file, skinKey)).toBeUndefined();
+    expect(await loadDesktopPosition(file, otherIdentity, amiyaDisplay)).toBeUndefined();
+  });
+
+  it("does not collide when display names match but internal IDs differ", () => {
+    expect(desktopPositionKey(amiyaDefault)).not.toBe(desktopPositionKey({
+      ...amiyaDefault,
+      characterId: "char_same_display_name",
+    }));
+  });
+
+  it("migrates a valid schema v1 display-name key and preserves the legacy entry", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
+    const file = join(directory, "desktop-positions.json");
+    const legacyKey = legacyDesktopPositionKey(
+      amiyaDisplay.characterName,
+      amiyaDisplay.skinName,
+      amiyaDisplay.modelName,
+    );
+    await writeFile(file, `${JSON.stringify({
+      version: 1,
+      positions: { [legacyKey]: { x: 420, y: 180 } },
+    })}\n`, "utf8");
+
+    expect(await loadDesktopPosition(file, amiyaDefault, amiyaDisplay))
+      .toEqual({ x: 420, y: 180 });
+    const migrated = JSON.parse(await readFile(file, "utf8")) as {
+      version: number;
+      positions: Record<string, unknown>;
+      legacyPositions: Record<string, unknown>;
+    };
+    expect(migrated.version).toBe(2);
+    expect(migrated.positions[desktopPositionKey(amiyaDefault)]).toEqual({ x: 420, y: 180 });
+    expect(migrated.legacyPositions[legacyKey]).toEqual({ x: 420, y: 180 });
+
+    migrated.legacyPositions[legacyKey] = { x: 999, y: 999 };
+    await writeFile(file, `${JSON.stringify(migrated)}\n`, "utf8");
+    expect(await loadDesktopPosition(file, amiyaDefault, amiyaDisplay))
+      .toEqual({ x: 420, y: 180 });
+  });
+
+  it("falls back safely when a schema v1 key is damaged", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
+    const file = join(directory, "desktop-positions.json");
+    const legacyKey = legacyDesktopPositionKey(
+      amiyaDisplay.characterName,
+      amiyaDisplay.skinName,
+      amiyaDisplay.modelName,
+    );
+    await writeFile(file, `${JSON.stringify({
+      version: 1,
+      positions: { [legacyKey]: { x: "broken", y: 180 } },
+    })}\n`, "utf8");
+
+    expect(await loadDesktopPosition(file, amiyaDefault, amiyaDisplay)).toBeUndefined();
   });
 
   it("falls back safely when the stored file is invalid", async () => {
@@ -37,7 +106,7 @@ describe("desktop position persistence", () => {
     const file = join(directory, "desktop-positions.json");
     await writeFile(file, "not-json", "utf8");
 
-    expect(await loadDesktopPosition(file, "pet")).toBeUndefined();
+    expect(await loadDesktopPosition(file, amiyaDefault, amiyaDisplay)).toBeUndefined();
   });
 
   it("clamps an out-of-range saved position back into the current workArea", () => {

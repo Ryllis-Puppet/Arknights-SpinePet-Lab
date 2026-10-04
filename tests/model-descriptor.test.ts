@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectAnimationCapabilities } from "../src/main/animation-capabilities.js";
-import { normalizePrtsCharacter } from "../src/main/model-descriptor.js";
+import {
+  modelIdentityFromManifest,
+  normalizePrtsCharacter,
+} from "../src/main/model-descriptor.js";
 import { selectModel } from "../src/main/package-manager.js";
 import type { PrtsSpineMeta } from "../src/main/types.js";
 
@@ -32,6 +35,32 @@ function character() {
 }
 
 describe("standardized character, skin and model discovery", () => {
+  it("uses manifest internal IDs as the stable model identity", () => {
+    expect(modelIdentityFromManifest({
+      internalId: "char_fixture",
+      skin: "显示皮肤",
+      skinId: "skin_fixture",
+      modelType: "基建",
+      modelId: "model_fixture",
+    })).toEqual({
+      characterId: "char_fixture",
+      skinId: "skin_fixture",
+      modelId: "model_fixture",
+    });
+  });
+
+  it("keeps schema v1 packages addressable with descriptor-compatible fallback IDs", () => {
+    expect(modelIdentityFromManifest({
+      internalId: "char_fixture",
+      skin: "默认",
+      modelType: "基建",
+    })).toEqual({
+      characterId: "char_fixture",
+      skinId: "默认",
+      modelId: "默认/基建",
+    });
+  });
+
   it("returns every skin and only the models actually present in PRTS meta", () => {
     const resolved = character();
     expect(resolved.skins.map((skin) => skin.name)).toEqual(["主题皮肤", "默认"]);
