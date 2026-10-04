@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld("desktopPet", {
     return ipcRenderer.invoke("desktop:start-drag", point);
   },
   updateDrag(point) {
-    ipcRenderer.send("desktop:update-drag", point);
+    return ipcRenderer.invoke("desktop:update-drag", point);
   },
   endDrag(point) {
     return ipcRenderer.invoke("desktop:end-drag", point);

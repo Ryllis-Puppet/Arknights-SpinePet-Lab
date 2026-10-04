@@ -33,7 +33,7 @@ import {
   type InteractionBounds,
   type InteractionPose,
 } from "../main/desktop-interaction";
-import { DesktopDragGesture, type DesktopDragSnapshot } from "../main/desktop-drag";
+import { DesktopDragLifecycle, type DesktopDragSnapshot } from "../main/desktop-drag";
 import {
   calculateViewportOverflow,
   type ViewportOverflow,
@@ -151,7 +151,7 @@ interface DesktopPetBridge {
     interactionBounds: InteractionBounds,
   ): Promise<boolean>;
   startDrag(point: { x: number; y: number }): Promise<DesktopDragSnapshot>;
-  updateDrag(point: { x: number; y: number }): void;
+  updateDrag(point: { x: number; y: number }): Promise<void>;
   endDrag(point: { x: number; y: number }): Promise<DesktopDragSnapshot>;
   cancelDrag(): Promise<DesktopDragSnapshot>;
   setUserScale(userScale: UserScale): Promise<NormalWindowScaleSnapshot>;
@@ -405,12 +405,6 @@ async function boot(): Promise<DesktopDiagnostics> {
   let specialCompletionPromise: Promise<void> = Promise.resolve();
   let activeSpecialCycle: SpecialWindowCycle | undefined;
   const specialWindowCycles: SpecialWindowCycle[] = [];
-  const dragGesture = new DesktopDragGesture();
-  let dragPreparation: Promise<boolean> | undefined;
-  let dragStart: Promise<DesktopDragSnapshot | undefined> | undefined;
-  let dragInProgress = false;
-  let latestDragScreenPoint: { x: number; y: number } | undefined;
-  let gestureCompletion: Promise<void> = Promise.resolve();
 
   const currentInteractionLocalBounds = (): Rectangle =>
     interactionLocalBoundsByPose[interactionPoseForState(state)];
@@ -814,79 +808,50 @@ async function boot(): Promise<DesktopDiagnostics> {
     y: event.screenY,
   });
   const resumeAfterDrag = (): void => {
-    dragInProgress = false;
-    latestDragScreenPoint = undefined;
     lastActivityAt = performance.now();
     enterState("IDLE");
     clearStateTimer();
     stateTimer = window.setTimeout(runAutomaticBehavior, DRAG_IDLE_COOLDOWN_MS);
   };
-  const startPreparedDrag = (point: { x: number; y: number }): Promise<DesktopDragSnapshot | undefined> => {
-    if (dragStart) return dragStart;
-    latestDragScreenPoint = point;
-    dragStart = (async () => {
-      const prepared = await dragPreparation;
-      if (!prepared || state === "SPECIAL") {
-        dragGesture.cancel();
-        await window.desktopPet.cancelDrag();
-        return undefined;
-      }
+  const dragLifecycle = new DesktopDragLifecycle({
+    prepare: (point, bounds) => window.desktopPet.prepareDrag(point, bounds),
+    start: (point) => window.desktopPet.startDrag(point),
+    update: (point) => window.desktopPet.updateDrag(point),
+    end: (point) => window.desktopPet.endDrag(point),
+    cancel: () => window.desktopPet.cancelDrag(),
+    pauseAutomatic: () => {
       clearStateTimer();
-      window.desktopPet.setMovement(0);
-      const snapshot = await window.desktopPet.startDrag(point);
-      dragInProgress = true;
-      if (latestDragScreenPoint
-        && (latestDragScreenPoint.x !== point.x || latestDragScreenPoint.y !== point.y)) {
-        window.desktopPet.updateDrag(latestDragScreenPoint);
-      }
-      return snapshot;
-    })();
-    return dragStart;
+      if (state === "MOVE") window.desktopPet.setMovement(0);
+    },
+    resumeAutomatic: resumeAfterDrag,
+    click: () => {
+      if (state !== "SPECIAL") dispatch("CLICK");
+    },
+    reportError: recordRuntimeError,
+  });
+  const cancelGesture = (reason: string): void => {
+    void dragLifecycle.cancelGesture(reason).catch(recordRuntimeError);
   };
   const handleMouseDown = (event: MouseEvent): void => {
     if (event.button !== 0 || state === "SPECIAL"
       || !containsInteractionPoint(currentInteractionBounds(), clientPoint(event))) return;
-    dragGesture.press(clientPoint(event));
-    clearStateTimer();
-    if (state === "MOVE") window.desktopPet.setMovement(0);
-    dragPreparation = window.desktopPet.prepareDrag(
+    dragLifecycle.press(
+      clientPoint(event),
       screenPoint(event),
       currentInteractionBounds(),
     );
-    dragStart = undefined;
-    latestDragScreenPoint = screenPoint(event);
   };
   const handleMouseMove = (event: MouseEvent): void => {
     window.desktopPet.updatePointer(clientPoint(event));
-    latestDragScreenPoint = screenPoint(event);
-    const result = dragGesture.move(clientPoint(event));
-    if (result === "DRAG_START") {
-      void startPreparedDrag(screenPoint(event)).catch(recordRuntimeError);
-    } else if (result === "DRAG_MOVE") {
-      if (dragInProgress) window.desktopPet.updateDrag(screenPoint(event));
+    if (dragLifecycle.active && event.buttons === 0) {
+      cancelGesture("lost-mouseup");
+      return;
     }
+    dragLifecycle.move(clientPoint(event), screenPoint(event));
   };
   const handleMouseUp = (event: MouseEvent): void => {
-    if (event.button !== 0 || !dragGesture.active) return;
-    const result = dragGesture.release();
-    gestureCompletion = (async () => {
-      if (result === "CLICK") {
-        const prepared = await dragPreparation;
-        await window.desktopPet.cancelDrag();
-        if (prepared && state !== "SPECIAL") dispatch("CLICK");
-      } else if (result === "DRAG_END") {
-        await startPreparedDrag(screenPoint(event));
-        if (dragInProgress) {
-          try {
-            await window.desktopPet.endDrag(screenPoint(event));
-          } finally {
-            resumeAfterDrag();
-          }
-        }
-      }
-      dragPreparation = undefined;
-      dragStart = undefined;
-    })().catch(recordRuntimeError);
+    if (event.button !== 0 || !dragLifecycle.active) return;
+    void dragLifecycle.release(screenPoint(event)).catch(recordRuntimeError);
   };
 
   window.desktopPet.onMovementEnded(() => dispatch("MOVE_FINISHED"));
@@ -897,7 +862,13 @@ async function boot(): Promise<DesktopDiagnostics> {
   window.addEventListener("mouseup", handleMouseUp);
   window.addEventListener("mouseleave", () => {
     window.desktopPet.clearPointer();
+    cancelGesture("mouseleave");
   });
+  window.addEventListener("blur", () => cancelGesture("blur"));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelGesture("visibilitychange");
+  });
+  window.addEventListener("pagehide", () => cancelGesture("teardown"));
   window.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     window.desktopPet.showContextMenu();
@@ -1087,7 +1058,7 @@ async function boot(): Promise<DesktopDiagnostics> {
           screenX: specialPoint.x + 20,
           screenY: specialPoint.y,
         }));
-        specialDragBlocked = state === "SPECIAL" && !dragGesture.active && !dragInProgress;
+        specialDragBlocked = state === "SPECIAL" && !dragLifecycle.active && !dragLifecycle.dragging;
         if (specialDuration !== null) {
           advancePet(specialDuration + 0.01);
           await specialCompletionPromise;
@@ -1215,7 +1186,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         screenX: request.endScreen.x,
         screenY: request.endScreen.y,
       }));
-      await gestureCompletion;
+      await dragLifecycle.settled;
       const stateAfter = state;
       const animationAfter = pet.state.getCurrent(0)?.animation.name ?? "";
       const interactionBoundsAfter = currentInteractionBounds();

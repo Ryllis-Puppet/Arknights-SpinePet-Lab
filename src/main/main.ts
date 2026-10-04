@@ -802,9 +802,11 @@ function installDesktopDrag(
       throw error;
     }
   };
-  const onUpdate = (event: Electron.IpcMainEvent, value: unknown): void => {
-    if (event.sender !== win.webContents || !isPoint(value) || !controller.dragging) return;
-    controller.update(value);
+  const onUpdate = (event: Electron.IpcMainInvokeEvent, value: unknown): DesktopDragSnapshot => {
+    if (event.sender !== win.webContents || !isPoint(value) || !controller.dragging) {
+      throw new Error("Invalid desktop drag update request");
+    }
+    return controller.update(value);
   };
   const onEnd = async (
     event: Electron.IpcMainInvokeEvent,
@@ -836,7 +838,7 @@ function installDesktopDrag(
 
   ipcMain.handle("desktop:prepare-drag", onPrepare);
   ipcMain.handle("desktop:start-drag", onStart);
-  ipcMain.on("desktop:update-drag", onUpdate);
+  ipcMain.handle("desktop:update-drag", onUpdate);
   ipcMain.handle("desktop:end-drag", onEnd);
   ipcMain.handle("desktop:cancel-drag", onCancel);
   return () => {
@@ -844,7 +846,7 @@ function installDesktopDrag(
     mousePassthrough.setDragging(false);
     ipcMain.removeHandler("desktop:prepare-drag");
     ipcMain.removeHandler("desktop:start-drag");
-    ipcMain.removeListener("desktop:update-drag", onUpdate);
+    ipcMain.removeHandler("desktop:update-drag");
     ipcMain.removeHandler("desktop:end-drag");
     ipcMain.removeHandler("desktop:cancel-drag");
   };

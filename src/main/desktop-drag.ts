@@ -90,6 +90,210 @@ export interface DesktopDragSnapshot extends Rectangle {
   dragging: boolean;
 }
 
+export interface DesktopDragLifecycleAdapter {
+  prepare(point: Point, interactionBounds: Rectangle): Promise<boolean>;
+  start(point: Point): Promise<DesktopDragSnapshot>;
+  update(point: Point): Promise<void>;
+  end(point: Point): Promise<DesktopDragSnapshot>;
+  cancel(): Promise<DesktopDragSnapshot>;
+  pauseAutomatic(): void;
+  resumeAutomatic(reason: string): void;
+  click(): void;
+  reportError(error: unknown): void;
+}
+
+export class DesktopDragLifecycle {
+  readonly #gesture = new DesktopDragGesture();
+  #generation = 0;
+  #preparation: Promise<boolean> | undefined;
+  #start: Promise<DesktopDragSnapshot | undefined> | undefined;
+  #dragging = false;
+  #paused = false;
+  #latestScreenPoint: Point | undefined;
+  #settled: Promise<void> = Promise.resolve();
+
+  constructor(private readonly adapter: DesktopDragLifecycleAdapter) {}
+
+  get active(): boolean {
+    return this.#gesture.active || this.#paused;
+  }
+
+  get dragging(): boolean {
+    return this.#dragging;
+  }
+
+  get settled(): Promise<void> {
+    return this.#settled;
+  }
+
+  press(
+    clientPoint: Point,
+    screenPoint: Point,
+    interactionBounds: Rectangle,
+    enabled = true,
+  ): void {
+    if (this.active) {
+      void this.cancelGesture("replaced");
+      return;
+    }
+    this.#gesture.press(clientPoint, enabled);
+    if (!this.#gesture.active) return;
+
+    const generation = ++this.#generation;
+    this.#paused = true;
+    this.#latestScreenPoint = { ...screenPoint };
+    this.adapter.pauseAutomatic();
+    this.#preparation = (async () => {
+      try {
+        const prepared = await this.adapter.prepare(screenPoint, interactionBounds);
+        if (!prepared && generation === this.#generation) {
+          await this.cancelGesture("prepare-declined");
+        }
+        return prepared;
+      } catch (error) {
+        if (generation === this.#generation) {
+          this.adapter.reportError(error);
+          await this.cancelGesture("prepare-rejected");
+        }
+        return false;
+      }
+    })();
+    this.#settled = this.#preparation.then(() => undefined);
+  }
+
+  move(clientPoint: Point, screenPoint: Point): DragGestureResult {
+    this.#latestScreenPoint = { ...screenPoint };
+    const result = this.#gesture.move(clientPoint);
+    if (result === "DRAG_START") {
+      this.#settled = this.#startPreparedDrag(screenPoint).then(() => undefined);
+    } else if (result === "DRAG_MOVE" && this.#dragging) {
+      this.#settled = this.#updateDrag(screenPoint);
+    }
+    return result;
+  }
+
+  release(screenPoint: Point): Promise<void> {
+    const result = this.#gesture.release();
+    const generation = this.#generation;
+    const completion = (async () => {
+      if (result === "CLICK") {
+        const prepared = await this.#preparation;
+        if (!prepared || generation !== this.#generation) return;
+        try {
+          await this.adapter.cancel();
+        } catch (error) {
+          this.adapter.reportError(error);
+          await this.cancelGesture("cancel-rejected");
+          return;
+        }
+        if (generation !== this.#generation) return;
+        this.#finishWithoutResume();
+        this.adapter.click();
+        return;
+      }
+
+      if (result === "DRAG_END") {
+        await this.#startPreparedDrag(screenPoint);
+        if (generation !== this.#generation || !this.#dragging) return;
+        try {
+          await this.adapter.end(screenPoint);
+        } catch (error) {
+          this.adapter.reportError(error);
+          await this.cancelGesture("end-rejected");
+          return;
+        }
+        if (generation === this.#generation) this.#finishAndResume("drag-end");
+      }
+    })();
+    this.#settled = completion;
+    return completion;
+  }
+
+  async cancelGesture(reason: string): Promise<void> {
+    const shouldCancel = this.active
+      || this.#preparation !== undefined
+      || this.#start !== undefined
+      || this.#dragging;
+    const shouldResume = this.#paused;
+    ++this.#generation;
+    this.#resetLocal();
+    if (shouldCancel) {
+      try {
+        await this.adapter.cancel();
+      } catch (error) {
+        this.adapter.reportError(error);
+      }
+    }
+    if (shouldResume) {
+      this.#paused = false;
+      this.adapter.resumeAutomatic(reason);
+    }
+  }
+
+  async #startPreparedDrag(point: Point): Promise<DesktopDragSnapshot | undefined> {
+    if (this.#start) return this.#start;
+    const generation = this.#generation;
+    this.#start = (async () => {
+      const prepared = await this.#preparation;
+      if (!prepared || generation !== this.#generation) return undefined;
+      try {
+        const snapshot = await this.adapter.start(point);
+        if (generation !== this.#generation) {
+          await this.adapter.cancel().catch((error) => this.adapter.reportError(error));
+          return undefined;
+        }
+        this.#dragging = true;
+        const latest = this.#latestScreenPoint;
+        if (latest && (latest.x !== point.x || latest.y !== point.y)) {
+          await this.#updateDrag(latest);
+        }
+        return snapshot;
+      } catch (error) {
+        if (generation === this.#generation) {
+          this.adapter.reportError(error);
+          await this.cancelGesture("start-rejected");
+        }
+        return undefined;
+      }
+    })();
+    return this.#start;
+  }
+
+  async #updateDrag(point: Point): Promise<void> {
+    const generation = this.#generation;
+    try {
+      await this.adapter.update(point);
+    } catch (error) {
+      if (generation === this.#generation) {
+        this.adapter.reportError(error);
+        await this.cancelGesture("update-rejected");
+      }
+    }
+  }
+
+  #finishWithoutResume(): void {
+    ++this.#generation;
+    this.#resetLocal();
+    this.#paused = false;
+  }
+
+  #finishAndResume(reason: string): void {
+    const shouldResume = this.#paused;
+    ++this.#generation;
+    this.#resetLocal();
+    this.#paused = false;
+    if (shouldResume) this.adapter.resumeAutomatic(reason);
+  }
+
+  #resetLocal(): void {
+    this.#gesture.cancel();
+    this.#preparation = undefined;
+    this.#start = undefined;
+    this.#dragging = false;
+    this.#latestScreenPoint = undefined;
+  }
+}
+
 export class DesktopWindowDragController {
   #initialCursor: Point | undefined;
   #initialContentBounds: Rectangle | undefined;

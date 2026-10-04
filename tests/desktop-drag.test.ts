@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DESKTOP_DRAG_THRESHOLD,
+  DesktopDragLifecycle,
   DesktopDragGesture,
   DesktopWindowDragController,
   dragContentBounds,
+  type DesktopDragLifecycleAdapter,
 } from "../src/main/desktop-drag.js";
 import { normalWindowGeometry, SUPPORTED_USER_SCALES } from "../src/main/scale-model.js";
 
@@ -107,5 +109,102 @@ describe("desktop drag geometry", () => {
 
     expect(result.x - 400).toBe(15);
     expect(result.y - 200).toBe(30);
+  });
+});
+
+describe("desktop drag lifecycle cancellation", () => {
+  function createHarness(overrides: Partial<DesktopDragLifecycleAdapter> = {}) {
+    const events: string[] = [];
+    const adapter: DesktopDragLifecycleAdapter = {
+      prepare: async () => {
+        events.push("prepare");
+        return true;
+      },
+      start: async () => {
+        events.push("start");
+        return { x: 100, y: 100, width: 600, height: 650, dragging: true };
+      },
+      update: async () => {
+        events.push("update");
+      },
+      end: async () => {
+        events.push("end");
+        return { x: 120, y: 110, width: 600, height: 650, dragging: false };
+      },
+      cancel: async () => {
+        events.push("cancel");
+        return { x: 100, y: 100, width: 600, height: 650, dragging: false };
+      },
+      pauseAutomatic: () => events.push("pause"),
+      resumeAutomatic: (reason) => events.push(`resume:${reason}`),
+      click: () => events.push("click"),
+      reportError: (error) => events.push(`error:${String(error)}`),
+      ...overrides,
+    };
+    return { lifecycle: new DesktopDragLifecycle(adapter), events };
+  }
+
+  const interactionBounds = { x: 200, y: 300, width: 100, height: 200 };
+
+  it.each(["mouseleave", "blur", "visibilitychange", "teardown", "lost-mouseup"] as const)(
+    "atomically cancels a pressed or active gesture on %s",
+    async (reason) => {
+      const { lifecycle, events } = createHarness();
+      lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+      if (reason === "lost-mouseup") {
+        lifecycle.move({ x: 240, y: 350 }, { x: 640, y: 550 });
+      }
+      await lifecycle.cancelGesture(reason);
+
+      expect(lifecycle.active).toBe(false);
+      expect(lifecycle.dragging).toBe(false);
+      expect(events).toContain("cancel");
+      expect(events).toContain(`resume:${reason}`);
+    },
+  );
+
+  it.each(["prepare", "start", "update", "end"] as const)(
+    "recovers when drag %s IPC rejects",
+    async (operation) => {
+      const failure = new Error(`${operation} rejected`);
+      const overrides: Partial<DesktopDragLifecycleAdapter> = {
+        [operation]: async () => {
+          throw failure;
+        },
+      };
+      const { lifecycle, events } = createHarness(overrides);
+      lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+      lifecycle.move({ x: 240, y: 350 }, { x: 640, y: 550 });
+      await lifecycle.settled;
+      if (operation === "update") {
+        lifecycle.move({ x: 250, y: 350 }, { x: 650, y: 550 });
+        await lifecycle.settled;
+      } else if (operation === "end") {
+        await lifecycle.release({ x: 650, y: 550 });
+      }
+
+      expect(lifecycle.active).toBe(false);
+      expect(lifecycle.dragging).toBe(false);
+      expect(events).toContain(`error:Error: ${operation} rejected`);
+      expect(events.some((event) => event.startsWith("resume:"))).toBe(true);
+    },
+  );
+
+  it("allows a normal click and drag after cancellation and resumes automatic behavior", async () => {
+    const { lifecycle, events } = createHarness();
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    await lifecycle.cancelGesture("mouseleave");
+
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    await lifecycle.release({ x: 630, y: 550 });
+    expect(events.filter((event) => event === "click")).toHaveLength(1);
+
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    lifecycle.move({ x: 240, y: 350 }, { x: 640, y: 550 });
+    await lifecycle.settled;
+    await lifecycle.release({ x: 660, y: 560 });
+
+    expect(events.filter((event) => event === "end")).toHaveLength(1);
+    expect(events.some((event) => event === "resume:drag-end")).toBe(true);
   });
 });
