@@ -21,7 +21,6 @@ import {
 } from "../main/pose-ground";
 import {
   calculateEffectiveScale,
-  DEFAULT_USER_SCALE,
   groundInset,
   PRODUCTION_SCALE,
   requireUserScale,
@@ -39,6 +38,11 @@ import {
   calculateViewportOverflow,
   type ViewportOverflow,
 } from "../main/desktop-window";
+import type {
+  ScaleChangeAccepted,
+  ScaleChangeResult,
+  ScaleStateSnapshot,
+} from "../main/desktop-scale";
 import "./desktop-style.css";
 
 interface Manifest {
@@ -155,20 +159,13 @@ interface DesktopPetBridge {
   updateDrag(point: { x: number; y: number }): Promise<void>;
   endDrag(point: { x: number; y: number }): Promise<DesktopDragSnapshot>;
   cancelDrag(): Promise<DesktopDragSnapshot>;
-  setUserScale(userScale: UserScale): Promise<NormalWindowScaleSnapshot>;
+  setUserScale(userScale: UserScale): Promise<ScaleChangeResult>;
+  getUserScale(): Promise<ScaleStateSnapshot>;
   showContextMenu(): void;
   expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
   restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
   onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
-}
-
-interface NormalWindowScaleSnapshot {
-  previousUserScale: UserScale;
-  userScale: UserScale;
-  previousContentBounds: InteractionBounds;
-  contentBounds: InteractionBounds;
-  desktopAnchor: { x: number; y: number };
 }
 
 interface UserScaleSnapshot {
@@ -381,16 +378,16 @@ async function boot(): Promise<DesktopDiagnostics> {
     ? measureAnimationBounds(asset.spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
     : undefined;
   let normalViewportSize = { width: app.screen.width, height: app.screen.height };
-  let userScale: UserScale = DEFAULT_USER_SCALE;
-  let displayUserScale = userScale as number;
-  let scaleTarget: UserScale = userScale;
+  const initialScaleState = await window.desktopPet.getUserScale();
+  let displayUserScale = initialScaleState.committedUserScale as number;
+  let scaleTarget: UserScale = initialScaleState.committedUserScale;
   let scaleAnimation: Promise<void> | undefined;
   let scaleTransition: Promise<void> = Promise.resolve();
   let lastScaleSamples = [displayUserScale];
   let sitGroundCorrection = calculateSitGroundCorrection(
     stableBounds,
     sitBounds,
-    userScale,
+    displayUserScale,
   );
   let state: PetState = "IDLE";
   const transitionRevision = new TransitionRevision();
@@ -682,69 +679,6 @@ async function boot(): Promise<DesktopDiagnostics> {
     return true;
   };
 
-  const setUserScale = async (requestedScale: number): Promise<UserScaleSnapshot> => {
-    if (state === "SPECIAL") {
-      throw new Error("userScale cannot change while Special is playing");
-    }
-    const nextUserScale = requireUserScale(requestedScale);
-    const previousUserScale = userScale;
-    const interactionBoundsBefore = currentInteractionBounds();
-    const animation = pet.state.getCurrent(0)?.animation.name ?? "";
-    const animationRevisionBefore = animationRevision;
-    const previousCorrection = sitGroundCorrection;
-    const previousDisplayUserScale = displayUserScale;
-    const previousScaleTarget = scaleTarget;
-
-    userScale = nextUserScale;
-    displayUserScale = nextUserScale;
-    scaleTarget = nextUserScale;
-    sitGroundCorrection = calculateSitGroundCorrection(
-      stableBounds,
-      sitBounds,
-      userScale,
-    );
-
-    let windowSnapshot: NormalWindowScaleSnapshot;
-    try {
-      windowSnapshot = await window.desktopPet.setUserScale(nextUserScale);
-    } catch (error) {
-      userScale = previousUserScale;
-      displayUserScale = previousDisplayUserScale;
-      scaleTarget = previousScaleTarget;
-      sitGroundCorrection = previousCorrection;
-      updatePoseGroundLock(0);
-      throw error;
-    }
-
-    viewportOffset = { x: 0, y: 0 };
-    updatePoseGroundLock(0);
-    app.render();
-    const desktopAnchorAfter = {
-      x: windowSnapshot.contentBounds.x + windowSnapshot.contentBounds.width / 2,
-      y: windowSnapshot.contentBounds.y
-        + windowSnapshot.contentBounds.height
-        - groundInset(),
-    };
-    return {
-      previousUserScale,
-      userScale,
-      effectiveScale: calculateEffectiveScale(userScale),
-      displayScale: pet.scale.y,
-      state,
-      animation: pet.state.getCurrent(0)?.animation.name ?? "",
-      animationRevisionBefore,
-      animationRevisionAfter: animationRevision,
-      normalContentBounds: { ...windowSnapshot.contentBounds },
-      logicalSize: { width: app.screen.width, height: app.screen.height },
-      pixelSize: { width: canvas.width, height: canvas.height },
-      desktopAnchorBefore: { ...windowSnapshot.desktopAnchor },
-      desktopAnchorAfter,
-      interactionBoundsBefore,
-      interactionBoundsAfter: currentInteractionBounds(),
-      sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
-    };
-  };
-
   const applyVisualUserScale = (visualScale: number): void => {
     displayUserScale = visualScale;
     sitGroundCorrection = calculateSitGroundCorrection(stableBounds, sitBounds, displayUserScale);
@@ -780,9 +714,70 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
   };
 
+  const requestCommittedScale = async (nextScale: UserScale): Promise<ScaleChangeAccepted> => {
+    let result: ScaleChangeResult;
+    try {
+      result = await window.desktopPet.setUserScale(nextScale);
+    } catch (error) {
+      const synchronized = await window.desktopPet.getUserScale();
+      scaleTarget = synchronized.committedUserScale;
+      applyVisualUserScale(scaleTarget);
+      throw error;
+    }
+    if (!result.accepted) {
+      throw new Error(`userScale change rejected: ${result.reason}`);
+    }
+    return result;
+  };
+
+  const setUserScale = async (requestedScale: number): Promise<UserScaleSnapshot> => {
+    if (state === "SPECIAL") {
+      throw new Error("userScale cannot change while Special is playing");
+    }
+    const nextUserScale = requireUserScale(requestedScale);
+    const interactionBoundsBefore = currentInteractionBounds();
+    const animationRevisionBefore = animationRevision;
+    const windowSnapshot = await requestCommittedScale(nextUserScale);
+
+    displayUserScale = windowSnapshot.committedUserScale;
+    scaleTarget = windowSnapshot.committedUserScale;
+    sitGroundCorrection = calculateSitGroundCorrection(
+      stableBounds,
+      sitBounds,
+      displayUserScale,
+    );
+    viewportOffset = { x: 0, y: 0 };
+    updatePoseGroundLock(0);
+    app.render();
+    const desktopAnchorAfter = {
+      x: windowSnapshot.contentBounds.x + windowSnapshot.contentBounds.width / 2,
+      y: windowSnapshot.contentBounds.y
+        + windowSnapshot.contentBounds.height
+        - groundInset(),
+    };
+    return {
+      previousUserScale: windowSnapshot.previousUserScale,
+      userScale: windowSnapshot.committedUserScale,
+      effectiveScale: calculateEffectiveScale(windowSnapshot.committedUserScale),
+      displayScale: pet.scale.y,
+      state,
+      animation: pet.state.getCurrent(0)?.animation.name ?? "",
+      animationRevisionBefore,
+      animationRevisionAfter: animationRevision,
+      normalContentBounds: { ...windowSnapshot.contentBounds },
+      logicalSize: { width: app.screen.width, height: app.screen.height },
+      pixelSize: { width: canvas.width, height: canvas.height },
+      desktopAnchorBefore: { ...windowSnapshot.desktopAnchor },
+      desktopAnchorAfter,
+      interactionBoundsBefore,
+      interactionBoundsAfter: currentInteractionBounds(),
+      sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
+    };
+  };
+
   const scaleTransitionSnapshot = (): ScaleTransitionSnapshot => ({
-    userScale,
-    effectiveScale: calculateEffectiveScale(userScale),
+    userScale: scaleTarget,
+    effectiveScale: calculateEffectiveScale(scaleTarget),
     displayScale: pet.scale.y,
     state,
     animationRevision,
@@ -796,9 +791,8 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
     const nextScale = requireUserScale(requestedScale);
     if (nextScale === scaleTarget && !scaleAnimation) return scaleTransitionSnapshot();
-    await window.desktopPet.setUserScale(nextScale);
-    userScale = nextScale;
-    scaleTarget = nextScale;
+    const result = await requestCommittedScale(nextScale);
+    scaleTarget = result.committedUserScale;
     if (!scaleAnimation) {
       lastScaleSamples = [displayUserScale];
       scaleAnimation = animateScale()
@@ -888,7 +882,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   window.desktopPet.onUserScaleSelected((nextScale) => {
     void selectUserScale(nextScale)
       .then(() => {
-        console.log(`[desktop] userScale=${userScale} (${Math.round(userScale * 100)}%)`);
+        console.log(`[desktop] userScale=${scaleTarget} (${Math.round(scaleTarget * 100)}%)`);
       })
       .catch(recordRuntimeError);
   });
@@ -1020,7 +1014,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialInteractionBounds: InteractionBounds | null = null;
       if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
         await setUserScale(1.25);
-        specialUserScale = userScale;
+        specialUserScale = scaleTarget;
         dispatch(specialSchedulerEvent);
         await specialStartPromise;
         advancePet(0);
@@ -1030,7 +1024,7 @@ async function boot(): Promise<DesktopDiagnostics> {
           await setUserScale(0.75);
           specialScaleChangeRejected = false;
         } catch {
-          specialScaleChangeRejected = state === "SPECIAL" && userScale === 1.25;
+          specialScaleChangeRejected = state === "SPECIAL" && scaleTarget === 1.25;
         }
         const specialEntry = pet.state.getCurrent(0);
         specialAnimation = specialEntry?.animation.name ?? null;
@@ -1161,7 +1155,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       app.render();
       const stateBefore = state;
       const interactionBoundsBefore = currentInteractionBounds();
-      const userScaleBefore = userScale;
+      const userScaleBefore = scaleTarget;
       const displayScaleBefore = pet.scale.y;
       const localAnchorBefore = { x: pet.position.x, y: pet.position.y };
       const eventOptions = {
@@ -1211,7 +1205,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         interactionBoundsBefore,
         interactionBoundsAfter,
         userScaleBefore,
-        userScaleAfter: userScale,
+        userScaleAfter: scaleTarget,
         displayScaleBefore,
         displayScaleAfter: pet.scale.y,
         localAnchorBefore,
@@ -1230,7 +1224,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const surfaces = [document.documentElement, document.body, stage, canvas];
   const transparentSurfaces = surfaces.every((surface) => getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)");
   if (!transparentSurfaces) throw new Error("HTML/body/stage/canvas contains an opaque background");
-  const currentGroundInset = groundInset(userScale);
+  const currentGroundInset = groundInset(scaleTarget);
   if (renderedBounds.x < currentGroundInset - 1 || renderedBounds.y < currentGroundInset - 1
     || renderedBounds.right > app.screen.width - currentGroundInset + 1
     || renderedBounds.bottom > app.screen.height - currentGroundInset + 1) {
@@ -1256,7 +1250,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     windowBounds: { x: 0, y: 0, width: app.screen.width, height: app.screen.height },
     interactionBounds: currentInteractionBounds(),
     productionScale: PRODUCTION_SCALE,
-    userScale,
+    userScale: scaleTarget,
     effectiveScale: sitGroundCorrection.effectiveScale,
     groundY: app.screen.height - currentGroundInset,
     relaxBottom: sitGroundCorrection.relaxBottom,

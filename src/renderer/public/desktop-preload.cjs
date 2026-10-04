@@ -29,7 +29,10 @@ contextBridge.exposeInMainWorld("desktopPet", {
     return ipcRenderer.invoke("desktop:cancel-drag");
   },
   setUserScale(userScale) {
-    return ipcRenderer.invoke("desktop:set-user-scale", userScale);
+    return ipcRenderer.invoke("desktop:set-user-scale", { userScale });
+  },
+  getUserScale() {
+    return ipcRenderer.invoke("desktop:get-user-scale");
   },
   showContextMenu() {
     ipcRenderer.send("desktop:show-context-menu");

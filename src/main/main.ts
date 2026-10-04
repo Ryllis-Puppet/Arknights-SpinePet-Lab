@@ -22,9 +22,15 @@ import {
   effectiveMoveSpeed,
   groundInset,
   normalWindowGeometry,
-  requireUserScale,
   type UserScale,
 } from "./scale-model.js";
+import {
+  CommittedUserScale,
+  type ScaleChangeAccepted,
+  type ScaleChangeRequest,
+  type ScaleChangeResult,
+  type ScaleStateSnapshot,
+} from "./desktop-scale.js";
 import {
   containsInteractionPoint,
   MousePassthroughController,
@@ -420,14 +426,6 @@ interface DesktopSpecialWindowController {
   dispose(): void;
 }
 
-interface NormalWindowScaleSnapshot {
-  previousUserScale: UserScale;
-  userScale: UserScale;
-  previousContentBounds: Electron.Rectangle;
-  contentBounds: Electron.Rectangle;
-  desktopAnchor: Point;
-}
-
 interface DesktopScaleController {
   readonly userScale: UserScale;
   dispose(): void;
@@ -619,27 +617,33 @@ function installDesktopScale(
   win: BrowserWindow,
   specialWindow: DesktopSpecialWindowController,
 ): DesktopScaleController {
-  let userScale: UserScale = DEFAULT_USER_SCALE;
+  const owner = new CommittedUserScale();
 
   ipcMain.handle("desktop:set-user-scale", (event, value: unknown) => {
     if (event.sender !== win.webContents) throw new Error("Invalid desktop scale request");
-    if (specialWindow.expanded) {
-      throw new Error("userScale cannot change while Special is playing");
+    if (!value || typeof value !== "object" || !("userScale" in value)) {
+      throw new Error("Invalid desktop scale request payload");
     }
-    const nextUserScale = requireUserScale(value);
-    const previousUserScale = userScale;
+    const decision = owner.request(
+      value as ScaleChangeRequest,
+      !specialWindow.expanded,
+    );
+    if (!decision.accepted) return decision satisfies ScaleChangeResult;
+    const nextUserScale = decision.committedUserScale;
+    const previousUserScale = decision.previousUserScale;
     const previousContentBounds = win.getContentBounds();
     if (nextUserScale === previousUserScale) {
       return {
+        accepted: true,
         previousUserScale,
-        userScale,
+        committedUserScale: owner.current,
         previousContentBounds: { ...previousContentBounds },
         contentBounds: { ...previousContentBounds },
         desktopAnchor: {
           x: previousContentBounds.x + previousContentBounds.width / 2,
-          y: previousContentBounds.y + previousContentBounds.height - groundInset(userScale),
+          y: previousContentBounds.y + previousContentBounds.height - groundInset(owner.current),
         },
-      } satisfies NormalWindowScaleSnapshot;
+      } satisfies ScaleChangeAccepted;
     }
 
     const desktopAnchor = {
@@ -648,21 +652,28 @@ function installDesktopScale(
         + previousContentBounds.height
         - groundInset(previousUserScale),
     };
-    userScale = nextUserScale;
     return {
+      accepted: true,
       previousUserScale,
-      userScale,
+      committedUserScale: owner.current,
       previousContentBounds: { ...previousContentBounds },
       contentBounds: { ...previousContentBounds },
       desktopAnchor,
-    } satisfies NormalWindowScaleSnapshot;
+    } satisfies ScaleChangeAccepted;
+  });
+  ipcMain.handle("desktop:get-user-scale", (event): ScaleStateSnapshot => {
+    if (event.sender !== win.webContents) throw new Error("Invalid desktop scale state request");
+    return owner.snapshot();
   });
 
   return {
     get userScale() {
-      return userScale;
+      return owner.current;
     },
-    dispose: () => ipcMain.removeHandler("desktop:set-user-scale"),
+    dispose: () => {
+      ipcMain.removeHandler("desktop:set-user-scale");
+      ipcMain.removeHandler("desktop:get-user-scale");
+    },
   };
 }
 
