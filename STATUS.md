@@ -8,9 +8,9 @@
 - 人工视觉验收：阿米娅(医疗)的 `Default`、`Interact`、`Move`、`Relax`、`Sit`、`Sleep` 全部通过；未发现 mesh 爆炸、部件错位或消失、纹理偏移、clipping/draw-order/alpha 错误及严重 loop boundary 异常。
 - 兼容修复：PRTS PNG 的物理尺寸与 atlas 坐标尺寸不一致（阿米娅 `448×448` / `672×672`）；renderer 按 atlas page size 规范化纹理后再构造 atlas，所有 region 成功加载。
 - Windows desktop preview 已完成并作为独立入口：`npm.cmd run spinepet -- desktop "阿米娅(医疗)"`。它只读取并校验本地角色包，不触发网络下载；保留原 `debug` player，不隐藏或复用调试 UI 充当桌面模式。
-- 桌面窗口当前为固定 `480×520` logical content area，`transparent: true`、`frame: false`、`backgroundColor: #00000000`、`alwaysOnTop: true`、不可调整尺寸、无阴影并跳过任务栏。角色使用 Spine 原素材绝对 `productionScale = 0.5`（`userScale = 1.0`），不进行自动 fit、bounds/身高归一化或角色特例；Relax 以距窗口底部 24 logical px 为 ground reference。
+- 桌面窗口当前为固定 `600×650` logical content area，`transparent: true`、`frame: false`、`backgroundColor: #00000000`、`alwaysOnTop: true`、不可调整尺寸、无阴影并跳过任务栏。角色使用 Spine 原素材绝对 `productionScale = 0.5`（`userScale = 1.0`），不进行自动 fit、bounds/身高归一化或角色特例；Relax 以距窗口底部 24 logical px 为 ground reference。
 - Desktop renderer 保持 PixiJS 7.4.3 WebGL + `@pixi-spine/runtime-3.8@4.0.6` 与既有 atlas/texture normalization；HTML、body、stage、canvas 均为透明背景，WebGL context 实测 `alpha=true`、`premultipliedAlpha=true`，默认循环播放 `Relax`，无调试 UI。
-- 当前机器 Windows 150% DPI 实测：`480×520` logical 对应 `720×780` backing pixels，renderer resolution 与 DPR 1.5 一致；角色未越过固定安全边界。100% 与 125% 仍列为后续兼容性验证项。
+- 当前机器 Windows 150% DPI 实测：`600×650` logical 对应 `900×975` backing pixels，renderer resolution 与 DPR 1.5 一致；75% / 100% / 125% 三档角色均未越过固定安全边界。
 - 自动验证：6 个测试文件、7 个测试通过；严格 TypeScript 检查和生产构建通过；desktop smoke 捕获到 468,312 个全透明像素与 93,288 个可见像素，Relax 正常、0 runtime exception；原 debug player 仍完成 6 动画、1,227 帧、0 runtime/WebGL error。
 - 人工视觉验收：阿米娅(医疗)的 `Relax` 已在真实 Windows 透明桌面窗口中通过；背景透明、角色显示、边缘、清晰度、裁切、尺寸与 debug player 动画一致性均获确认。
 - 最小桌宠状态层已完成：仅包含 `IDLE / MOVE / INTERACT`，并通过独立映射层对应 `Relax / Move / Interact`。启动进入 `IDLE`；Interact 期间忽略自动移动和重复点击，Spine completion event 触发后才返回 `IDLE`，没有用固定时长猜测动画结束。
@@ -44,4 +44,12 @@
 - Special 动态窗口完成后的完整 `npm run verify` 已通过：11 个测试文件、44 个测试，strict TypeScript、production build、Debug Player、无 Special 的默认桌宠 smoke、真实「寰宇独奏」Special smoke 全部成功；随后「无我唯识」第二真实样本也单独通过同一桌面 smoke。当前停在人工视觉验收节点，不继续范围外功能。
 - Special 动态窗口阶段人工视觉验收已正式通过并冻结：`productionScale=0.5` 全程不变，Special 不参与常驻 scale 计算，只由自身完整 animation Render Bounds 决定临时 Window Bounds；扩展与复位期间角色 ground/world anchor 不动，Interaction Bounds 不随外围特效扩张，completion 精确恢复 normal `480×520`，连续多次播放无 logical/physical size 或位置累积。塑心「无我唯识」第二真实皮肤已确认该机制不是阿米娅或单一方向的角色特例。
 - Special 完整时间轴 bounds 在当前模型 renderer 初始化时由隔离 probe 以 60fps 只采样一次，结果缓存为会话内只读 `specialLocalBounds`；后续每次 Special 播放直接复用，不重复采样。模型/renderer 重新加载时会从真实 skeleton 重新分析，避免持久化陈旧 bounds。
+- `userScale` 底层已收敛为三个产品档位：固定 `productionScale=0.5`，只支持 75%（小）、100%（中）、125%（大），所有视觉变换只使用 `effectiveScale=productionScale×userScale`；100% 继续严格等于已验收基线，不按角色、动画或 bounds 重新归一化。
+- Normal Window Bounds 固定为最大档需要的 `600×650`，三档切换不再改变 content origin、BrowserWindow geometry 或 Pixi canvas；Interaction Bounds、Sit correction 与 Move 桌面位移速度分别随 `effectiveScale`、`effectiveScale` 和 `userScale` 同步，Spine 播放速度不变。该固定透明容器修复了放大时因窗口/画布重建出现的闪帧。
+- 运行时入口改为角色主体上的鼠标右键原生功能菜单：“尺寸”子菜单提供小（75%）/ 中（100%）/ 大（125%）三个单选项；右键不触发 Interact，左键交互保持不变，鼠标滚轮不再控制尺寸，透明区域继续穿透。本轮不持久化，重启恢复 100%。为保护动态扩窗事务，Special 播放期间拒绝尺寸切换，完成后恢复。
+- 自动回归现为 13 个测试文件、52 个测试；菜单模板单测覆盖三档文案、radio checked 与回调值。隐藏桌面 smoke 连续验证 `100→125→75→100` 的平滑中间帧，并执行 `75→125→100` 即时事务，覆盖固定 logical/backing geometry、anchor、FSM/animation revision、Interaction Bounds、Sit correction 与 150% Windows DPR 无重复倍率。
+- 真实 Special 样本在 `userScale=1.25` 下连续 10 次通过：阿米娅(医疗)「寰宇独奏」普通窗口 `600×650`、Special 按当次真实 overflow 动态扩展、completion 恢复 `600×650`，全程 `effectiveScale=0.625`，ground/world anchor 与 Relax Interaction Bounds 不漂移；随后恢复 100%。
+- 菜单缩放使用约 200ms 的连续 ease-out：每帧同步视觉 scale、Sit placement 与 Interaction Bounds，BrowserWindow 与 Pixi surface 全程保持 `600×650` / `900×975` 不变；Special 调度会等待正在进行的缩放事务完成。桌面窗口禁用 background throttling，保证失焦/遮挡时的动画与缩放节奏。
+- 诊断回归先证明旧实现从 100% 放到 105% 会把 logical surface 从 `480×520` 改为 `504×546`；修复后 100%→125% 的放大过程至少产生 4 个单调中间帧，logical surface 始终为 `600×650`，FSM/animation revision 不变。当前停在右键菜单与放大无闪烁的人工视觉验收节点。
+- “桌宠尺寸选择 + 右键功能菜单”阶段已完成人工视觉验收并正式冻结：`productionScale=0.5`；小/中/大固定为 75%/100%/125%，其中中（100%）为标准生产尺寸；右键角色打开功能菜单且不触发 Interact，左键 Interact 保持不变；鼠标滚轮不再控制尺寸；三档均使用约 200ms 平滑过渡和固定 `600×650` 普通透明窗口，不在缩放期间重建 BrowserWindow/Pixi Canvas；Special 继续沿用既有动态窗口扩展机制。本阶段完成后停止，不继续开发其他功能。
 

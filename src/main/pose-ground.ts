@@ -1,5 +1,9 @@
-export const PRODUCTION_SCALE = 0.5;
-export const DEFAULT_USER_SCALE = 1.0;
+import {
+  calculateEffectiveScale,
+  DEFAULT_USER_SCALE,
+} from "./scale-model.js";
+
+export { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./scale-model.js";
 
 export interface PoseBounds {
   y: number;
@@ -38,14 +42,13 @@ export function boundsBottom(bounds: PoseBounds): number {
 export function calculateSitGroundCorrection(
   relaxBounds: PoseBounds,
   sitBounds: PoseBounds,
-  productionScale = PRODUCTION_SCALE,
   userScale = DEFAULT_USER_SCALE,
 ): SitGroundCorrection {
   const relaxBottom = boundsBottom(relaxBounds);
   const sitBottom = boundsBottom(sitBounds);
   const groundDelta = sitBottom - relaxBottom;
-  const effectiveScale =
-    requirePositive(productionScale, "productionScale") * requirePositive(userScale, "userScale");
+  requirePositive(userScale, "userScale");
+  const effectiveScale = calculateEffectiveScale(userScale);
 
   return {
     relaxBottom,

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, protocol, screen } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, net, protocol, screen } from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +20,13 @@ import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
 import { parseCliOptions } from "./cli.js";
 import { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./pose-ground.js";
 import {
+  effectiveMoveSpeed,
+  groundInset,
+  normalWindowGeometry,
+  requireUserScale,
+  type UserScale,
+} from "./scale-model.js";
+import {
   containsInteractionPoint,
   MousePassthroughController,
   screenPointToContent,
@@ -27,6 +34,7 @@ import {
   type Point,
 } from "./desktop-interaction.js";
 import type { ModelKind, ResolvedCharacter } from "./types.js";
+import { desktopContextMenuTemplate } from "./desktop-menu.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -267,6 +275,8 @@ interface DesktopBehaviorVerification {
   sleepLoop: boolean;
   interactFromSleepState: string;
   specialAvailable: boolean;
+  specialUserScale: UserScale | null;
+  specialScaleChangeRejected: boolean | null;
   specialSchedulerEvent: string | null;
   specialState: string | null;
   specialAnimation: string | null;
@@ -300,6 +310,13 @@ interface DesktopBehaviorVerification {
   }>;
   completedState: string;
   completedAnimation: string;
+  animationScaleChecks: Array<{
+    state: string;
+    animation: string;
+    effectiveScale: number;
+    displayScale: number;
+    animationRevisionPreserved: boolean;
+  }>;
   interactionBounds: {
     initial: InteractionBounds;
     move: InteractionBounds;
@@ -317,6 +334,40 @@ interface InteractionSnapshot {
   bounds: InteractionBounds;
 }
 
+interface UserScaleSnapshot {
+  previousUserScale: UserScale;
+  userScale: UserScale;
+  effectiveScale: number;
+  displayScale: number;
+  state: string;
+  animation: string;
+  animationRevisionBefore: number;
+  animationRevisionAfter: number;
+  normalContentBounds: InteractionBounds;
+  logicalSize: { width: number; height: number };
+  pixelSize: { width: number; height: number };
+  desktopAnchorBefore: Point;
+  desktopAnchorAfter: Point;
+  interactionBoundsBefore: InteractionBounds;
+  interactionBoundsAfter: InteractionBounds;
+  sitPoseOffsetY: number;
+}
+
+interface UserScaleVerification {
+  sequence: UserScaleSnapshot[];
+  runtimeErrors: string[];
+}
+
+interface ScaleTransitionSnapshot {
+  userScale: UserScale;
+  effectiveScale: number;
+  displayScale: number;
+  state: string;
+  animationRevision: number;
+  animationSamples: number[];
+  logicalSize: { width: number; height: number };
+}
+
 interface DesktopMousePassthrough {
   readonly ignoringMouse: boolean;
   refresh(): void;
@@ -330,6 +381,24 @@ interface SpecialWindowSnapshot {
   normalWindowBounds: Electron.Rectangle;
   windowBounds: Electron.Rectangle;
   offset: Point;
+}
+
+interface DesktopSpecialWindowController {
+  readonly expanded: boolean;
+  dispose(): void;
+}
+
+interface NormalWindowScaleSnapshot {
+  previousUserScale: UserScale;
+  userScale: UserScale;
+  previousContentBounds: Electron.Rectangle;
+  contentBounds: Electron.Rectangle;
+  desktopAnchor: Point;
+}
+
+interface DesktopScaleController {
+  readonly userScale: UserScale;
+  dispose(): void;
 }
 
 function boundsInsideWindow(bounds: InteractionBounds, windowBounds: InteractionBounds): boolean {
@@ -427,7 +496,7 @@ function isInteractionBounds(value: unknown): value is InteractionBounds {
 function installDesktopSpecialWindow(
   win: BrowserWindow,
   onWindowChanged?: () => void,
-): () => void {
+): DesktopSpecialWindowController {
   let normalContentBounds: Electron.Rectangle | undefined;
   let normalWindowBounds: Electron.Rectangle | undefined;
 
@@ -494,10 +563,84 @@ function installDesktopSpecialWindow(
     } satisfies SpecialWindowSnapshot;
   });
 
-  return () => {
-    ipcMain.removeHandler("desktop:expand-special-window");
-    ipcMain.removeHandler("desktop:restore-special-window");
+  return {
+    get expanded() {
+      return normalContentBounds !== undefined;
+    },
+    dispose: () => {
+      ipcMain.removeHandler("desktop:expand-special-window");
+      ipcMain.removeHandler("desktop:restore-special-window");
+    },
   };
+}
+
+function installDesktopScale(
+  win: BrowserWindow,
+  specialWindow: DesktopSpecialWindowController,
+): DesktopScaleController {
+  let userScale: UserScale = DEFAULT_USER_SCALE;
+
+  ipcMain.handle("desktop:set-user-scale", (event, value: unknown) => {
+    if (event.sender !== win.webContents) throw new Error("Invalid desktop scale request");
+    if (specialWindow.expanded) {
+      throw new Error("userScale cannot change while Special is playing");
+    }
+    const nextUserScale = requireUserScale(value);
+    const previousUserScale = userScale;
+    const previousContentBounds = win.getContentBounds();
+    if (nextUserScale === previousUserScale) {
+      return {
+        previousUserScale,
+        userScale,
+        previousContentBounds: { ...previousContentBounds },
+        contentBounds: { ...previousContentBounds },
+        desktopAnchor: {
+          x: previousContentBounds.x + previousContentBounds.width / 2,
+          y: previousContentBounds.y + previousContentBounds.height - groundInset(userScale),
+        },
+      } satisfies NormalWindowScaleSnapshot;
+    }
+
+    const desktopAnchor = {
+      x: previousContentBounds.x + previousContentBounds.width / 2,
+      y: previousContentBounds.y
+        + previousContentBounds.height
+        - groundInset(previousUserScale),
+    };
+    userScale = nextUserScale;
+    return {
+      previousUserScale,
+      userScale,
+      previousContentBounds: { ...previousContentBounds },
+      contentBounds: { ...previousContentBounds },
+      desktopAnchor,
+    } satisfies NormalWindowScaleSnapshot;
+  });
+
+  return {
+    get userScale() {
+      return userScale;
+    },
+    dispose: () => ipcMain.removeHandler("desktop:set-user-scale"),
+  };
+}
+
+function installDesktopContextMenu(
+  win: BrowserWindow,
+  getUserScale: () => UserScale,
+): () => void {
+  const onShowContextMenu = (event: Electron.IpcMainEvent): void => {
+    if (event.sender !== win.webContents) return;
+    const menu = Menu.buildFromTemplate(desktopContextMenuTemplate(
+      getUserScale(),
+      (userScale) => {
+        if (!win.isDestroyed()) win.webContents.send("desktop:user-scale-selected", userScale);
+      },
+    ));
+    menu.popup({ window: win });
+  };
+  ipcMain.on("desktop:show-context-menu", onShowContextMenu);
+  return () => ipcMain.removeListener("desktop:show-context-menu", onShowContextMenu);
 }
 
 function isViewportOverflow(value: unknown): value is ViewportOverflow {
@@ -507,15 +650,13 @@ function isViewportOverflow(value: unknown): value is ViewportOverflow {
     Number.isInteger(amount) && (amount ?? -1) >= 0 && (amount ?? Infinity) <= 8_192);
 }
 
-function installDesktopMovement(win: BrowserWindow, onWindowMoved?: () => void): () => void {
+function installDesktopMovement(
+  win: BrowserWindow,
+  getUserScale: () => UserScale,
+  onWindowMoved?: () => void,
+): () => void {
   let direction: MoveDirection | 0 = 0;
-  const lockedWindowBounds = win.getBounds();
-  const lockedContentBounds = win.getContentBounds();
-  const contentOffset = {
-    x: lockedContentBounds.x - lockedWindowBounds.x,
-    y: lockedContentBounds.y - lockedWindowBounds.y,
-  };
-  let exactX = lockedWindowBounds.x;
+  let exactX = win.getBounds().x;
   let lastTick = performance.now();
 
   const stop = (notifyRenderer: boolean): void => {
@@ -538,6 +679,7 @@ function installDesktopMovement(win: BrowserWindow, onWindowMoved?: () => void):
     lastTick = now;
     if (!direction || win.isDestroyed()) return;
     const bounds = win.getBounds();
+    if (Math.abs(bounds.x - Math.round(exactX)) > 1) exactX = bounds.x;
     const displayWorkArea = screen.getPrimaryDisplay().workArea;
     const workArea = {
       x: displayWorkArea.x + 2,
@@ -547,27 +689,26 @@ function installDesktopMovement(win: BrowserWindow, onWindowMoved?: () => void):
     };
     const step = advanceHorizontalPosition(
       exactX,
-      lockedWindowBounds.width,
+      bounds.width,
       workArea,
       direction,
-      BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond,
+      effectiveMoveSpeed(BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond, getUserScale()),
       deltaSeconds,
     );
     exactX = step.x;
     const x = Math.round(exactX);
-    const y = Math.min(
-      workArea.y + workArea.height - lockedWindowBounds.height,
-      Math.max(workArea.y, bounds.y),
-    );
+    const y = bounds.y;
     const contentBounds = win.getContentBounds();
-    if (x !== bounds.x || y !== bounds.y
-      || contentBounds.width !== lockedContentBounds.width
-      || contentBounds.height !== lockedContentBounds.height) {
+    const contentOffset = {
+      x: contentBounds.x - bounds.x,
+      y: contentBounds.y - bounds.y,
+    };
+    if (x !== bounds.x || y !== bounds.y) {
       win.setContentBounds({
         x: x + contentOffset.x,
         y: y + contentOffset.y,
-        width: lockedContentBounds.width,
-        height: lockedContentBounds.height,
+        width: contentBounds.width,
+        height: contentBounds.height,
       }, false);
       onWindowMoved?.();
     }
@@ -610,8 +751,12 @@ async function openDesktopPreview(
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
-  const disposeSpecialWindow = installDesktopSpecialWindow(win, mousePassthrough.refresh);
-  win.once("closed", disposeSpecialWindow);
+  const specialWindow = installDesktopSpecialWindow(win, mousePassthrough.refresh);
+  win.once("closed", specialWindow.dispose);
+  const scaleController = installDesktopScale(win, specialWindow);
+  win.once("closed", scaleController.dispose);
+  const disposeContextMenu = installDesktopContextMenu(win, () => scaleController.userScale);
+  win.once("closed", disposeContextMenu);
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
   await win.loadFile(renderer, {
     query: {
@@ -631,10 +776,15 @@ async function openDesktopPreview(
   console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
   console.log(`[desktop] render bounds=${JSON.stringify(diagnostics.renderBounds)}; interaction bounds=${JSON.stringify(diagnostics.interactionBounds)}; window bounds=${JSON.stringify(diagnostics.windowBounds)}`);
   console.log(`[desktop] scale=${diagnostics.productionScale}*${diagnostics.userScale}=${diagnostics.effectiveScale}; Relax bottom=${diagnostics.relaxBottom.toFixed(3)}; Sit bottom=${diagnostics.sitBottom.toFixed(3)}; delta=${diagnostics.groundDelta.toFixed(3)}; Sit offset=${diagnostics.sitPoseOffsetY.toFixed(3)}px`);
-  const disposeMovement = installDesktopMovement(win, mousePassthrough.refresh);
+  const disposeMovement = installDesktopMovement(
+    win,
+    () => scaleController.userScale,
+    mousePassthrough.refresh,
+  );
   win.once("closed", disposeMovement);
 
   if (!verifyOnly) {
+    console.log("[desktop] size control: right-click the character, then choose 小（75%）/ 中（100%）/ 大（125%）");
     quitWhenWindowsClose = true;
     win.show();
     return;
@@ -666,6 +816,107 @@ async function openDesktopPreview(
       >= diagnostics.windowBounds.width * diagnostics.windowBounds.height * 0.75) {
     throw new Error(`desktop interaction bounds are not a bounded character region: ${JSON.stringify(diagnostics)}`);
   }
+  const scaleBefore = await win.webContents.executeJavaScript(
+    "window.spineDesktop.getScaleSnapshot()",
+    true,
+  ) as ScaleTransitionSnapshot;
+  const scaleLarge = await win.webContents.executeJavaScript(
+    "window.spineDesktop.selectUserScale(1.25)",
+    true,
+  ) as ScaleTransitionSnapshot;
+  const scaleSmall = await win.webContents.executeJavaScript(
+    "window.spineDesktop.selectUserScale(0.75)",
+    true,
+  ) as ScaleTransitionSnapshot;
+  const scaleNormal = await win.webContents.executeJavaScript(
+    "window.spineDesktop.selectUserScale(1)",
+    true,
+  ) as ScaleTransitionSnapshot;
+  const fixedLogicalSize = (snapshot: ScaleTransitionSnapshot): boolean =>
+    snapshot.logicalSize.width === scaleBefore.logicalSize.width
+      && snapshot.logicalSize.height === scaleBefore.logicalSize.height;
+  if (scaleBefore.userScale !== 1
+    || scaleLarge.userScale !== 1.25
+    || scaleLarge.effectiveScale !== PRODUCTION_SCALE * 1.25
+    || scaleLarge.displayScale !== scaleLarge.effectiveScale
+    || scaleLarge.state !== scaleBefore.state
+    || scaleLarge.animationRevision !== scaleBefore.animationRevision
+    || !fixedLogicalSize(scaleLarge)
+    || scaleLarge.animationSamples.length < 4
+    || !scaleLarge.animationSamples.every((sample, index, samples) =>
+      sample >= 1 && sample <= 1.25 && (index === 0 || sample >= samples[index - 1]!))
+    || scaleSmall.userScale !== 0.75
+    || scaleSmall.effectiveScale !== PRODUCTION_SCALE * 0.75
+    || scaleSmall.displayScale !== scaleSmall.effectiveScale
+    || scaleSmall.state !== scaleBefore.state
+    || scaleSmall.animationRevision !== scaleBefore.animationRevision
+    || !fixedLogicalSize(scaleSmall)
+    || scaleSmall.animationSamples.length < 4
+    || !scaleSmall.animationSamples.every((sample, index, samples) =>
+      sample >= 0.75 && sample <= 1.25 && (index === 0 || sample <= samples[index - 1]!))
+    || scaleNormal.userScale !== 1
+    || scaleNormal.effectiveScale !== diagnostics.effectiveScale
+    || scaleNormal.displayScale !== diagnostics.effectiveScale
+    || scaleNormal.state !== scaleBefore.state
+    || scaleNormal.animationRevision !== scaleBefore.animationRevision
+    || !fixedLogicalSize(scaleNormal)
+    || scaleNormal.animationSamples.length < 4
+    || !scaleNormal.animationSamples.every((sample, index, samples) =>
+      sample >= 0.75 && sample <= 1 && (index === 0 || sample >= samples[index - 1]!))) {
+    throw new Error(`desktop context-menu scale verification failed: ${JSON.stringify({
+      scaleBefore,
+      scaleLarge,
+      scaleSmall,
+      scaleNormal,
+    })}`);
+  }
+  const scaleVerification = await win.webContents.executeJavaScript(
+    "window.spineDesktop.verifyUserScale()",
+    true,
+  ) as UserScaleVerification;
+  const expectedScaleSequence: UserScale[] = [0.75, 1.25, 1];
+  const scaleAnchor = scaleVerification.sequence[0]?.desktopAnchorBefore;
+  const scaleVerificationPassed = scaleVerification.sequence.length === expectedScaleSequence.length
+    && scaleVerification.runtimeErrors.length === 0
+    && scaleVerification.sequence.every((snapshot, index) => {
+      const expectedUserScale = expectedScaleSequence[index]!;
+      const expectedGeometry = normalWindowGeometry(expectedUserScale);
+      const interactionRatio = expectedUserScale / snapshot.previousUserScale;
+      return snapshot.userScale === expectedUserScale
+        && snapshot.effectiveScale === PRODUCTION_SCALE * expectedUserScale
+        && snapshot.displayScale === snapshot.effectiveScale
+        && snapshot.state === "IDLE"
+        && snapshot.animation === "Relax"
+        && snapshot.animationRevisionBefore === snapshot.animationRevisionAfter
+        && snapshot.normalContentBounds.width === expectedGeometry.width
+        && snapshot.normalContentBounds.height === expectedGeometry.height
+        && snapshot.logicalSize.width === expectedGeometry.width
+        && snapshot.logicalSize.height === expectedGeometry.height
+        && snapshot.pixelSize.width
+          === Math.round(expectedGeometry.width * diagnostics.devicePixelRatio)
+        && snapshot.pixelSize.height
+          === Math.round(expectedGeometry.height * diagnostics.devicePixelRatio)
+        && samePoint(snapshot.desktopAnchorBefore, snapshot.desktopAnchorAfter, 0.01)
+        && scaleAnchor !== undefined
+        && samePoint(snapshot.desktopAnchorAfter, scaleAnchor, 0.01)
+        && Math.abs(
+          snapshot.interactionBoundsAfter.width
+            - snapshot.interactionBoundsBefore.width * interactionRatio,
+        ) <= 0.02
+        && Math.abs(
+          snapshot.interactionBoundsAfter.height
+            - snapshot.interactionBoundsBefore.height * interactionRatio,
+        ) <= 0.02
+        && Math.abs(
+          snapshot.sitPoseOffsetY + diagnostics.groundDelta * snapshot.effectiveScale,
+        ) <= 1e-6;
+    });
+  const restoredScaleBounds = win.getContentBounds();
+  if (!scaleVerificationPassed
+    || restoredScaleBounds.width !== DESKTOP_WINDOW_GEOMETRY.width
+    || restoredScaleBounds.height !== DESKTOP_WINDOW_GEOMETRY.height) {
+    throw new Error(`desktop userScale verification failed: ${JSON.stringify(scaleVerification)}`);
+  }
   const beforeMove = win.getBounds();
   const beforeMoveContent = win.getContentBounds();
   const behavior = await win.webContents.executeJavaScript(
@@ -688,6 +939,9 @@ async function openDesktopPreview(
     || afterMove.y + afterMove.height > verifiedWorkArea.y + verifiedWorkArea.height) {
     throw new Error(`desktop window escaped workArea: ${JSON.stringify(afterMove)} vs ${JSON.stringify(verifiedWorkArea)}`);
   }
+  const specialVerificationUserScale = 1.25;
+  const specialNormalGeometry = normalWindowGeometry(specialVerificationUserScale);
+  const specialEffectiveScale = PRODUCTION_SCALE * specialVerificationUserScale;
   const specialWindowVerificationPassed = behavior.specialAvailable
     ? behavior.specialWindowCycles.length === 10
       && behavior.specialWindowCycles.every((cycle) => {
@@ -700,25 +954,27 @@ async function openDesktopPreview(
         const shouldExpand = Object.values(cycle.overflow).some((amount) => amount > 0);
         return cycle.expanded === shouldExpand
           && sameBounds(cycle.expandedContentBounds, expectedExpanded, 1)
-          && cycle.restoredContentBounds.width === DESKTOP_WINDOW_GEOMETRY.width
-          && cycle.restoredContentBounds.height === DESKTOP_WINDOW_GEOMETRY.height
+          && cycle.restoredContentBounds.width === specialNormalGeometry.width
+          && cycle.restoredContentBounds.height === specialNormalGeometry.height
           && sameBounds(cycle.restoredContentBounds, cycle.normalContentBounds, 1)
           && sameBounds(cycle.restoredWindowBounds, cycle.normalWindowBounds, 1)
           && cycle.expandedLogicalSize.width === cycle.expandedContentBounds.width
           && cycle.expandedLogicalSize.height === cycle.expandedContentBounds.height
-          && cycle.restoredLogicalSize.width === DESKTOP_WINDOW_GEOMETRY.width
-          && cycle.restoredLogicalSize.height === DESKTOP_WINDOW_GEOMETRY.height
+          && cycle.restoredLogicalSize.width === specialNormalGeometry.width
+          && cycle.restoredLogicalSize.height === specialNormalGeometry.height
           && cycle.expandedPixelSize.width
             === Math.round(cycle.expandedLogicalSize.width * diagnostics.devicePixelRatio)
           && cycle.expandedPixelSize.height
             === Math.round(cycle.expandedLogicalSize.height * diagnostics.devicePixelRatio)
-          && cycle.restoredPixelSize.width === diagnostics.pixelSize.width
-          && cycle.restoredPixelSize.height === diagnostics.pixelSize.height
+          && cycle.restoredPixelSize.width
+            === Math.round(specialNormalGeometry.width * diagnostics.devicePixelRatio)
+          && cycle.restoredPixelSize.height
+            === Math.round(specialNormalGeometry.height * diagnostics.devicePixelRatio)
           && samePoint(cycle.normalDesktopAnchor, cycle.expandedDesktopAnchor, 1)
           && samePoint(cycle.normalDesktopAnchor, cycle.restoredDesktopAnchor, 1)
-          && cycle.scaleBefore === diagnostics.effectiveScale
-          && cycle.scaleDuring === diagnostics.effectiveScale
-          && cycle.scaleAfter === diagnostics.effectiveScale
+          && cycle.scaleBefore === specialEffectiveScale
+          && cycle.scaleDuring === specialEffectiveScale
+          && cycle.scaleAfter === specialEffectiveScale
           && boundsInsideWindow(shiftedRenderBounds, {
             x: 0,
             y: 0,
@@ -735,6 +991,8 @@ async function openDesktopPreview(
     : behavior.specialWindowCycles.length === 0;
   const specialVerificationPassed = behavior.specialAvailable
     ? behavior.specialSchedulerEvent === "SPECIAL_TRIGGER"
+      && behavior.specialUserScale === specialVerificationUserScale
+      && behavior.specialScaleChangeRejected === true
       && behavior.specialState === "SPECIAL"
       && behavior.specialAnimation === "Special"
       && behavior.specialLoop === false
@@ -744,6 +1002,8 @@ async function openDesktopPreview(
       && behavior.specialCompletedState === "IDLE"
       && specialWindowVerificationPassed
     : behavior.specialSchedulerEvent === "IDLE_TIMEOUT"
+      && behavior.specialUserScale === null
+      && behavior.specialScaleChangeRejected === null
       && behavior.specialState === null
       && behavior.specialAnimation === null
       && behavior.specialLoop === null
@@ -775,6 +1035,14 @@ async function openDesktopPreview(
           behavior.specialWindowCycles[0]!.interactionBoundsDuring,
         )
       : behavior.interactionBounds.special === null);
+  const expectedScaleAnimations = ["Relax", "Move", "Interact", "Sit", "Sleep"];
+  const sharedAnimationScaleVerificationPassed =
+    behavior.animationScaleChecks.length === expectedScaleAnimations.length
+    && behavior.animationScaleChecks.every((check, index) =>
+      check.animation === expectedScaleAnimations[index]
+      && check.effectiveScale === specialEffectiveScale
+      && check.displayScale === specialEffectiveScale
+      && check.animationRevisionPreserved);
   if (behavior.initialState !== "IDLE"
     || behavior.moveState !== "MOVE"
     || behavior.moveAnimation !== "Move"
@@ -793,6 +1061,7 @@ async function openDesktopPreview(
     || !behavior.sleepLoop
     || behavior.interactFromSleepState !== "INTERACT"
     || !specialVerificationPassed
+    || !sharedAnimationScaleVerificationPassed
     || !interactionBoundsVerificationPassed
     || behavior.completedState !== "IDLE"
     || behavior.completedAnimation !== "Relax"
@@ -882,6 +1151,8 @@ async function openDesktopPreview(
   console.log(`[verify-desktop] Sit ground correction ${diagnostics.sitPoseOffsetY.toFixed(3)}px; endpoints ${behavior.relaxBeforeSitBottom.toFixed(3)} -> ${behavior.sitStartBottom.toFixed(3)} -> ${behavior.sitEndBottom.toFixed(3)} -> ${behavior.relaxAfterSitBottom.toFixed(3)}`);
   console.log(`[verify-desktop] ground transition ranges: Relax->Sit ${behavior.sitTransitionBottomMin.toFixed(3)}..${behavior.sitTransitionBottomMax.toFixed(3)}; Sit->Relax ${behavior.relaxTransitionBottomMin.toFixed(3)}..${behavior.relaxTransitionBottomMax.toFixed(3)}`);
   console.log(`[verify-desktop] mouse passthrough outside -> capture inside -> Interact -> Relax -> passthrough outside`);
+  console.log("[verify-desktop] smooth menu scale 100% -> 125% -> 75% -> 100%; fixed canvas and state/animation preserved");
+  console.log("[verify-desktop] userScale 75% -> 125% -> 100%; anchor/state/DPI/interaction bounds stable");
   console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
   if (behavior.specialWindowCycles.length) {
     const specialWindow = behavior.specialWindowCycles[0]!;

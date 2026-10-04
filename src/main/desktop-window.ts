@@ -1,9 +1,14 @@
 import type { BrowserWindowConstructorOptions, Rectangle } from "electron";
+import {
+  DESKTOP_CONTAINER_GEOMETRY,
+  DEFAULT_USER_SCALE,
+  normalWindowGeometry,
+} from "./scale-model.js";
 
 export const DESKTOP_WINDOW_GEOMETRY = {
-  width: 480,
-  height: 520,
-  safePadding: 24,
+  width: DESKTOP_CONTAINER_GEOMETRY.width,
+  height: DESKTOP_CONTAINER_GEOMETRY.height,
+  safePadding: DESKTOP_CONTAINER_GEOMETRY.groundInset,
 } as const;
 
 export interface ViewportOverflow {
@@ -77,10 +82,14 @@ export function logicalRectangleToPhysical(bounds: Rectangle, devicePixelRatio: 
   };
 }
 
-export function desktopWindowOptions(preload?: string): BrowserWindowConstructorOptions {
+export function desktopWindowOptions(
+  preload?: string,
+  userScale = DEFAULT_USER_SCALE,
+): BrowserWindowConstructorOptions {
+  const geometry = normalWindowGeometry(userScale);
   return {
-    width: DESKTOP_WINDOW_GEOMETRY.width,
-    height: DESKTOP_WINDOW_GEOMETRY.height,
+    width: geometry.width,
+    height: geometry.height,
     useContentSize: true,
     show: false,
     transparent: true,
@@ -94,6 +103,7 @@ export function desktopWindowOptions(preload?: string): BrowserWindowConstructor
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
+      backgroundThrottling: false,
       ...(preload ? { preload } : {}),
     },
   };

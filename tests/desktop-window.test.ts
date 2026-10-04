@@ -7,7 +7,7 @@ import {
 } from "../src/main/desktop-window.js";
 
 describe("desktop preview window", () => {
-  it("uses a fixed, transparent, frameless, always-on-top content area", () => {
+  it("uses the accepted 100% transparent, frameless, always-on-top content area", () => {
     const options = desktopWindowOptions();
     expect(options).toMatchObject({
       width: DESKTOP_WINDOW_GEOMETRY.width,
@@ -24,7 +24,13 @@ describe("desktop preview window", () => {
     expect(options.webPreferences).toMatchObject({
       contextIsolation: true,
       sandbox: true,
+      backgroundThrottling: false,
     });
+  });
+
+  it("keeps a fixed maximum content area for every user scale", () => {
+    expect(desktopWindowOptions(undefined, 0.75)).toMatchObject({ width: 600, height: 650 });
+    expect(desktopWindowOptions(undefined, 1.25)).toMatchObject({ width: 600, height: 650 });
   });
 
   it("moves horizontally from elapsed time rather than frame count", () => {
@@ -36,8 +42,8 @@ describe("desktop preview window", () => {
   it("clamps movement and initial placement to the primary work area", () => {
     const workArea = { x: 100, y: 20, width: 1_200, height: 800 };
     expect(initialDesktopPosition(DESKTOP_WINDOW_GEOMETRY, workArea)).toEqual({
-      x: 460,
-      y: 300,
+      x: 400,
+      y: 170,
     });
     expect(advanceHorizontalPosition(815, 480, workArea, 1, 100, 1)).toEqual({
       x: 820,

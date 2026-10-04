@@ -12,13 +12,25 @@ PRTS 本地纹理的物理像素尺寸小于 atlas 的声明坐标尺寸（阿�
 
 ## 透明桌面窗口与 DPI
 
-桌面模式使用独立的 Electron renderer 和固定 logical content geometry，不把调试 UI 隐藏后复用为产品窗口。BrowserWindow 采用 `transparent: true`、`frame: false`、透明背景色、不可调整尺寸和最小化的 `alwaysOnTop`；HTML、body、stage 与 canvas 全链路保持透明。
+桌面模式使用独立的 Electron renderer 和明确的 logical content geometry，不把调试 UI 隐藏后复用为产品窗口。BrowserWindow 采用 `transparent: true`、`frame: false`、透明背景色、不可由用户拖动调整尺寸和最小化的 `alwaysOnTop`；HTML、body、stage 与 canvas 全链路保持透明。
 
-Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 合成，实测 context 为 `alpha=true`、`premultipliedAlpha=true`。角色使用绝对 `productionScale = 0.5` 与 Relax ground reference，窗口不随角色或动画改变尺寸。renderer resolution 跟随 `devicePixelRatio`，由 `autoDensity` 保持 logical geometry 稳定；Windows 150% DPI 已验证为 `480×520` logical 对应 `720×780` backing pixels。
+Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 合成，实测 context 为 `alpha=true`、`premultipliedAlpha=true`。角色使用绝对 `productionScale = 0.5` 与 Relax ground reference，窗口不随角色、普通尺寸或动画自动 fit；Normal 固定为 `600×650`，只在 Special 期间临时扩展。renderer resolution 跟随 `devicePixelRatio`，由 `autoDensity` 保持 logical geometry 稳定；Windows 150% DPI 已验证为 `600×650` logical 对应 `900×975` backing pixels，`userScale` 不重复乘 DPR。
+
+## 统一 userScale 模型
+
+尺寸只有一个来源：固定 `productionScale=0.5`、进程内用户档位 `userScale`，以及两者乘积 `effectiveScale`。只允许 75%（小）、100%（中）、125%（大）三档；100% 是已验收的原始生产尺寸。角色身高、body/animation bounds、窗口或 Special overflow 都不得反向决定角色 scale，因此不同角色原始相对体型保留。
+
+Normal Window Bounds 固定为最大档所需的 `600×650`，三档共用距 content 底部 24 logical px 的 ground line。普通尺寸切换不改变 content origin、BrowserWindow geometry 或 Pixi logical/backing surface，因此不会积累坐标换算误差，也不会因画布重建产生空白合成帧；DPR 只负责 logical canvas 到 backing pixels 的映射。
+
+Renderer 在原 Spine 实例和当前 animation track 上更新 `effectiveScale`、placement、Sit correction 与 Interaction Bounds，不 reload skeleton、不重建角色、不重置 FSM。Move 的 BrowserWindow 位移使用 `baseMoveSpeed×userScale`，Spine timing 保持资源原速。运行时入口是角色 Interaction Bounds 内的鼠标右键，main process 弹出原生“尺寸”单选子菜单；右键不触发 Interact，左键语义不变。透明区域继续 mouse passthrough，设置不持久化。
+
+目标档位与当前显示倍率分离：显示倍率通过约 200ms 的指数 ease-out 连续追踪最新目标。每个插值帧同步更新 pet transform、Sit ground correction 和 Interaction Bounds，但普通缩放全程不调用 BrowserWindow/Pixi resize。桌面窗口关闭 background throttling，缩放时钟使用稳定的 16ms 调度，避免失焦或被遮挡时过渡被拉长。Special 自动调度等待现有缩放事务完成。
+
+Special 开始时用当前 `effectiveScale` 变换会话内缓存的 local animation bounds，completion 恢复固定 `600×650` Normal Window Bounds。为避免在扩窗/复位 IPC 事务中引入竞态，Special 播放期间拒绝菜单尺寸切换；状态、scale 与窗口不变，Special 完成后立即恢复可用。
 
 ## Render / Window / Interaction Bounds
 
-Render Bounds 是当前 Spine 绘制结果，允许被动画和 Special 特效扩大；Normal Window Bounds 是固定 `480×520` Electron content geometry，Special Window Bounds 只在播放期间按真实 Render Bounds 超界量临时扩大；Interaction Bounds 是独立的角色主体命中矩形。三者不互相替代。每个普通行为使用其真实动画的本地联合 bounds，经角色 position、朝向、`effectiveScale` 与 pose placement 变换到 content logical coordinates；Special 明确复用 Relax bounds，避免外围粒子和光效截获鼠标。
+Render Bounds 是当前 Spine 绘制结果，允许被动画和 Special 特效扩大；Normal Window Bounds 是固定 `600×650` Electron content geometry，Special Window Bounds 只在播放期间按真实 Render Bounds 超界量临时扩大；Interaction Bounds 是独立的角色主体命中矩形。三者不互相替代。每个普通行为使用其真实动画的本地联合 bounds，经角色 position、朝向、`effectiveScale` 与 pose placement 变换到 content logical coordinates；Special 明确复用 Relax bounds，避免外围粒子和光效截获鼠标。
 
 Special Render Bounds 由隔离 Spine probe 以 60fps 采样完整非循环时间轴，并在固定 `effectiveScale` 与当前 facing 下变换到 normal viewport。只对实际超界的 left/right/top/bottom（附 2 logical px 抗锯齿余量）取整扩展。main process 记录 normal content/window bounds 后用一次 `setContentBounds` 扩展；renderer 同步把角色 transform 加上 content-origin offset，因此角色桌面 ground/world anchor 不动。completion 使用记录的 normal content bounds 复位，并显式同步 Pixi logical/backing surface。该协议不使用 `setPosition`，也不从 Special bounds 推导角色 scale。
 

@@ -34,25 +34,20 @@ it("scales Sit correction linearly with userScale", () => {
   const normal = calculateSitGroundCorrection(
     { y: -403.926, height: 405.633 },
     { y: -266.042, height: 380.54 },
-    PRODUCTION_SCALE,
     1,
   );
   const enlarged = calculateSitGroundCorrection(
     { y: -403.926, height: 405.633 },
     { y: -266.042, height: 380.54 },
-    PRODUCTION_SCALE,
-    1.5,
+    1.25,
   );
 
-  expect(enlarged.effectiveScale).toBe(normal.effectiveScale * 1.5);
-  expect(enlarged.poseOffsetY).toBe(normal.poseOffsetY * 1.5);
+  expect(enlarged.effectiveScale).toBe(normal.effectiveScale * 1.25);
+  expect(enlarged.poseOffsetY).toBe(normal.poseOffsetY * 1.25);
 });
 
-it("rejects invalid scale inputs", () => {
+it("rejects invalid user scale inputs", () => {
   expect(
-    () => calculateSitGroundCorrection({ y: 0, height: 1 }, { y: 0, height: 1 }, 0, 1),
-  ).toThrow(/productionScale must be greater than zero/);
-  expect(
-    () => calculateSitGroundCorrection({ y: 0, height: 1 }, { y: 0, height: 1 }, 0.5, -1),
+    () => calculateSitGroundCorrection({ y: 0, height: 1 }, { y: 0, height: 1 }, -1),
   ).toThrow(/userScale must be greater than zero/);
 });

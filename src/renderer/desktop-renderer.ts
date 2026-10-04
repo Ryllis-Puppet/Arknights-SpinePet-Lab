@@ -17,9 +17,15 @@ import {
 } from "../main/fsm";
 import {
   calculateSitGroundCorrection,
-  DEFAULT_USER_SCALE,
-  PRODUCTION_SCALE,
 } from "../main/pose-ground";
+import {
+  calculateEffectiveScale,
+  DEFAULT_USER_SCALE,
+  groundInset,
+  PRODUCTION_SCALE,
+  requireUserScale,
+  type UserScale,
+} from "../main/scale-model";
 import {
   interactionPoseForState,
   transformInteractionBounds,
@@ -101,6 +107,8 @@ interface DesktopBehaviorVerification {
   sleepLoop: boolean;
   interactFromSleepState: PetState;
   specialAvailable: boolean;
+  specialUserScale: UserScale | null;
+  specialScaleChangeRejected: boolean | null;
   specialSchedulerEvent: PetEvent | null;
   specialState: PetState | null;
   specialAnimation: string | null;
@@ -111,6 +119,7 @@ interface DesktopBehaviorVerification {
   specialWindowCycles: SpecialWindowCycle[];
   completedState: PetState;
   completedAnimation: string;
+  animationScaleChecks: AnimationScaleCheck[];
   interactionBounds: {
     initial: InteractionBounds;
     move: InteractionBounds;
@@ -121,14 +130,57 @@ interface DesktopBehaviorVerification {
   runtimeErrors: string[];
 }
 
+interface AnimationScaleCheck {
+  state: PetState;
+  animation: string;
+  effectiveScale: number;
+  displayScale: number;
+  animationRevisionPreserved: boolean;
+}
+
 interface DesktopPetBridge {
   setInteractionBounds(bounds: InteractionBounds): void;
   updatePointer(point: { x: number; y: number }): void;
   clearPointer(): void;
   setMovement(direction: MoveDirection | 0): void;
+  setUserScale(userScale: UserScale): Promise<NormalWindowScaleSnapshot>;
+  showContextMenu(): void;
   expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
   restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
+  onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
+}
+
+interface NormalWindowScaleSnapshot {
+  previousUserScale: UserScale;
+  userScale: UserScale;
+  previousContentBounds: InteractionBounds;
+  contentBounds: InteractionBounds;
+  desktopAnchor: { x: number; y: number };
+}
+
+interface UserScaleSnapshot {
+  previousUserScale: UserScale;
+  userScale: UserScale;
+  effectiveScale: number;
+  displayScale: number;
+  state: PetState;
+  animation: string;
+  animationRevisionBefore: number;
+  animationRevisionAfter: number;
+  normalContentBounds: InteractionBounds;
+  logicalSize: { width: number; height: number };
+  pixelSize: { width: number; height: number };
+  desktopAnchorBefore: { x: number; y: number };
+  desktopAnchorAfter: { x: number; y: number };
+  interactionBoundsBefore: InteractionBounds;
+  interactionBoundsAfter: InteractionBounds;
+  sitPoseOffsetY: number;
+}
+
+interface UserScaleVerification {
+  sequence: UserScaleSnapshot[];
+  runtimeErrors: string[];
 }
 
 interface SpecialWindowSnapshot {
@@ -174,8 +226,31 @@ interface InteractionSnapshot {
 
 interface DesktopTestApi {
   verifyBehavior(): Promise<DesktopBehaviorVerification>;
+  setUserScale(userScale: number): Promise<UserScaleSnapshot>;
+  selectUserScale(userScale: number): Promise<ScaleTransitionSnapshot>;
+  verifyUserScale(): Promise<UserScaleVerification>;
+  getScaleSnapshot(): {
+    userScale: UserScale;
+    effectiveScale: number;
+    displayScale: number;
+    state: PetState;
+    animationRevision: number;
+    animationSamples: number[];
+    logicalSize: { width: number; height: number };
+  };
+  waitForScaleTransition(): Promise<ScaleTransitionSnapshot>;
   getInteractionSnapshot(): InteractionSnapshot;
   completeInteractionForVerification(): InteractionSnapshot;
+}
+
+interface ScaleTransitionSnapshot {
+    userScale: UserScale;
+    effectiveScale: number;
+    displayScale: number;
+    state: PetState;
+    animationRevision: number;
+    animationSamples: number[];
+    logicalSize: { width: number; height: number };
 }
 
 declare global {
@@ -186,7 +261,6 @@ declare global {
   }
 }
 
-const SAFE_PADDING = 24;
 const SPECIAL_RENDER_PADDING = 2;
 const SPECIAL_BOUNDS_SAMPLE_RATE = 60;
 const POSE_MIX_SECONDS = 0.15;
@@ -273,15 +347,20 @@ async function boot(): Promise<DesktopDiagnostics> {
   const specialLocalBounds = specialAnimation
     ? measureAnimationBounds(asset.spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
     : undefined;
-  const normalViewportSize = { width: app.screen.width, height: app.screen.height };
-  const userScale = DEFAULT_USER_SCALE;
-  const sitGroundCorrection = calculateSitGroundCorrection(
+  let normalViewportSize = { width: app.screen.width, height: app.screen.height };
+  let userScale: UserScale = DEFAULT_USER_SCALE;
+  let displayUserScale = userScale as number;
+  let scaleTarget: UserScale = userScale;
+  let scaleAnimation: Promise<void> | undefined;
+  let scaleTransition: Promise<void> = Promise.resolve();
+  let lastScaleSamples = [displayUserScale];
+  let sitGroundCorrection = calculateSitGroundCorrection(
     stableBounds,
     sitBounds,
-    PRODUCTION_SCALE,
     userScale,
   );
   let state: PetState = "IDLE";
+  let animationRevision = 0;
   let facing: MoveDirection = 1;
   let stateTimer: number | undefined;
   let lastActivityAt = performance.now();
@@ -327,6 +406,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       normalViewportSize.height,
       facing,
       sitGroundCorrection.effectiveScale,
+      groundInset(),
       poseOffsetY,
       viewportOffset,
     );
@@ -384,6 +464,10 @@ async function boot(): Promise<DesktopDiagnostics> {
       Math.random,
       behaviorConfig,
     );
+    if (event === "SPECIAL_TRIGGER" && scaleAnimation) {
+      stateTimer = window.setTimeout(runAutomaticBehavior, 250);
+      return;
+    }
     if (event) dispatch(event);
     else scheduleAutomaticBehavior();
   };
@@ -498,6 +582,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     const previousState = state;
     state = nextState;
+    animationRevision++;
     clearStateTimer();
     if (state === "MOVE") facing = moveDirection ?? (Math.random() < 0.5 ? -1 : 1);
     sitExitGroundLockSeconds = previousState === "SIT" && state !== "SIT"
@@ -553,15 +638,157 @@ async function boot(): Promise<DesktopDiagnostics> {
     return true;
   };
 
+  const setUserScale = async (requestedScale: number): Promise<UserScaleSnapshot> => {
+    if (state === "SPECIAL") {
+      throw new Error("userScale cannot change while Special is playing");
+    }
+    const nextUserScale = requireUserScale(requestedScale);
+    const previousUserScale = userScale;
+    const interactionBoundsBefore = currentInteractionBounds();
+    const animation = pet.state.getCurrent(0)?.animation.name ?? "";
+    const animationRevisionBefore = animationRevision;
+    const previousCorrection = sitGroundCorrection;
+    const previousDisplayUserScale = displayUserScale;
+    const previousScaleTarget = scaleTarget;
+
+    userScale = nextUserScale;
+    displayUserScale = nextUserScale;
+    scaleTarget = nextUserScale;
+    sitGroundCorrection = calculateSitGroundCorrection(
+      stableBounds,
+      sitBounds,
+      userScale,
+    );
+
+    let windowSnapshot: NormalWindowScaleSnapshot;
+    try {
+      windowSnapshot = await window.desktopPet.setUserScale(nextUserScale);
+    } catch (error) {
+      userScale = previousUserScale;
+      displayUserScale = previousDisplayUserScale;
+      scaleTarget = previousScaleTarget;
+      sitGroundCorrection = previousCorrection;
+      updatePoseGroundLock(0);
+      throw error;
+    }
+
+    viewportOffset = { x: 0, y: 0 };
+    updatePoseGroundLock(0);
+    app.render();
+    const desktopAnchorAfter = {
+      x: windowSnapshot.contentBounds.x + windowSnapshot.contentBounds.width / 2,
+      y: windowSnapshot.contentBounds.y
+        + windowSnapshot.contentBounds.height
+        - groundInset(),
+    };
+    return {
+      previousUserScale,
+      userScale,
+      effectiveScale: calculateEffectiveScale(userScale),
+      displayScale: pet.scale.y,
+      state,
+      animation: pet.state.getCurrent(0)?.animation.name ?? "",
+      animationRevisionBefore,
+      animationRevisionAfter: animationRevision,
+      normalContentBounds: { ...windowSnapshot.contentBounds },
+      logicalSize: { width: app.screen.width, height: app.screen.height },
+      pixelSize: { width: canvas.width, height: canvas.height },
+      desktopAnchorBefore: { ...windowSnapshot.desktopAnchor },
+      desktopAnchorAfter,
+      interactionBoundsBefore,
+      interactionBoundsAfter: currentInteractionBounds(),
+      sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
+    };
+  };
+
+  const applyVisualUserScale = (visualScale: number): void => {
+    displayUserScale = visualScale;
+    sitGroundCorrection = calculateSitGroundCorrection(stableBounds, sitBounds, displayUserScale);
+    updatePoseGroundLock(0);
+    app.render();
+    lastScaleSamples.push(displayUserScale);
+  };
+
+  const nextFrame = (): Promise<number> =>
+    new Promise((resolve) => window.setTimeout(() => resolve(performance.now()), 16));
+
+  const animateScale = async (): Promise<void> => {
+    let previousFrame = performance.now();
+    while (true) {
+      const target = scaleTarget;
+      const distance = target - displayUserScale;
+      if (Math.abs(distance) <= 0.00025) {
+        if (displayUserScale !== target) applyVisualUserScale(target);
+        if (target === scaleTarget) break;
+        continue;
+      }
+
+      const timestamp = await nextFrame();
+      const deltaSeconds = Math.min(0.05, Math.max(0.001, (timestamp - previousFrame) / 1_000));
+      previousFrame = timestamp;
+      const blend = 1 - Math.exp(-deltaSeconds / 0.045);
+      const visualScale = displayUserScale + (scaleTarget - displayUserScale) * blend;
+      applyVisualUserScale(
+        Math.abs(scaleTarget - visualScale) <= 0.00025
+          ? scaleTarget
+          : visualScale,
+      );
+    }
+  };
+
+  const scaleTransitionSnapshot = (): ScaleTransitionSnapshot => ({
+    userScale,
+    effectiveScale: calculateEffectiveScale(userScale),
+    displayScale: pet.scale.y,
+    state,
+    animationRevision,
+    animationSamples: [...lastScaleSamples],
+    logicalSize: { width: app.screen.width, height: app.screen.height },
+  });
+
+  const selectUserScale = async (requestedScale: number): Promise<ScaleTransitionSnapshot> => {
+    if (state === "SPECIAL") {
+      throw new Error("userScale cannot change while Special is playing");
+    }
+    const nextScale = requireUserScale(requestedScale);
+    if (nextScale === scaleTarget && !scaleAnimation) return scaleTransitionSnapshot();
+    await window.desktopPet.setUserScale(nextScale);
+    userScale = nextScale;
+    scaleTarget = nextScale;
+    if (!scaleAnimation) {
+      lastScaleSamples = [displayUserScale];
+      scaleAnimation = animateScale()
+        .finally(() => {
+          scaleAnimation = undefined;
+        });
+      scaleTransition = scaleAnimation;
+    }
+    await scaleTransition;
+    return scaleTransitionSnapshot();
+  };
+
   window.desktopPet.onMovementEnded(() => dispatch("MOVE_FINISHED"));
   pet.eventMode = "static";
   pet.cursor = "pointer";
-  pet.on("pointertap", () => dispatch("CLICK"));
+  pet.on("pointertap", (event) => {
+    if (event.button === 0) dispatch("CLICK");
+  });
   window.addEventListener("mousemove", (event) => {
     window.desktopPet.updatePointer({ x: event.clientX, y: event.clientY });
   }, { passive: true });
   window.addEventListener("mouseleave", () => {
     window.desktopPet.clearPointer();
+  });
+  window.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    window.desktopPet.showContextMenu();
+  });
+  window.desktopPet.onUserScaleSelected((nextScale) => {
+    void selectUserScale(nextScale)
+      .then(() => {
+        console.log(`[desktop] userScale=${userScale} (${Math.round(userScale * 100)}%)`);
+      })
+      .catch(recordRuntimeError);
   });
   enterState("IDLE");
   advancePet(0);
@@ -569,20 +796,50 @@ async function boot(): Promise<DesktopDiagnostics> {
   app.ticker.add(() => advancePet(app.ticker.deltaMS / 1000));
 
   window.spineDesktop = {
+    setUserScale,
+    selectUserScale,
+    getScaleSnapshot: scaleTransitionSnapshot,
+    waitForScaleTransition: async () => {
+      await scaleTransition;
+      return scaleTransitionSnapshot();
+    },
+    verifyUserScale: async () => {
+      const sequence: UserScaleSnapshot[] = [];
+      for (const scale of [0.75, 1.25, 1] as const) {
+        sequence.push(await setUserScale(scale));
+      }
+      return { sequence, runtimeErrors: [...runtimeErrors] };
+    },
     verifyBehavior: async () => {
+      const animationScaleChecks: AnimationScaleCheck[] = [];
+      const verifyCurrentAnimationScale = async (): Promise<void> => {
+        const enlarged = await setUserScale(1.25);
+        animationScaleChecks.push({
+          state,
+          animation: pet.state.getCurrent(0)?.animation.name ?? "",
+          effectiveScale: enlarged.effectiveScale,
+          displayScale: enlarged.displayScale,
+          animationRevisionPreserved:
+            enlarged.animationRevisionBefore === enlarged.animationRevisionAfter,
+        });
+        await setUserScale(1);
+      };
       const initialState = state;
       const initialScaleY = pet.scale.y;
       const initialInteractionBounds = currentInteractionBounds();
+      await verifyCurrentAnimationScale();
       dispatch("IDLE_TIMEOUT", 1);
       await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
       const moveState = state;
       const moveAnimation = pet.state.getCurrent(0)?.animation.name ?? "";
       const moveInteractionBounds = currentInteractionBounds();
+      await verifyCurrentAnimationScale();
       dispatch("CLICK");
       const interactFromMoveState = state;
       const interactEntry = pet.state.getCurrent(0);
       const interactAnimation = interactEntry?.animation.name ?? "";
       const interactLoop = interactEntry?.loop ?? true;
+      await verifyCurrentAnimationScale();
       const inactivityAfterClickMs = inactivityMs();
       const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;
       advancePet(duration + 0.01);
@@ -613,6 +870,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       const sitEndBottom = pet.getBounds().bottom;
       const sitInteractionBounds = currentInteractionBounds();
       const sitCompletedState = state;
+      await verifyCurrentAnimationScale();
       enterState("IDLE");
       const relaxTransitionBottoms = [pet.getBounds().bottom];
       for (let step = 0; step < 6; step++) {
@@ -634,6 +892,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       const sleepAnimation = sleepEntry?.animation.name ?? "";
       const sleepLoop = sleepEntry?.loop ?? false;
       const sleepInteractionBounds = currentInteractionBounds();
+      await verifyCurrentAnimationScale();
       dispatch("CLICK");
       const interactFromSleepState = state;
 
@@ -648,6 +907,8 @@ async function boot(): Promise<DesktopDiagnostics> {
         behaviorConfig,
       );
       let specialState: PetState | null = null;
+      let specialUserScale: UserScale | null = null;
+      let specialScaleChangeRejected: boolean | null = null;
       let specialAnimation: string | null = null;
       let specialLoop: boolean | null = null;
       let specialDuration: number | null = null;
@@ -655,11 +916,19 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialCompletedState: PetState | null = null;
       let specialInteractionBounds: InteractionBounds | null = null;
       if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
+        await setUserScale(1.25);
+        specialUserScale = userScale;
         dispatch(specialSchedulerEvent);
         await specialStartPromise;
         advancePet(0);
         specialState = state;
         specialInteractionBounds = currentInteractionBounds();
+        try {
+          await setUserScale(0.75);
+          specialScaleChangeRejected = false;
+        } catch {
+          specialScaleChangeRejected = state === "SPECIAL" && userScale === 1.25;
+        }
         const specialEntry = pet.state.getCurrent(0);
         specialAnimation = specialEntry?.animation.name ?? null;
         specialLoop = specialEntry?.loop ?? null;
@@ -680,6 +949,7 @@ async function boot(): Promise<DesktopDiagnostics> {
           advancePet((specialDuration ?? 0) + 0.01);
           await specialCompletionPromise;
         }
+        await setUserScale(1);
       }
       app.render();
       return {
@@ -710,6 +980,8 @@ async function boot(): Promise<DesktopDiagnostics> {
         sleepLoop,
         interactFromSleepState,
         specialAvailable,
+        specialUserScale,
+        specialScaleChangeRejected,
         specialSchedulerEvent,
         specialState,
         specialAnimation,
@@ -720,6 +992,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         specialWindowCycles: [...specialWindowCycles],
         completedState: state,
         completedAnimation: pet.state.getCurrent(0)?.animation.name ?? "",
+        animationScaleChecks,
         interactionBounds: {
           initial: initialInteractionBounds,
           move: moveInteractionBounds,
@@ -759,9 +1032,10 @@ async function boot(): Promise<DesktopDiagnostics> {
   const surfaces = [document.documentElement, document.body, stage, canvas];
   const transparentSurfaces = surfaces.every((surface) => getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)");
   if (!transparentSurfaces) throw new Error("HTML/body/stage/canvas contains an opaque background");
-  if (renderedBounds.x < SAFE_PADDING - 1 || renderedBounds.y < SAFE_PADDING - 1
-    || renderedBounds.right > app.screen.width - SAFE_PADDING + 1
-    || renderedBounds.bottom > app.screen.height - SAFE_PADDING + 1) {
+  const currentGroundInset = groundInset(userScale);
+  if (renderedBounds.x < currentGroundInset - 1 || renderedBounds.y < currentGroundInset - 1
+    || renderedBounds.right > app.screen.width - currentGroundInset + 1
+    || renderedBounds.bottom > app.screen.height - currentGroundInset + 1) {
     throw new Error(`rendered character exceeds safe bounds: ${JSON.stringify(renderedBounds)}`);
   }
 
@@ -786,12 +1060,12 @@ async function boot(): Promise<DesktopDiagnostics> {
     productionScale: PRODUCTION_SCALE,
     userScale,
     effectiveScale: sitGroundCorrection.effectiveScale,
-    groundY: app.screen.height - SAFE_PADDING,
+    groundY: app.screen.height - currentGroundInset,
     relaxBottom: sitGroundCorrection.relaxBottom,
     sitBottom: sitGroundCorrection.sitBottom,
     groundDelta: sitGroundCorrection.groundDelta,
     sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
-    safePadding: SAFE_PADDING,
+    safePadding: currentGroundInset,
     transparentSurfaces,
     runtimeErrors: [...runtimeErrors],
   };
@@ -937,6 +1211,7 @@ function placeCharacterAtRelaxGround(
   height: number,
   facing: MoveDirection,
   effectiveScale: number,
+  groundInsetPixels: number,
   poseOffsetY: number,
   viewportOffset: { x: number; y: number },
 ): void {
@@ -944,7 +1219,11 @@ function placeCharacterAtRelaxGround(
   pet.scale.set(scaleX, effectiveScale);
   pet.position.set(
     width / 2 - (bounds.x + bounds.width / 2) * scaleX + viewportOffset.x,
-    height - SAFE_PADDING - bounds.bottom * effectiveScale + poseOffsetY + viewportOffset.y,
+    height
+      - groundInsetPixels
+      - bounds.bottom * effectiveScale
+      + poseOffsetY
+      + viewportOffset.y,
   );
 }
 

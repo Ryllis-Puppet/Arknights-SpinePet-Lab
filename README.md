@@ -36,6 +36,10 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医疗)"
 ```
 
+桌面模式运行期间，在角色主体上点击鼠标右键，打开原生功能菜单，再从“尺寸”中选择“小（75%） / 中（100%） / 大（125%）”。人物倍率使用约 200ms 的平滑 ease-out 过渡；缩放不会重载角色、重置动画或重启窗口。透明区域继续穿透，鼠标滚轮不再承担尺寸控制。
+
+尺寸只在当前进程内生效，重启恢复 100%。为保持 Special 动态扩窗事务原子性，Special 播放期间拒绝尺寸切换；Special 完成后立即恢复。
+
 `debug` 和 `desktop` 都只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 
 可以用同一组参数选择皮肤和模型，不需要修改行为代码，也不会下载其他皮肤：
@@ -47,9 +51,9 @@ $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医�
 
 PRTS resolver 会把原始 meta 标准化为 `Character → Skin → Model`。未下载模型的 Spine 版本、animations 和 capabilities 标为 unknown；下载后由真实 skeleton 枚举 animation，并把 `Relax / Move / Interact / Sit / Sleep / Special` 分别映射为 capability。`Default` 永远不产生桌宠行为。
 
-桌面 renderer 使用 Spine 原素材的绝对 `productionScale = 0.5`，不按窗口、bounds 或角色身高做归一化。`userScale` 当前默认为 `1.0`，最终倍率为 `effectiveScale = productionScale × userScale`。Relax 是模型的 ground reference；Sit 的终态 bounds 会在加载时自动测量，并按 `poseOffsetY = -(sitBottom - relaxBottom) × effectiveScale` 只修正最终 display placement。进出 Sit 的 Spine 混合期间，同一公式使用当前 blended pose bottom 逐帧保持 ground，避免非线性 mesh bounds 造成瞬间下坠。Skeleton 数据不被修改，其他行为（包括 Sleep）不复用 Sit 修正。
+桌面 renderer 使用 Spine 原素材的绝对 `productionScale = 0.5`，不按窗口、bounds 或角色身高做归一化。`userScale` 只支持 `0.75 / 1.0 / 1.25` 三档，默认为 `1.0`；最终倍率统一为 `effectiveScale = productionScale × userScale`，100% 严格保持既有验收尺寸。Relax 是模型的 ground reference；Sit 的终态 bounds 会在加载时自动测量，并按 `poseOffsetY = -(sitBottom - relaxBottom) × effectiveScale` 只修正最终 display placement。进出 Sit 的 Spine 混合期间，同一公式使用当前 blended pose bottom 逐帧保持 ground，避免非线性 mesh bounds 造成瞬间下坠。Skeleton 数据不被修改，其他行为（包括 Sleep）不复用 Sit 修正。
 
-桌面交互明确区分三套矩形：Render Bounds 只描述当前可见绘制；Normal Window Bounds 为 `480×520` logical content；Interaction Bounds 来自当前非 Special 行为的真实动画 bounds，并经过 position、facing、`effectiveScale` 和 pose placement 变换。Special 会以 60fps 采样完整时间轴的 Render Bounds，只按真实四向 overflow 临时扩展透明 BrowserWindow 与 Pixi render surface，完成后精确恢复 `480×520`。扩展时同步补偿 content 原点，使角色桌面 ground/world anchor 与 `effectiveScale=0.5` 不变。BrowserWindow 默认 `setIgnoreMouseEvents(true, { forward: true })`；main process 用转发的鼠标位置与 Interaction Bounds 命中结果临时恢复事件。Special 固定复用 Relax Interaction Bounds，因此外围粒子和光效不会扩大点击区域。
+桌面交互明确区分三套矩形：Render Bounds 只描述当前可见绘制；Normal Window Bounds 固定为可容纳 125% 角色的 `600×650` logical content；Interaction Bounds 来自当前非 Special 行为的真实动画 bounds，并经过 position、facing、`effectiveScale` 和 pose placement 变换。普通尺寸切换只更新同一个 Spine 实例的视觉 transform、Sit correction 与 Interaction Bounds，不 resize BrowserWindow 或 Pixi canvas，从而避免放大时的透明窗口重建闪帧。Special 会以 60fps 采样完整时间轴的 Render Bounds，只按当前 `effectiveScale` 下的真实四向 overflow 临时扩展透明 BrowserWindow 与 Pixi render surface，完成后精确恢复 `600×650` 普通窗口。BrowserWindow 默认 `setIgnoreMouseEvents(true, { forward: true })`；main process 用转发的鼠标位置与 Interaction Bounds 命中结果临时恢复事件。Special 固定复用 Relax Interaction Bounds，因此外围粒子和光效不会扩大点击区域。Move 只把桌面窗口位移速度按 `baseMoveSpeed × userScale` 调整，不改变 Spine animation playback timing。
 
 ## 数据与许可边界
 
