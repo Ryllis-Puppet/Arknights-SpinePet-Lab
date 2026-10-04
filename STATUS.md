@@ -20,6 +20,11 @@
 - 自动验证：6 个测试文件、12 个测试通过；严格 TypeScript 检查、生产构建、Debug Player 全 6 动画 1,227 帧 WebGL smoke、Desktop 真实窗口行为 smoke 全部通过。Desktop smoke 已验证 `IDLE → MOVE → INTERACT → IDLE`、Interact 非循环及 completion 回调、窗口水平位移与主显示器 workArea 边界、透明合成和 0 runtime exception。
 - 人工验收发现并修复 Windows 150% DPI 移动回归：反复使用 `BrowserWindow.setPosition()` 会让透明无边框窗口的 content size 在坐标换算中逐步增长，使 Pixi ResizeObserver 重新拟合并表现为角色持续放大、向屏幕顶端越界。移动现改为每帧显式保持 `480×520` content bounds；回归 smoke 连续移动 1 秒并断言 content size 不变，连续两次实测均保持 `480×520` logical / `720×780` backing pixels。
 - 第二轮人工视觉验收通过：Relax 启停自然；Move 与窗口水平移动同步且朝向正确；修复后角色尺寸保持恒定、移动保持水平、到屏幕边缘不会再因持续放大而让头部越界；点击可完整播放一次 Interact，完成后自然回到 Relax；未观察到跳动、闪烁、漂移或异常重置。
-- 当前阶段：最小桌宠行为闭环 `Relax / Move / Interact` 已完成自动验证与真实 Windows 桌面人工视觉验收。
-- 本轮明确未实现：Sit、Sleep、Special 自动触发、复杂随机行为、拖拽、鼠标穿透、多显示器、托盘、设置、皮肤/多角色 UI、AI/聊天/语音和自动更新。
+- 桌宠状态层已接入 `SIT / SLEEP`，并把 `SPECIAL` 定义为皮肤/模型相关的可选 capability；短空闲继续 `Relax ↔ Move`，较长 inactivity 进入 `SIT`，更长 inactivity 进入 `SLEEP`。点击 `SIT / SLEEP` 会重置 inactivity 并进入 `INTERACT`。
+- 阿米娅(医疗)默认基建模型没有 `Special`；其 `Default` duration 为 `0.000s`，不作为桌宠行为，也不再作为 `Special` fallback。当前模型的行为调度器会直接禁用 `SPECIAL`，不播放任何替代动画。
+- 根据真实姿态数据，`Sit` 首尾不同，采用非循环完整播放并保持末帧；`Sleep` 首尾一致，采用循环。`Interact / Sit` 使用 Spine completion listener；支持 `Special` 的模型也会使用 completion 返回 `IDLE`，且期间忽略自动行为和点击。
+- 所有正式/人工验收行为参数集中在 `fsm.ts`；正式默认 `Sit=45s`、`Sleep=105s`。Special cooldown `20s`、每次稳定空闲决策概率 `7%` 只在当前模型实际提供 `Special` 时生效。仅设置 `SPINEPET_DEBUG_TIMING=1` 时使用缩短的人工验收计时。
+- 新增状态机与行为测试覆盖：`IDLE → SIT`、`SIT/IDLE → SLEEP`、Sit/Sleep 点击唤醒、inactivity 重置、原 `Relax / Move / Interact` 闭环、无 Special 时禁用调度，以及有 Special 模型的 `IDLE → SPECIAL → IDLE` 与优先级。真实 desktop smoke 验证当前阿米娅的五种可用行为、Special capability 缺失、150% DPI、移动与固定 `480×520` content size。
+- optional Special 修正后的完整 `npm run verify` 已通过：6 个测试文件、21 个测试，strict TypeScript、production build、Debug Player 6 动画 1,227 帧 WebGL smoke、Desktop 五种可用行为/Special capability 缺失/透明合成/移动/content-size smoke 均成功；未继续开发范围外功能。
+- 本轮仍未实现：复杂概率模型、拖拽、鼠标穿透、多显示器、托盘、设置、皮肤/多角色 UI、AI/聊天/语音和自动更新。
 

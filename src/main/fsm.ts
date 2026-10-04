@@ -1,10 +1,15 @@
-export type PetState = "IDLE" | "MOVE" | "INTERACT";
+export type PetState = "IDLE" | "MOVE" | "INTERACT" | "SIT" | "SLEEP" | "SPECIAL";
 
 export type PetEvent =
   | "IDLE_TIMEOUT"
   | "MOVE_FINISHED"
   | "CLICK"
-  | "INTERACT_COMPLETE";
+  | "INTERACT_COMPLETE"
+  | "SIT_TIMEOUT"
+  | "SIT_COMPLETE"
+  | "SLEEP_TIMEOUT"
+  | "SPECIAL_TRIGGER"
+  | "SPECIAL_COMPLETE";
 
 export type MoveDirection = -1 | 1;
 
@@ -12,6 +17,9 @@ export interface AnimationCatalog {
   idle: string;
   move: string;
   interact: string;
+  sit: string;
+  sleep: string;
+  special?: string;
 }
 
 export interface BehaviorConfig {
@@ -20,6 +28,10 @@ export interface BehaviorConfig {
   moveMinMs: number;
   moveMaxMs: number;
   moveSpeedPixelsPerSecond: number;
+  sitAfterMs: number;
+  sleepAfterMs: number;
+  specialCooldownMs: number;
+  specialChance: number;
 }
 
 export const BEHAVIOR_CONFIG: BehaviorConfig = {
@@ -28,12 +40,31 @@ export const BEHAVIOR_CONFIG: BehaviorConfig = {
   moveMinMs: 2_200,
   moveMaxMs: 4_000,
   moveSpeedPixelsPerSecond: 90,
+  sitAfterMs: 45_000,
+  sleepAfterMs: 105_000,
+  specialCooldownMs: 20_000,
+  specialChance: 0.07,
+};
+
+export const DEBUG_BEHAVIOR_CONFIG: BehaviorConfig = {
+  idleMinMs: 1_500,
+  idleMaxMs: 2_500,
+  moveMinMs: 1_500,
+  moveMaxMs: 2_500,
+  moveSpeedPixelsPerSecond: 90,
+  sitAfterMs: 14_000,
+  sleepAfterMs: 28_000,
+  specialCooldownMs: 3_000,
+  specialChance: 0.35,
 };
 
 const CANDIDATES: Record<keyof AnimationCatalog, string[]> = {
-  idle: ["Relax", "Idle", "Default", "Stand"],
+  idle: ["Relax", "Idle", "Stand"],
   move: ["Move", "Walk", "Run"],
   interact: ["Interact", "Touch"],
+  sit: ["Sit"],
+  sleep: ["Sleep"],
+  special: ["Special"],
 };
 
 export function mapAnimations(names: string[]): AnimationCatalog {
@@ -43,27 +74,62 @@ export function mapAnimations(names: string[]): AnimationCatalog {
   const idle = find("idle");
   const move = find("move");
   const interact = find("interact");
-  if (!idle || !move || !interact) {
-    throw new Error(`Desktop behavior requires idle, move and interact animations; found: ${names.join(", ")}`);
+  const sit = find("sit");
+  const sleep = find("sleep");
+  const special = find("special");
+  if (!idle || !move || !interact || !sit || !sleep) {
+    throw new Error(`Desktop behavior requires idle, move, interact, sit and sleep animations; found: ${names.join(", ")}`);
   }
-  return { idle, move, interact };
+  return { idle, move, interact, sit, sleep, ...(special ? { special } : {}) };
 }
 
 export function animationForState(state: PetState, catalog: AnimationCatalog): string {
-  const key: keyof AnimationCatalog = state === "IDLE"
-    ? "idle"
-    : state === "MOVE"
-      ? "move"
-      : "interact";
-  return catalog[key];
+  const keys: Record<PetState, keyof AnimationCatalog> = {
+    IDLE: "idle",
+    MOVE: "move",
+    INTERACT: "interact",
+    SIT: "sit",
+    SLEEP: "sleep",
+    SPECIAL: "special",
+  };
+  const key = keys[state];
+  const animation = catalog[key];
+  if (!animation) throw new Error(`Desktop behavior ${state} is unavailable for this model`);
+  return animation;
 }
 
 export function transitionPetState(state: PetState, event: PetEvent): PetState {
-  if (event === "CLICK" && state !== "INTERACT") return "INTERACT";
+  if (event === "CLICK" && ["IDLE", "MOVE", "SIT", "SLEEP"].includes(state)) return "INTERACT";
   if (state === "IDLE" && event === "IDLE_TIMEOUT") return "MOVE";
+  if (state === "IDLE" && event === "SIT_TIMEOUT") return "SIT";
+  if ((state === "IDLE" || state === "SIT") && event === "SLEEP_TIMEOUT") return "SLEEP";
+  if (state === "IDLE" && event === "SPECIAL_TRIGGER") return "SPECIAL";
   if (state === "MOVE" && event === "MOVE_FINISHED") return "IDLE";
   if (state === "INTERACT" && event === "INTERACT_COMPLETE") return "IDLE";
+  if (state === "SPECIAL" && event === "SPECIAL_COMPLETE") return "IDLE";
   return state;
+}
+
+export function selectAutomaticEvent(
+  state: PetState,
+  inactivityMs: number,
+  specialCooldownElapsedMs: number,
+  specialAvailable: boolean,
+  random = Math.random,
+  config: BehaviorConfig = BEHAVIOR_CONFIG,
+): PetEvent | null {
+  if (state === "SIT") {
+    return inactivityMs >= config.sleepAfterMs ? "SLEEP_TIMEOUT" : null;
+  }
+  if (state !== "IDLE") return null;
+  if (inactivityMs >= config.sleepAfterMs) return "SLEEP_TIMEOUT";
+  if (inactivityMs >= config.sitAfterMs) return "SIT_TIMEOUT";
+  if (specialAvailable
+    && specialCooldownElapsedMs >= config.specialCooldownMs
+    && random() < config.specialChance) {
+    return "SPECIAL_TRIGGER";
+  }
+  return "IDLE_TIMEOUT";
 }
 
 export function randomDuration(minMs: number, maxMs: number, random = Math.random): number {

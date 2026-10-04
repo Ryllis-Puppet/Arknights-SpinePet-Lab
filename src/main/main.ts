@@ -199,6 +199,18 @@ interface DesktopBehaviorVerification {
   interactFromMoveState: string;
   interactAnimation: string;
   interactLoop: boolean;
+  inactivityAfterClickMs: number;
+  sitState: string;
+  sitAnimation: string;
+  sitLoop: boolean;
+  sitCompletedState: string;
+  interactFromSitState: string;
+  sleepState: string;
+  sleepAnimation: string;
+  sleepLoop: boolean;
+  interactFromSleepState: string;
+  specialAvailable: boolean;
+  specialSchedulerEvent: string | null;
   completedState: string;
   completedAnimation: string;
   runtimeErrors: string[];
@@ -301,7 +313,10 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   win.setMenuBarVisibility(false);
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
   await win.loadFile(renderer, {
-    query: { assetBase: "spine-asset://model/" },
+    query: {
+      assetBase: "spine-asset://model/",
+      ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
+    },
   });
   const diagnostics = await win.webContents.executeJavaScript(
     "window.spineDesktopReady",
@@ -363,6 +378,18 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
     || behavior.interactFromMoveState !== "INTERACT"
     || behavior.interactAnimation !== "Interact"
     || behavior.interactLoop
+    || behavior.inactivityAfterClickMs > 100
+    || behavior.sitState !== "SIT"
+    || behavior.sitAnimation !== "Sit"
+    || behavior.sitLoop
+    || behavior.sitCompletedState !== "SIT"
+    || behavior.interactFromSitState !== "INTERACT"
+    || behavior.sleepState !== "SLEEP"
+    || behavior.sleepAnimation !== "Sleep"
+    || !behavior.sleepLoop
+    || behavior.interactFromSleepState !== "INTERACT"
+    || behavior.specialAvailable
+    || behavior.specialSchedulerEvent !== "IDLE_TIMEOUT"
     || behavior.completedState !== "IDLE"
     || behavior.completedAnimation !== "Relax"
     || behavior.runtimeErrors.length) {
@@ -388,8 +415,9 @@ async function openDesktopPreview(name: string, verifyOnly: boolean): Promise<vo
   await mkdir(outputDir, { recursive: true });
   const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
   await writeFile(screenshotPath, image.toPNG());
-  console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT -> IDLE / content size stable / window moved within workArea`);
-  console.log(`[verify-desktop] Relax loop / Interact once + completion callback / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
+  console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT / IDLE -> SIT -> SLEEP / click wake-up`);
+  console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL disabled for this model`);
+  console.log(`[verify-desktop] content size stable / window moved within workArea / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
   win.destroy();
   app.quit();

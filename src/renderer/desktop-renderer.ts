@@ -6,8 +6,10 @@ import type { SkeletonData } from "@pixi-spine/runtime-3.8";
 import {
   animationForState,
   BEHAVIOR_CONFIG,
+  DEBUG_BEHAVIOR_CONFIG,
   mapAnimations,
   randomDuration,
+  selectAutomaticEvent,
   transitionPetState,
   type MoveDirection,
   type PetEvent,
@@ -49,6 +51,18 @@ interface DesktopBehaviorVerification {
   interactFromMoveState: PetState;
   interactAnimation: string;
   interactLoop: boolean;
+  inactivityAfterClickMs: number;
+  sitState: PetState;
+  sitAnimation: string;
+  sitLoop: boolean;
+  sitCompletedState: PetState;
+  interactFromSitState: PetState;
+  sleepState: PetState;
+  sleepAnimation: string;
+  sleepLoop: boolean;
+  interactFromSleepState: PetState;
+  specialAvailable: boolean;
+  specialSchedulerEvent: PetEvent | null;
   completedState: PetState;
   completedAnimation: string;
   runtimeErrors: string[];
@@ -74,6 +88,9 @@ declare global {
 const SAFE_PADDING = 24;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
+const behaviorConfig = query.get("behaviorTiming") === "debug"
+  ? DEBUG_BEHAVIOR_CONFIG
+  : BEHAVIOR_CONFIG;
 const runtimeErrors: string[] = [];
 
 window.addEventListener("error", (event) => {
@@ -135,6 +152,8 @@ async function boot(): Promise<DesktopDiagnostics> {
   let state: PetState = "IDLE";
   let facing: MoveDirection = 1;
   let stateTimer: number | undefined;
+  let lastActivityAt = performance.now();
+  let lastSpecialAt = performance.now();
 
   const fit = (): void => fitCharacter(pet, stableBounds, app.screen.width, app.screen.height, facing);
   new ResizeObserver(fit).observe(stage);
@@ -148,6 +167,36 @@ async function boot(): Promise<DesktopDiagnostics> {
     stateTimer = undefined;
   };
 
+  const inactivityMs = (): number => Math.max(0, performance.now() - lastActivityAt);
+
+  const scheduleAutomaticBehavior = (): void => {
+    clearStateTimer();
+    if (state === "IDLE") {
+      const ordinaryDelay = randomDuration(behaviorConfig.idleMinMs, behaviorConfig.idleMaxMs);
+      const untilSit = Math.max(0, behaviorConfig.sitAfterMs - inactivityMs());
+      stateTimer = window.setTimeout(runAutomaticBehavior, Math.min(ordinaryDelay, untilSit));
+      return;
+    }
+    if (state === "SIT") {
+      const untilSleep = Math.max(0, behaviorConfig.sleepAfterMs - inactivityMs());
+      stateTimer = window.setTimeout(runAutomaticBehavior, untilSleep);
+    }
+  };
+
+  const runAutomaticBehavior = (): void => {
+    stateTimer = undefined;
+    const event = selectAutomaticEvent(
+      state,
+      inactivityMs(),
+      Math.max(0, performance.now() - lastSpecialAt),
+      catalog.special !== undefined,
+      Math.random,
+      behaviorConfig,
+    );
+    if (event) dispatch(event);
+    else scheduleAutomaticBehavior();
+  };
+
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     state = nextState;
     clearStateTimer();
@@ -159,30 +208,43 @@ async function boot(): Promise<DesktopDiagnostics> {
       window.desktopPet.setMovement(facing);
       stateTimer = window.setTimeout(
         () => dispatch("MOVE_FINISHED"),
-        randomDuration(BEHAVIOR_CONFIG.moveMinMs, BEHAVIOR_CONFIG.moveMaxMs),
+        randomDuration(behaviorConfig.moveMinMs, behaviorConfig.moveMaxMs),
       );
       return;
     }
 
     window.desktopPet.setMovement(0);
-    if (state === "INTERACT") {
+    if (state === "INTERACT" || state === "SPECIAL") {
+      const completionEvent: PetEvent = state === "INTERACT" ? "INTERACT_COMPLETE" : "SPECIAL_COMPLETE";
       const entry = pet.state.setAnimation(0, animation, false);
       entry.listener = {
-        complete: () => dispatch("INTERACT_COMPLETE"),
+        complete: () => dispatch(completionEvent),
+      };
+      if (state === "SPECIAL") lastSpecialAt = performance.now();
+      return;
+    }
+
+    if (state === "SIT") {
+      const entry = pet.state.setAnimation(0, animation, false);
+      entry.listener = {
+        complete: () => {
+          dispatch("SIT_COMPLETE");
+          if (state === "SIT") scheduleAutomaticBehavior();
+        },
       };
       return;
     }
 
     pet.state.setAnimation(0, animation, true);
-    stateTimer = window.setTimeout(
-      () => dispatch("IDLE_TIMEOUT"),
-      randomDuration(BEHAVIOR_CONFIG.idleMinMs, BEHAVIOR_CONFIG.idleMaxMs),
-    );
+    if (state === "IDLE") scheduleAutomaticBehavior();
   };
 
-  const dispatch = (event: PetEvent, moveDirection?: MoveDirection): void => {
+  const dispatch = (event: PetEvent, moveDirection?: MoveDirection): boolean => {
     const nextState = transitionPetState(state, event);
-    if (nextState !== state) enterState(nextState, moveDirection);
+    if (nextState === state) return false;
+    if (event === "CLICK") lastActivityAt = performance.now();
+    enterState(nextState, moveDirection);
+    return true;
   };
 
   window.desktopPet.onMovementEnded(() => dispatch("MOVE_FINISHED"));
@@ -206,8 +268,42 @@ async function boot(): Promise<DesktopDiagnostics> {
       const interactEntry = pet.state.getCurrent(0);
       const interactAnimation = interactEntry?.animation.name ?? "";
       const interactLoop = interactEntry?.loop ?? true;
+      const inactivityAfterClickMs = inactivityMs();
       const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;
       pet.update(duration + 0.01);
+      app.render();
+
+      enterState("IDLE");
+      dispatch("SIT_TIMEOUT");
+      const sitState = state;
+      const sitEntry = pet.state.getCurrent(0);
+      const sitAnimation = sitEntry?.animation.name ?? "";
+      const sitLoop = sitEntry?.loop ?? true;
+      const sitDuration = animations.find((animation) => animation.name === catalog.sit)?.duration ?? 0;
+      pet.update(sitDuration + 0.01);
+      const sitCompletedState = state;
+      dispatch("CLICK");
+      const interactFromSitState = state;
+
+      enterState("SIT");
+      dispatch("SLEEP_TIMEOUT");
+      const sleepState = state;
+      const sleepEntry = pet.state.getCurrent(0);
+      const sleepAnimation = sleepEntry?.animation.name ?? "";
+      const sleepLoop = sleepEntry?.loop ?? false;
+      dispatch("CLICK");
+      const interactFromSleepState = state;
+
+      enterState("IDLE");
+      const specialAvailable = catalog.special !== undefined;
+      const specialSchedulerEvent = selectAutomaticEvent(
+        state,
+        inactivityMs(),
+        Infinity,
+        specialAvailable,
+        () => 0,
+        behaviorConfig,
+      );
       app.render();
       return {
         initialState,
@@ -216,6 +312,18 @@ async function boot(): Promise<DesktopDiagnostics> {
         interactFromMoveState,
         interactAnimation,
         interactLoop,
+        inactivityAfterClickMs,
+        sitState,
+        sitAnimation,
+        sitLoop,
+        sitCompletedState,
+        interactFromSitState,
+        sleepState,
+        sleepAnimation,
+        sleepLoop,
+        interactFromSleepState,
+        specialAvailable,
+        specialSchedulerEvent,
         completedState: state,
         completedAnimation: pet.state.getCurrent(0)?.animation.name ?? "",
         runtimeErrors: [...runtimeErrors],
