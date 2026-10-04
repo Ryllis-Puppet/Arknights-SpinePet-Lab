@@ -15,6 +15,29 @@ export type PetEvent =
 
 export type MoveDirection = -1 | 1;
 
+export class TransitionRevision {
+  #current = 0;
+
+  get current(): number {
+    return this.#current;
+  }
+
+  advance(): number {
+    this.#current += 1;
+    return this.#current;
+  }
+
+  isCurrent(revision: number): boolean {
+    return revision === this.#current;
+  }
+
+  runIfCurrent(revision: number, effect: () => void): boolean {
+    if (!this.isCurrent(revision)) return false;
+    effect();
+    return true;
+  }
+}
+
 export interface AnimationCatalog {
   idle: string;
   move: string;

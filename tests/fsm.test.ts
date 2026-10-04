@@ -3,9 +3,11 @@ import {
   animationForState,
   BEHAVIOR_CONFIG,
   DEBUG_BEHAVIOR_CONFIG,
+  TransitionRevision,
   mapAnimations,
   selectAutomaticEvent,
   transitionPetState,
+  type PetState,
 } from "../src/main/fsm.js";
 
 describe("desktop-pet state machine", () => {
@@ -117,6 +119,71 @@ describe("desktop-pet state machine", () => {
     expect(DEBUG_BEHAVIOR_CONFIG.sitAfterMs).toBeLessThan(BEHAVIOR_CONFIG.sitAfterMs);
     expect(DEBUG_BEHAVIOR_CONFIG.sleepAfterMs).toBeLessThan(BEHAVIOR_CONFIG.sleepAfterMs);
     expect(DEBUG_BEHAVIOR_CONFIG.specialCooldownMs).toBeLessThan(BEHAVIOR_CONFIG.specialCooldownMs);
+  });
+});
+
+describe("behavior transition revision", () => {
+  it("ignores an old Interact completion after a newer state starts", () => {
+    const revisions = new TransitionRevision();
+    let state: PetState = "INTERACT";
+    const interactRevision = revisions.advance();
+    state = "MOVE";
+    revisions.advance();
+
+    revisions.runIfCurrent(interactRevision, () => {
+      state = transitionPetState(state, "INTERACT_COMPLETE");
+    });
+
+    expect(state).toBe("MOVE");
+  });
+
+  it("ignores a delayed Special completion promise after a newer transition", async () => {
+    const revisions = new TransitionRevision();
+    let state: PetState = "SPECIAL";
+    const specialRevision = revisions.advance();
+    let resolveSpecial!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      resolveSpecial = resolve;
+    }).then(() => {
+      revisions.runIfCurrent(specialRevision, () => {
+        state = transitionPetState(state, "SPECIAL_COMPLETE");
+      });
+    });
+
+    state = "MOVE";
+    revisions.advance();
+    resolveSpecial();
+    await delayed;
+
+    expect(state).toBe("MOVE");
+  });
+
+  it("invalidates an old animation callback when drag recovery transitions state", () => {
+    const revisions = new TransitionRevision();
+    let state: PetState = "INTERACT";
+    const animationRevision = revisions.advance();
+    state = "IDLE";
+    revisions.advance();
+
+    const applied = revisions.runIfCurrent(animationRevision, () => {
+      state = transitionPetState(state, "INTERACT_COMPLETE");
+    });
+
+    expect(applied).toBe(false);
+    expect(state).toBe("IDLE");
+  });
+
+  it("allows the current completion to preserve normal behavior", () => {
+    const revisions = new TransitionRevision();
+    let state: PetState = "INTERACT";
+    const animationRevision = revisions.advance();
+
+    const applied = revisions.runIfCurrent(animationRevision, () => {
+      state = transitionPetState(state, "INTERACT_COMPLETE");
+    });
+
+    expect(applied).toBe(true);
+    expect(state).toBe("IDLE");
   });
 });
 

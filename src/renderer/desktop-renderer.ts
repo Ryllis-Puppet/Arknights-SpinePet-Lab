@@ -10,6 +10,7 @@ import {
   mapAnimations,
   randomDuration,
   selectAutomaticEvent,
+  TransitionRevision,
   transitionPetState,
   type MoveDirection,
   type PetEvent,
@@ -392,6 +393,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     userScale,
   );
   let state: PetState = "IDLE";
+  const transitionRevision = new TransitionRevision();
   let animationRevision = 0;
   let facing: MoveDirection = 1;
   let stateTimer: number | undefined;
@@ -509,7 +511,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     y: contentBounds.y + pet.position.y,
   });
 
-  const beginSpecial = async (): Promise<void> => {
+  const beginSpecial = async (revision: number): Promise<void> => {
     if (!specialAnimation || !specialLocalBounds) {
       throw new Error("Special state entered without sampled Special bounds");
     }
@@ -528,6 +530,10 @@ async function boot(): Promise<DesktopDiagnostics> {
     const scaleBefore = pet.scale.y;
     const interactionBoundsBefore = currentInteractionBounds();
     const expandedSnapshot = await window.desktopPet.expandSpecialWindow(overflow);
+    if (!transitionRevision.isCurrent(revision)) {
+      if (expandedSnapshot.expanded) await window.desktopPet.restoreSpecialWindow();
+      return;
+    }
     viewportOffset = { ...expandedSnapshot.offset };
     app.renderer.resize(
       expandedSnapshot.contentBounds.width,
@@ -574,14 +580,14 @@ async function boot(): Promise<DesktopDiagnostics> {
       complete: () => {
         if (completionStarted) return;
         completionStarted = true;
-        specialCompletionPromise = finishSpecial();
+        specialCompletionPromise = finishSpecial(revision);
         void specialCompletionPromise.catch(recordRuntimeError);
       },
     };
     lastSpecialAt = performance.now();
   };
 
-  const finishSpecial = async (): Promise<void> => {
+  const finishSpecial = async (revision: number): Promise<void> => {
     const restoredSnapshot = await window.desktopPet.restoreSpecialWindow();
     viewportOffset = { x: 0, y: 0 };
     app.renderer.resize(
@@ -604,7 +610,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       specialWindowCycles.push(activeSpecialCycle);
       activeSpecialCycle = undefined;
     }
-    dispatch("SPECIAL_COMPLETE");
+    transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
   };
 
   const recordRuntimeError = (error: unknown): void => {
@@ -614,6 +620,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     const previousState = state;
     state = nextState;
+    const revision = transitionRevision.advance();
     animationRevision++;
     clearStateTimer();
     if (state === "MOVE") facing = moveDirection ?? (Math.random() < 0.5 ? -1 : 1);
@@ -626,7 +633,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       pet.state.setAnimation(0, animation, true);
       window.desktopPet.setMovement(facing);
       stateTimer = window.setTimeout(
-        () => dispatch("MOVE_FINISHED"),
+        () => transitionRevision.runIfCurrent(revision, () => dispatch("MOVE_FINISHED")),
         randomDuration(behaviorConfig.moveMinMs, behaviorConfig.moveMaxMs),
       );
       return;
@@ -634,7 +641,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
     window.desktopPet.setMovement(0);
     if (state === "SPECIAL") {
-      specialStartPromise = beginSpecial();
+      specialStartPromise = beginSpecial(revision);
       void specialStartPromise.catch(recordRuntimeError);
       return;
     }
@@ -642,7 +649,10 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (state === "INTERACT") {
       const entry = pet.state.setAnimation(0, animation, false);
       entry.listener = {
-        complete: () => dispatch("INTERACT_COMPLETE"),
+        complete: () => transitionRevision.runIfCurrent(
+          revision,
+          () => dispatch("INTERACT_COMPLETE"),
+        ),
       };
       return;
     }
@@ -651,8 +661,10 @@ async function boot(): Promise<DesktopDiagnostics> {
       const entry = pet.state.setAnimation(0, animation, false);
       entry.listener = {
         complete: () => {
-          dispatch("SIT_COMPLETE");
-          if (state === "SIT") scheduleAutomaticBehavior();
+          transitionRevision.runIfCurrent(revision, () => {
+            dispatch("SIT_COMPLETE");
+            if (state === "SIT") scheduleAutomaticBehavior();
+          });
         },
       };
       return;
