@@ -1,18 +1,24 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   loadLocalCharacterPackage,
   localManifestPath,
-} from "../src/main/local-package.js";
-import { inspectAndExerciseRuntime } from "../src/main/runtime-validator.js";
+} from "../../src/main/local-package.js";
+import { inspectAndExerciseRuntime } from "../../src/main/runtime-validator.js";
 
-describe("validated local Spine 3.8 package", () => {
+const assetsRoot = join(process.cwd(), "assets", "characters");
+const defaultManifestPath = localManifestPath(assetsRoot, "阿米娅(医疗)");
+const specialManifestPath = localManifestPath(
+  assetsRoot,
+  "阿米娅(医疗)",
+  "寰宇独奏",
+  "基建",
+);
+
+describe.skipIf(!existsSync(defaultManifestPath))("validated local default Spine package", () => {
   it("resolves and executes every Amiya animation with the 3.8 runtime", async () => {
-    const manifestPath = localManifestPath(
-      join(process.cwd(), "assets", "characters"),
-      "阿米娅(医疗)",
-    );
-    const localPackage = await loadLocalCharacterPackage(manifestPath);
+    const localPackage = await loadLocalCharacterPackage(defaultManifestPath);
     const diagnostics = await inspectAndExerciseRuntime(
       localPackage.manifest,
       localPackage.modelDir,
@@ -39,15 +45,11 @@ describe("validated local Spine 3.8 package", () => {
     expect(diagnostics.transformConstraints).toBeGreaterThan(0);
     expect(diagnostics.warnings).toEqual([]);
   });
+});
 
+describe.skipIf(!existsSync(specialManifestPath))("validated local Special Spine package", () => {
   it("loads the Special-capable skin discovered from PRTS metadata", async () => {
-    const manifestPath = localManifestPath(
-      join(process.cwd(), "assets", "characters"),
-      "阿米娅(医疗)",
-      "寰宇独奏",
-      "基建",
-    );
-    const localPackage = await loadLocalCharacterPackage(manifestPath);
+    const localPackage = await loadLocalCharacterPackage(specialManifestPath);
     const diagnostics = await inspectAndExerciseRuntime(
       localPackage.manifest,
       localPackage.modelDir,
