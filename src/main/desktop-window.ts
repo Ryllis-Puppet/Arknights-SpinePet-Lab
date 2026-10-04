@@ -6,6 +6,77 @@ export const DESKTOP_WINDOW_GEOMETRY = {
   safePadding: 24,
 } as const;
 
+export interface ViewportOverflow {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface Size {
+  width: number;
+  height: number;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+export function calculateViewportOverflow(
+  renderBounds: Rectangle,
+  viewport: Size,
+  padding = 0,
+): ViewportOverflow {
+  const safePadding = Math.max(0, padding);
+  return {
+    left: Math.ceil(Math.max(0, safePadding - renderBounds.x)),
+    right: Math.ceil(Math.max(
+      0,
+      renderBounds.x + renderBounds.width + safePadding - viewport.width,
+    )),
+    top: Math.ceil(Math.max(0, safePadding - renderBounds.y)),
+    bottom: Math.ceil(Math.max(
+      0,
+      renderBounds.y + renderBounds.height + safePadding - viewport.height,
+    )),
+  };
+}
+
+export function expandedContentBounds(
+  normalContentBounds: Rectangle,
+  overflow: ViewportOverflow,
+): Rectangle {
+  return {
+    x: normalContentBounds.x - overflow.left,
+    y: normalContentBounds.y - overflow.top,
+    width: normalContentBounds.width + overflow.left + overflow.right,
+    height: normalContentBounds.height + overflow.top + overflow.bottom,
+  };
+}
+
+export function contentAnchorAfterExpansion(
+  normalAnchor: Point,
+  overflow: ViewportOverflow,
+): Point {
+  return {
+    x: normalAnchor.x + overflow.left,
+    y: normalAnchor.y + overflow.top,
+  };
+}
+
+export function logicalRectangleToPhysical(bounds: Rectangle, devicePixelRatio: number): Rectangle {
+  if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
+    throw new Error(`Invalid devicePixelRatio ${devicePixelRatio}`);
+  }
+  return {
+    x: Math.round(bounds.x * devicePixelRatio),
+    y: Math.round(bounds.y * devicePixelRatio),
+    width: Math.round(bounds.width * devicePixelRatio),
+    height: Math.round(bounds.height * devicePixelRatio),
+  };
+}
+
 export function desktopWindowOptions(preload?: string): BrowserWindowConstructorOptions {
   return {
     width: DESKTOP_WINDOW_GEOMETRY.width,

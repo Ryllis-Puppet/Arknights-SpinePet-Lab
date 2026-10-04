@@ -18,7 +18,11 @@ Pixi renderer 使用透明清屏和浏览器默认的 premultiplied-alpha WebGL 
 
 ## Render / Window / Interaction Bounds
 
-Render Bounds 是当前 Spine 绘制结果，允许被动画和 Special 特效扩大；Window Bounds 是固定 Electron content geometry；Interaction Bounds 是独立的角色主体命中矩形。三者不互相替代。每个普通行为使用其真实动画的本地联合 bounds，经角色 position、朝向、`effectiveScale` 与 pose placement 变换到 content logical coordinates；Special 明确复用 Relax bounds，避免外围粒子和光效截获鼠标。
+Render Bounds 是当前 Spine 绘制结果，允许被动画和 Special 特效扩大；Normal Window Bounds 是固定 `480×520` Electron content geometry，Special Window Bounds 只在播放期间按真实 Render Bounds 超界量临时扩大；Interaction Bounds 是独立的角色主体命中矩形。三者不互相替代。每个普通行为使用其真实动画的本地联合 bounds，经角色 position、朝向、`effectiveScale` 与 pose placement 变换到 content logical coordinates；Special 明确复用 Relax bounds，避免外围粒子和光效截获鼠标。
+
+Special Render Bounds 由隔离 Spine probe 以 60fps 采样完整非循环时间轴，并在固定 `effectiveScale` 与当前 facing 下变换到 normal viewport。只对实际超界的 left/right/top/bottom（附 2 logical px 抗锯齿余量）取整扩展。main process 记录 normal content/window bounds 后用一次 `setContentBounds` 扩展；renderer 同步把角色 transform 加上 content-origin offset，因此角色桌面 ground/world anchor 不动。completion 使用记录的 normal content bounds 复位，并显式同步 Pixi logical/backing surface。该协议不使用 `setPosition`，也不从 Special bounds 推导角色 scale。
+
+完整时间轴采样不是逐次播放成本：每次模型 renderer 初始化时只运行一次 probe，并把结果保存在该模型会话的只读 `specialLocalBounds`；所有后续 Special 播放复用同一结果。缓存不写入 manifest 或磁盘，模型/renderer 重新加载时从当前真实 skeleton 重算，以免资源更新后继续使用陈旧 bounds。
 
 BrowserWindow 创建后立即进入 `setIgnoreMouseEvents(true, { forward: true })`。renderer 只上报 Interaction Bounds 和由 Windows forward 提供的 content 内鼠标位置；main process 保存对应屏幕坐标并执行命中判定，进入主体时关闭 ignore，离开时立即恢复 ignore+forward。窗口 Move 和姿态 placement 更新会主动重算命中，因此不依赖过期的 client 坐标；同一稳定动画 bounds 只在变化时上报，避免角色边缘反复 IPC 切换。不使用 GPU alpha readback。
 

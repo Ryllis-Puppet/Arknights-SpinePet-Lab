@@ -26,6 +26,10 @@ import {
   type InteractionBounds,
   type InteractionPose,
 } from "../main/desktop-interaction";
+import {
+  calculateViewportOverflow,
+  type ViewportOverflow,
+} from "../main/desktop-window";
 import "./desktop-style.css";
 
 interface Manifest {
@@ -104,6 +108,7 @@ interface DesktopBehaviorVerification {
   specialDuration: number | null;
   specialProtectedState: PetState | null;
   specialCompletedState: PetState | null;
+  specialWindowCycles: SpecialWindowCycle[];
   completedState: PetState;
   completedAnimation: string;
   interactionBounds: {
@@ -121,7 +126,43 @@ interface DesktopPetBridge {
   updatePointer(point: { x: number; y: number }): void;
   clearPointer(): void;
   setMovement(direction: MoveDirection | 0): void;
+  expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
+  restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
+}
+
+interface SpecialWindowSnapshot {
+  expanded: boolean;
+  normalContentBounds: InteractionBounds;
+  contentBounds: InteractionBounds;
+  normalWindowBounds: InteractionBounds;
+  windowBounds: InteractionBounds;
+  offset: { x: number; y: number };
+}
+
+interface SpecialWindowCycle {
+  overflow: ViewportOverflow;
+  renderBounds: InteractionBounds;
+  expanded: boolean;
+  normalContentBounds: InteractionBounds;
+  expandedContentBounds: InteractionBounds;
+  restoredContentBounds: InteractionBounds;
+  normalWindowBounds: InteractionBounds;
+  expandedWindowBounds: InteractionBounds;
+  restoredWindowBounds: InteractionBounds;
+  expandedLogicalSize: { width: number; height: number };
+  restoredLogicalSize: { width: number; height: number };
+  expandedPixelSize: { width: number; height: number };
+  restoredPixelSize: { width: number; height: number };
+  normalDesktopAnchor: { x: number; y: number };
+  expandedDesktopAnchor: { x: number; y: number };
+  restoredDesktopAnchor: { x: number; y: number };
+  scaleBefore: number;
+  scaleDuring: number;
+  scaleAfter: number;
+  interactionBoundsBefore: InteractionBounds;
+  interactionBoundsDuring: InteractionBounds;
+  interactionBoundsAfter: InteractionBounds;
 }
 
 interface InteractionSnapshot {
@@ -146,6 +187,8 @@ declare global {
 }
 
 const SAFE_PADDING = 24;
+const SPECIAL_RENDER_PADDING = 2;
+const SPECIAL_BOUNDS_SAMPLE_RATE = 60;
 const POSE_MIX_SECONDS = 0.15;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
@@ -211,6 +254,9 @@ async function boot(): Promise<DesktopDiagnostics> {
   const catalog = mapAnimations(animations.map((animation) => animation.name));
   const relaxAnimation = requiredAnimation(animations, catalog.idle);
   const sitAnimation = requiredAnimation(animations, catalog.sit);
+  const specialAnimation = catalog.special
+    ? requiredAnimation(animations, catalog.special)
+    : undefined;
   const relaxProbe = new Spine(asset.spineData);
   const stableBounds = sampleAnimationBounds(relaxProbe, [relaxAnimation]);
   relaxProbe.destroy();
@@ -224,6 +270,10 @@ async function boot(): Promise<DesktopDiagnostics> {
     SIT: measureAnimationBounds(asset.spineData, sitAnimation),
     SLEEP: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.sleep)),
   };
+  const specialLocalBounds = specialAnimation
+    ? measureAnimationBounds(asset.spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
+    : undefined;
+  const normalViewportSize = { width: app.screen.width, height: app.screen.height };
   const userScale = DEFAULT_USER_SCALE;
   const sitGroundCorrection = calculateSitGroundCorrection(
     stableBounds,
@@ -239,6 +289,11 @@ async function boot(): Promise<DesktopDiagnostics> {
   let poseOffsetY = 0;
   let sitExitGroundLockSeconds = 0;
   let publishedInteractionBounds: InteractionBounds | undefined;
+  let viewportOffset = { x: 0, y: 0 };
+  let specialStartPromise: Promise<void> = Promise.resolve();
+  let specialCompletionPromise: Promise<void> = Promise.resolve();
+  let activeSpecialCycle: SpecialWindowCycle | undefined;
+  const specialWindowCycles: SpecialWindowCycle[] = [];
 
   const currentInteractionLocalBounds = (): Rectangle =>
     interactionLocalBoundsByPose[interactionPoseForState(state)];
@@ -268,11 +323,12 @@ async function boot(): Promise<DesktopDiagnostics> {
     placeCharacterAtRelaxGround(
       pet,
       stableBounds,
-      app.screen.width,
-      app.screen.height,
+      normalViewportSize.width,
+      normalViewportSize.height,
       facing,
       sitGroundCorrection.effectiveScale,
       poseOffsetY,
+      viewportOffset,
     );
     publishInteractionBounds();
   };
@@ -332,6 +388,113 @@ async function boot(): Promise<DesktopDiagnostics> {
     else scheduleAutomaticBehavior();
   };
 
+  const desktopAnchor = (contentBounds: InteractionBounds): { x: number; y: number } => ({
+    x: contentBounds.x + pet.position.x,
+    y: contentBounds.y + pet.position.y,
+  });
+
+  const beginSpecial = async (): Promise<void> => {
+    if (!specialAnimation || !specialLocalBounds) {
+      throw new Error("Special state entered without sampled Special bounds");
+    }
+    applyPlacement();
+    const renderBounds = transformInteractionBounds(specialLocalBounds, {
+      x: pet.position.x,
+      y: pet.position.y,
+      scaleX: pet.scale.x,
+      scaleY: pet.scale.y,
+    });
+    const overflow = calculateViewportOverflow(
+      renderBounds,
+      normalViewportSize,
+      SPECIAL_RENDER_PADDING,
+    );
+    const scaleBefore = pet.scale.y;
+    const interactionBoundsBefore = currentInteractionBounds();
+    const expandedSnapshot = await window.desktopPet.expandSpecialWindow(overflow);
+    viewportOffset = { ...expandedSnapshot.offset };
+    app.renderer.resize(
+      expandedSnapshot.contentBounds.width,
+      expandedSnapshot.contentBounds.height,
+    );
+    applyPlacement();
+    app.render();
+    activeSpecialCycle = {
+      overflow,
+      renderBounds,
+      expanded: expandedSnapshot.expanded,
+      normalContentBounds: expandedSnapshot.normalContentBounds,
+      expandedContentBounds: expandedSnapshot.contentBounds,
+      restoredContentBounds: expandedSnapshot.normalContentBounds,
+      normalWindowBounds: expandedSnapshot.normalWindowBounds,
+      expandedWindowBounds: expandedSnapshot.windowBounds,
+      restoredWindowBounds: expandedSnapshot.normalWindowBounds,
+      expandedLogicalSize: { width: app.screen.width, height: app.screen.height },
+      restoredLogicalSize: { ...normalViewportSize },
+      expandedPixelSize: { width: canvas.width, height: canvas.height },
+      restoredPixelSize: {
+        width: Math.round(normalViewportSize.width * devicePixelRatio),
+        height: Math.round(normalViewportSize.height * devicePixelRatio),
+      },
+      normalDesktopAnchor: {
+        x: expandedSnapshot.normalContentBounds.x + pet.position.x - viewportOffset.x,
+        y: expandedSnapshot.normalContentBounds.y + pet.position.y - viewportOffset.y,
+      },
+      expandedDesktopAnchor: desktopAnchor(expandedSnapshot.contentBounds),
+      restoredDesktopAnchor: {
+        x: expandedSnapshot.normalContentBounds.x + pet.position.x - viewportOffset.x,
+        y: expandedSnapshot.normalContentBounds.y + pet.position.y - viewportOffset.y,
+      },
+      scaleBefore,
+      scaleDuring: pet.scale.y,
+      scaleAfter: scaleBefore,
+      interactionBoundsBefore,
+      interactionBoundsDuring: currentInteractionBounds(),
+      interactionBoundsAfter: interactionBoundsBefore,
+    };
+    const entry = pet.state.setAnimation(0, specialAnimation.name, false);
+    let completionStarted = false;
+    entry.listener = {
+      complete: () => {
+        if (completionStarted) return;
+        completionStarted = true;
+        specialCompletionPromise = finishSpecial();
+        void specialCompletionPromise.catch(recordRuntimeError);
+      },
+    };
+    lastSpecialAt = performance.now();
+  };
+
+  const finishSpecial = async (): Promise<void> => {
+    const restoredSnapshot = await window.desktopPet.restoreSpecialWindow();
+    viewportOffset = { x: 0, y: 0 };
+    app.renderer.resize(
+      restoredSnapshot.contentBounds.width,
+      restoredSnapshot.contentBounds.height,
+    );
+    applyPlacement();
+    app.render();
+    if (activeSpecialCycle) {
+      activeSpecialCycle.restoredContentBounds = restoredSnapshot.contentBounds;
+      activeSpecialCycle.restoredWindowBounds = restoredSnapshot.windowBounds;
+      activeSpecialCycle.restoredLogicalSize = {
+        width: app.screen.width,
+        height: app.screen.height,
+      };
+      activeSpecialCycle.restoredPixelSize = { width: canvas.width, height: canvas.height };
+      activeSpecialCycle.restoredDesktopAnchor = desktopAnchor(restoredSnapshot.contentBounds);
+      activeSpecialCycle.scaleAfter = pet.scale.y;
+      activeSpecialCycle.interactionBoundsAfter = currentInteractionBounds();
+      specialWindowCycles.push(activeSpecialCycle);
+      activeSpecialCycle = undefined;
+    }
+    dispatch("SPECIAL_COMPLETE");
+  };
+
+  const recordRuntimeError = (error: unknown): void => {
+    runtimeErrors.push(error instanceof Error ? error.stack ?? error.message : String(error));
+  };
+
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     const previousState = state;
     state = nextState;
@@ -353,13 +516,17 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
 
     window.desktopPet.setMovement(0);
-    if (state === "INTERACT" || state === "SPECIAL") {
-      const completionEvent: PetEvent = state === "INTERACT" ? "INTERACT_COMPLETE" : "SPECIAL_COMPLETE";
+    if (state === "SPECIAL") {
+      specialStartPromise = beginSpecial();
+      void specialStartPromise.catch(recordRuntimeError);
+      return;
+    }
+
+    if (state === "INTERACT") {
       const entry = pet.state.setAnimation(0, animation, false);
       entry.listener = {
-        complete: () => dispatch(completionEvent),
+        complete: () => dispatch("INTERACT_COMPLETE"),
       };
-      if (state === "SPECIAL") lastSpecialAt = performance.now();
       return;
     }
 
@@ -489,6 +656,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialInteractionBounds: InteractionBounds | null = null;
       if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
         dispatch(specialSchedulerEvent);
+        await specialStartPromise;
         advancePet(0);
         specialState = state;
         specialInteractionBounds = currentInteractionBounds();
@@ -501,8 +669,17 @@ async function boot(): Promise<DesktopDiagnostics> {
         dispatch("SLEEP_TIMEOUT");
         dispatch("CLICK");
         specialProtectedState = state;
-        if (specialDuration !== null) advancePet(specialDuration + 0.01);
+        if (specialDuration !== null) {
+          advancePet(specialDuration + 0.01);
+          await specialCompletionPromise;
+        }
         specialCompletedState = state;
+        for (let cycle = 1; cycle < 10; cycle++) {
+          dispatch("SPECIAL_TRIGGER");
+          await specialStartPromise;
+          advancePet((specialDuration ?? 0) + 0.01);
+          await specialCompletionPromise;
+        }
       }
       app.render();
       return {
@@ -540,6 +717,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         specialDuration,
         specialProtectedState,
         specialCompletedState,
+        specialWindowCycles: [...specialWindowCycles],
         completedState: state,
         completedAnimation: pet.state.getCurrent(0)?.animation.name ?? "",
         interactionBounds: {
@@ -700,16 +878,17 @@ function parseAtlasPageSizes(atlas: string): Array<{ name: string; width: number
 function sampleAnimationBounds(
   pet: Spine,
   animations: Array<{ name: string; duration: number }>,
+  sampleRate = 12,
 ): Rectangle {
   let union: Rectangle | undefined;
   for (const animation of animations) {
     pet.state.clearTracks();
     pet.skeleton.setToSetupPose();
     pet.state.setAnimation(0, animation.name, false);
-    const steps = Math.max(1, Math.ceil(animation.duration * 12));
+    const steps = Math.max(1, Math.ceil(animation.duration * sampleRate));
     for (let frame = 0; frame <= steps; frame++) {
-      const target = Math.min(animation.duration, frame / 12);
-      const previous = frame === 0 ? 0 : Math.min(animation.duration, (frame - 1) / 12);
+      const target = Math.min(animation.duration, frame / sampleRate);
+      const previous = frame === 0 ? 0 : Math.min(animation.duration, (frame - 1) / sampleRate);
       pet.update(target - previous);
       const bounds = pet.getLocalBounds();
       if (!Number.isFinite(bounds.x + bounds.y + bounds.width + bounds.height)
@@ -743,9 +922,10 @@ function sampleAnimationEndBounds(
 function measureAnimationBounds(
   skeletonData: SkeletonData,
   animation: { name: string; duration: number },
+  sampleRate = 12,
 ): Rectangle {
   const probe = new Spine(skeletonData);
-  const bounds = sampleAnimationBounds(probe, [animation]);
+  const bounds = sampleAnimationBounds(probe, [animation], sampleRate);
   probe.destroy();
   return bounds;
 }
@@ -758,12 +938,13 @@ function placeCharacterAtRelaxGround(
   facing: MoveDirection,
   effectiveScale: number,
   poseOffsetY: number,
+  viewportOffset: { x: number; y: number },
 ): void {
   const scaleX = effectiveScale * facing;
   pet.scale.set(scaleX, effectiveScale);
   pet.position.set(
-    width / 2 - (bounds.x + bounds.width / 2) * scaleX,
-    height - SAFE_PADDING - bounds.bottom * effectiveScale + poseOffsetY,
+    width / 2 - (bounds.x + bounds.width / 2) * scaleX + viewportOffset.x,
+    height - SAFE_PADDING - bounds.bottom * effectiveScale + poseOffsetY + viewportOffset.y,
   );
 }
 

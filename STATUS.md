@@ -36,5 +36,12 @@
 - 扩展后的自动验证为 9 个测试文件、34 个测试；`npm run verify` 覆盖默认阿米娅回归、「寰宇独奏」Special desktop smoke、固定 0.5 scale、Sit ground transition、透明/WebGL 与 Windows 150% DPI。当前停在三角色人工视觉验收节点，不继续开发范围外功能。
 - 透明区域鼠标穿透已实现：窗口默认 mouse-ignore + `forward:true`；renderer 上报状态化 Interaction Bounds 与转发鼠标位置，main process 在主体命中时恢复鼠标事件、离开时立即重新穿透。Interaction Bounds 随 position、朝向、绝对 scale、Sit placement 和 BrowserWindow Move 更新；Special 强制使用 Relax 交互几何，不让大型特效扩大命中区域。
 - Bounds 语义已拆分为当前绘制的 Render Bounds、固定 `480×520` 的 Window Bounds、角色主体 Interaction Bounds。自动测试现为 10 个测试文件、40 个测试；隐藏 Electron smoke 已验证 outside→ignore、inside→capture、真实 pointer click→Interact→completion→Relax、leave→ignore，以及 Windows 150% DPI。
-- “透明区域鼠标穿透 + 角色主体交互区域”阶段已完成人工验收：角色主体点击可正常触发 Interact；透明区域可操作后方桌面与其他应用；角色边缘无明显抢占、闪烁或抖动；Interaction Bounds 在 Move、Sit、Sleep 中正确跟随；既有行为无明显回归。本阶段正式完成，后续 Special 动态窗口、拖拽、托盘、多显示器及其他产品功能保持暂停。
+- “透明区域鼠标穿透 + 角色主体交互区域”阶段已完成人工验收：角色主体点击可正常触发 Interact；透明区域可操作后方桌面与其他应用；角色边缘无明显抢占、闪烁或抖动；Interaction Bounds 在 Move、Sit、Sleep 中正确跟随；既有行为无明显回归。本阶段正式完成；拖拽、托盘、多显示器及其他产品功能保持暂停。
+- Special 动态透明窗口已实现：Normal 始终为 `480×520` logical；Special 使用隔离 Spine probe 以 60fps 覆盖完整时间轴并计算真实 Render Bounds 四向 overflow，只在超界方向扩展 BrowserWindow content 与 Pixi render surface。角色仍固定 `productionScale=0.5`、`userScale=1.0`、`effectiveScale=0.5`，没有 fit 或常驻 scale 变化。
+- 扩窗通过 DPI-safe `setContentBounds` 同时改变 content origin 与尺寸；renderer 使用对应原点补偿保持角色 desktop ground/world anchor 不变。Special completion 后按记录的 normal content bounds 精确恢复，未使用 `setPosition`，避免 Windows 150% DPI 累积换算误差。
+- Interaction Bounds 继续复用 Relax 主体几何；扩窗只改变 Window/Render Bounds，外围 Special attachment、粒子和光效保持鼠标穿透。现有 Move/Sit/Sleep/Interact 优先级和 Special 不可抢断规则未改变。
+- 真实泛化验证已通过：阿米娅(医疗)「寰宇独奏」Special `21.567s`，窗口 `480×520 → 622×520 → 480×520`；塑心「无我唯识」Special `22.100s`，窗口 `480×520 → 480×532 → 480×520`。两个模型均在 Windows 150% DPI 下连续 10 次往返保持 logical/backing size、角色 anchor、scale 与 Interaction Bounds 稳定。新增纯几何回归覆盖超界/不超界、四向扩展、桌面锚点守恒与 150% DPI 10 次复位。
+- Special 动态窗口完成后的完整 `npm run verify` 已通过：11 个测试文件、44 个测试，strict TypeScript、production build、Debug Player、无 Special 的默认桌宠 smoke、真实「寰宇独奏」Special smoke 全部成功；随后「无我唯识」第二真实样本也单独通过同一桌面 smoke。当前停在人工视觉验收节点，不继续范围外功能。
+- Special 动态窗口阶段人工视觉验收已正式通过并冻结：`productionScale=0.5` 全程不变，Special 不参与常驻 scale 计算，只由自身完整 animation Render Bounds 决定临时 Window Bounds；扩展与复位期间角色 ground/world anchor 不动，Interaction Bounds 不随外围特效扩张，completion 精确恢复 normal `480×520`，连续多次播放无 logical/physical size 或位置累积。塑心「无我唯识」第二真实皮肤已确认该机制不是阿米娅或单一方向的角色特例。
+- Special 完整时间轴 bounds 在当前模型 renderer 初始化时由隔离 probe 以 60fps 只采样一次，结果缓存为会话内只读 `specialLocalBounds`；后续每次 Special 播放直接复用，不重复采样。模型/renderer 重新加载时会从真实 skeleton 重新分析，避免持久化陈旧 bounds。
 

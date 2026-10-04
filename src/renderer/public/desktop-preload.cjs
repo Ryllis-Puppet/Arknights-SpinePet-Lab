@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld("desktopPet", {
   setMovement(direction) {
     ipcRenderer.send("desktop:set-movement", direction);
   },
+  expandSpecialWindow(overflow) {
+    return ipcRenderer.invoke("desktop:expand-special-window", overflow);
+  },
+  restoreSpecialWindow() {
+    return ipcRenderer.invoke("desktop:restore-special-window");
+  },
   onMovementEnded(listener) {
     const handler = () => listener();
     ipcRenderer.on("desktop:movement-ended", handler);

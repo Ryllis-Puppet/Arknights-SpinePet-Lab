@@ -12,7 +12,9 @@ import {
   advanceHorizontalPosition,
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
+  expandedContentBounds,
   initialDesktopPosition,
+  type ViewportOverflow,
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
 import { parseCliOptions } from "./cli.js";
@@ -272,6 +274,30 @@ interface DesktopBehaviorVerification {
   specialDuration: number | null;
   specialProtectedState: string | null;
   specialCompletedState: string | null;
+  specialWindowCycles: Array<{
+    overflow: ViewportOverflow;
+    renderBounds: InteractionBounds;
+    expanded: boolean;
+    normalContentBounds: InteractionBounds;
+    expandedContentBounds: InteractionBounds;
+    restoredContentBounds: InteractionBounds;
+    normalWindowBounds: InteractionBounds;
+    expandedWindowBounds: InteractionBounds;
+    restoredWindowBounds: InteractionBounds;
+    expandedLogicalSize: { width: number; height: number };
+    restoredLogicalSize: { width: number; height: number };
+    expandedPixelSize: { width: number; height: number };
+    restoredPixelSize: { width: number; height: number };
+    normalDesktopAnchor: Point;
+    expandedDesktopAnchor: Point;
+    restoredDesktopAnchor: Point;
+    scaleBefore: number;
+    scaleDuring: number;
+    scaleAfter: number;
+    interactionBoundsBefore: InteractionBounds;
+    interactionBoundsDuring: InteractionBounds;
+    interactionBoundsAfter: InteractionBounds;
+  }>;
   completedState: string;
   completedAnimation: string;
   interactionBounds: {
@@ -297,6 +323,15 @@ interface DesktopMousePassthrough {
   dispose(): void;
 }
 
+interface SpecialWindowSnapshot {
+  expanded: boolean;
+  normalContentBounds: Electron.Rectangle;
+  contentBounds: Electron.Rectangle;
+  normalWindowBounds: Electron.Rectangle;
+  windowBounds: Electron.Rectangle;
+  offset: Point;
+}
+
 function boundsInsideWindow(bounds: InteractionBounds, windowBounds: InteractionBounds): boolean {
   return bounds.width > 0
     && bounds.height > 0
@@ -311,6 +346,11 @@ function sameBounds(left: InteractionBounds, right: InteractionBounds, tolerance
     && Math.abs(left.y - right.y) <= tolerance
     && Math.abs(left.width - right.width) <= tolerance
     && Math.abs(left.height - right.height) <= tolerance;
+}
+
+function samePoint(left: Point, right: Point, tolerance = 0.01): boolean {
+  return Math.abs(left.x - right.x) <= tolerance
+    && Math.abs(left.y - right.y) <= tolerance;
 }
 
 function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthrough {
@@ -382,6 +422,89 @@ function isInteractionBounds(value: unknown): value is InteractionBounds {
     && Number.isFinite(bounds.height)
     && (bounds.width ?? 0) > 0
     && (bounds.height ?? 0) > 0;
+}
+
+function installDesktopSpecialWindow(
+  win: BrowserWindow,
+  onWindowChanged?: () => void,
+): () => void {
+  let normalContentBounds: Electron.Rectangle | undefined;
+  let normalWindowBounds: Electron.Rectangle | undefined;
+
+  const snapshot = (expanded: boolean): SpecialWindowSnapshot => {
+    const contentBounds = win.getContentBounds();
+    const windowBounds = win.getBounds();
+    const normalContent = normalContentBounds ?? contentBounds;
+    return {
+      expanded,
+      normalContentBounds: { ...normalContent },
+      contentBounds: { ...contentBounds },
+      normalWindowBounds: { ...(normalWindowBounds ?? windowBounds) },
+      windowBounds: { ...windowBounds },
+      offset: {
+        x: normalContent.x - contentBounds.x,
+        y: normalContent.y - contentBounds.y,
+      },
+    };
+  };
+
+  ipcMain.handle("desktop:expand-special-window", (event, value: unknown) => {
+    if (event.sender !== win.webContents || !isViewportOverflow(value)) {
+      throw new Error("Invalid Special window expansion request");
+    }
+    if (normalContentBounds) return snapshot(true);
+    normalContentBounds = { ...win.getContentBounds() };
+    normalWindowBounds = { ...win.getBounds() };
+    const target = expandedContentBounds(normalContentBounds, value);
+    const expanded = target.x !== normalContentBounds.x
+      || target.y !== normalContentBounds.y
+      || target.width !== normalContentBounds.width
+      || target.height !== normalContentBounds.height;
+    if (expanded) {
+      win.setContentBounds(target, false);
+      onWindowChanged?.();
+    }
+    const result = snapshot(expanded);
+    if (!expanded) {
+      normalContentBounds = undefined;
+      normalWindowBounds = undefined;
+    }
+    return result;
+  });
+
+  ipcMain.handle("desktop:restore-special-window", (event) => {
+    if (event.sender !== win.webContents) {
+      throw new Error("Invalid Special window restore request");
+    }
+    if (!normalContentBounds) return snapshot(false);
+    const restoreBounds = normalContentBounds;
+    win.setContentBounds(restoreBounds, false);
+    normalContentBounds = undefined;
+    normalWindowBounds = undefined;
+    onWindowChanged?.();
+    const contentBounds = win.getContentBounds();
+    const windowBounds = win.getBounds();
+    return {
+      expanded: false,
+      normalContentBounds: { ...restoreBounds },
+      contentBounds: { ...contentBounds },
+      normalWindowBounds: { ...windowBounds },
+      windowBounds: { ...windowBounds },
+      offset: { x: 0, y: 0 },
+    } satisfies SpecialWindowSnapshot;
+  });
+
+  return () => {
+    ipcMain.removeHandler("desktop:expand-special-window");
+    ipcMain.removeHandler("desktop:restore-special-window");
+  };
+}
+
+function isViewportOverflow(value: unknown): value is ViewportOverflow {
+  if (!value || typeof value !== "object") return false;
+  const overflow = value as Partial<ViewportOverflow>;
+  return [overflow.left, overflow.right, overflow.top, overflow.bottom].every((amount) =>
+    Number.isInteger(amount) && (amount ?? -1) >= 0 && (amount ?? Infinity) <= 8_192);
 }
 
 function installDesktopMovement(win: BrowserWindow, onWindowMoved?: () => void): () => void {
@@ -487,6 +610,8 @@ async function openDesktopPreview(
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
+  const disposeSpecialWindow = installDesktopSpecialWindow(win, mousePassthrough.refresh);
+  win.once("closed", disposeSpecialWindow);
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
   await win.loadFile(renderer, {
     query: {
@@ -563,6 +688,51 @@ async function openDesktopPreview(
     || afterMove.y + afterMove.height > verifiedWorkArea.y + verifiedWorkArea.height) {
     throw new Error(`desktop window escaped workArea: ${JSON.stringify(afterMove)} vs ${JSON.stringify(verifiedWorkArea)}`);
   }
+  const specialWindowVerificationPassed = behavior.specialAvailable
+    ? behavior.specialWindowCycles.length === 10
+      && behavior.specialWindowCycles.every((cycle) => {
+        const expectedExpanded = expandedContentBounds(cycle.normalContentBounds, cycle.overflow);
+        const shiftedRenderBounds = {
+          ...cycle.renderBounds,
+          x: cycle.renderBounds.x + cycle.overflow.left,
+          y: cycle.renderBounds.y + cycle.overflow.top,
+        };
+        const shouldExpand = Object.values(cycle.overflow).some((amount) => amount > 0);
+        return cycle.expanded === shouldExpand
+          && sameBounds(cycle.expandedContentBounds, expectedExpanded, 1)
+          && cycle.restoredContentBounds.width === DESKTOP_WINDOW_GEOMETRY.width
+          && cycle.restoredContentBounds.height === DESKTOP_WINDOW_GEOMETRY.height
+          && sameBounds(cycle.restoredContentBounds, cycle.normalContentBounds, 1)
+          && sameBounds(cycle.restoredWindowBounds, cycle.normalWindowBounds, 1)
+          && cycle.expandedLogicalSize.width === cycle.expandedContentBounds.width
+          && cycle.expandedLogicalSize.height === cycle.expandedContentBounds.height
+          && cycle.restoredLogicalSize.width === DESKTOP_WINDOW_GEOMETRY.width
+          && cycle.restoredLogicalSize.height === DESKTOP_WINDOW_GEOMETRY.height
+          && cycle.expandedPixelSize.width
+            === Math.round(cycle.expandedLogicalSize.width * diagnostics.devicePixelRatio)
+          && cycle.expandedPixelSize.height
+            === Math.round(cycle.expandedLogicalSize.height * diagnostics.devicePixelRatio)
+          && cycle.restoredPixelSize.width === diagnostics.pixelSize.width
+          && cycle.restoredPixelSize.height === diagnostics.pixelSize.height
+          && samePoint(cycle.normalDesktopAnchor, cycle.expandedDesktopAnchor, 1)
+          && samePoint(cycle.normalDesktopAnchor, cycle.restoredDesktopAnchor, 1)
+          && cycle.scaleBefore === diagnostics.effectiveScale
+          && cycle.scaleDuring === diagnostics.effectiveScale
+          && cycle.scaleAfter === diagnostics.effectiveScale
+          && boundsInsideWindow(shiftedRenderBounds, {
+            x: 0,
+            y: 0,
+            width: cycle.expandedContentBounds.width,
+            height: cycle.expandedContentBounds.height,
+          })
+          && sameBounds(cycle.interactionBoundsBefore, cycle.interactionBoundsAfter)
+          && sameBounds(cycle.interactionBoundsDuring, {
+            ...cycle.interactionBoundsBefore,
+            x: cycle.interactionBoundsBefore.x + cycle.overflow.left,
+            y: cycle.interactionBoundsBefore.y + cycle.overflow.top,
+          }, 1);
+      })
+    : behavior.specialWindowCycles.length === 0;
   const specialVerificationPassed = behavior.specialAvailable
     ? behavior.specialSchedulerEvent === "SPECIAL_TRIGGER"
       && behavior.specialState === "SPECIAL"
@@ -572,6 +742,7 @@ async function openDesktopPreview(
       && behavior.specialDuration > 0
       && behavior.specialProtectedState === "SPECIAL"
       && behavior.specialCompletedState === "IDLE"
+      && specialWindowVerificationPassed
     : behavior.specialSchedulerEvent === "IDLE_TIMEOUT"
       && behavior.specialState === null
       && behavior.specialAnimation === null
@@ -593,13 +764,16 @@ async function openDesktopPreview(
     behavior.interactionBounds.move,
     behavior.interactionBounds.sit,
     behavior.interactionBounds.sleep,
-    ...(behavior.interactionBounds.special ? [behavior.interactionBounds.special] : []),
   ];
   const interactionBoundsVerificationPassed = behaviorInteractionBounds.every((bounds) =>
     boundsInsideWindow(bounds, diagnostics.windowBounds))
     && (behavior.specialAvailable
       ? behavior.interactionBounds.special !== null
-        && sameBounds(behavior.interactionBounds.special, behavior.interactionBounds.initial)
+        && behavior.specialWindowCycles.length > 0
+        && sameBounds(
+          behavior.interactionBounds.special,
+          behavior.specialWindowCycles[0]!.interactionBoundsDuring,
+        )
       : behavior.interactionBounds.special === null);
   if (behavior.initialState !== "IDLE"
     || behavior.moveState !== "MOVE"
@@ -709,6 +883,10 @@ async function openDesktopPreview(
   console.log(`[verify-desktop] ground transition ranges: Relax->Sit ${behavior.sitTransitionBottomMin.toFixed(3)}..${behavior.sitTransitionBottomMax.toFixed(3)}; Sit->Relax ${behavior.relaxTransitionBottomMin.toFixed(3)}..${behavior.relaxTransitionBottomMax.toFixed(3)}`);
   console.log(`[verify-desktop] mouse passthrough outside -> capture inside -> Interact -> Relax -> passthrough outside`);
   console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
+  if (behavior.specialWindowCycles.length) {
+    const specialWindow = behavior.specialWindowCycles[0]!;
+    console.log(`[verify-desktop] Special window ${specialWindow.normalContentBounds.width}x${specialWindow.normalContentBounds.height} -> ${specialWindow.expandedContentBounds.width}x${specialWindow.expandedContentBounds.height} -> ${specialWindow.restoredContentBounds.width}x${specialWindow.restoredContentBounds.height}; 10 cycles stable`);
+  }
   console.log(`[verify-desktop] content size stable / window moved within workArea / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);
   win.destroy();

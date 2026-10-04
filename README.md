@@ -28,7 +28,7 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 - `debug`：打开有边框调试播放器，可枚举并切换全部动画。
 - `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌宠窗口；角色外的透明区域默认鼠标穿透，只有当前姿态的角色主体 Interaction Bounds 会恢复点击。短空闲时在 `Relax` / `Move` 间克制切换，较长无操作进入 `Sit`，更长无操作进入循环 `Sleep`。点击可从 `Relax` / `Move` / `Sit` / `Sleep` 进入一次完整 `Interact`，完成后回到 `Relax`。只有当前皮肤/模型实际包含 `Special` 时才会低概率播放；播放期间忽略点击和自动行为。`run` 保留为同义入口。
 - `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
-- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、主体点击 Interact、当前模型的五种可用行为、可选 Special capability、completion、inactivity 重置、真实窗口位移及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
+- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、主体点击 Interact、当前模型的五种可用行为、可选 Special capability、Special 动态窗口与 10 次无漂移复位、completion、inactivity 重置、真实窗口位移及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
 
 人工验收时可只对当前进程启用缩短计时；不设置环境变量时始终使用自然默认值：
 
@@ -49,7 +49,7 @@ PRTS resolver 会把原始 meta 标准化为 `Character → Skin → Model`。�
 
 桌面 renderer 使用 Spine 原素材的绝对 `productionScale = 0.5`，不按窗口、bounds 或角色身高做归一化。`userScale` 当前默认为 `1.0`，最终倍率为 `effectiveScale = productionScale × userScale`。Relax 是模型的 ground reference；Sit 的终态 bounds 会在加载时自动测量，并按 `poseOffsetY = -(sitBottom - relaxBottom) × effectiveScale` 只修正最终 display placement。进出 Sit 的 Spine 混合期间，同一公式使用当前 blended pose bottom 逐帧保持 ground，避免非线性 mesh bounds 造成瞬间下坠。Skeleton 数据不被修改，其他行为（包括 Sleep）不复用 Sit 修正。
 
-桌面交互明确区分三套矩形：Render Bounds 只描述当前可见绘制，Window Bounds 固定为 `480×520` logical content，Interaction Bounds 来自当前非 Special 行为的真实动画 bounds 并经过 position、facing、`effectiveScale` 和 pose placement 变换。BrowserWindow 默认 `setIgnoreMouseEvents(true, { forward: true })`；main process 用转发的鼠标位置与 Interaction Bounds 命中结果临时恢复事件。Special 固定复用 Relax Interaction Bounds，因此外围粒子和光效不会扩大点击区域。
+桌面交互明确区分三套矩形：Render Bounds 只描述当前可见绘制；Normal Window Bounds 为 `480×520` logical content；Interaction Bounds 来自当前非 Special 行为的真实动画 bounds，并经过 position、facing、`effectiveScale` 和 pose placement 变换。Special 会以 60fps 采样完整时间轴的 Render Bounds，只按真实四向 overflow 临时扩展透明 BrowserWindow 与 Pixi render surface，完成后精确恢复 `480×520`。扩展时同步补偿 content 原点，使角色桌面 ground/world anchor 与 `effectiveScale=0.5` 不变。BrowserWindow 默认 `setIgnoreMouseEvents(true, { forward: true })`；main process 用转发的鼠标位置与 Interaction Bounds 命中结果临时恢复事件。Special 固定复用 Relax Interaction Bounds，因此外围粒子和光效不会扩大点击区域。
 
 ## 数据与许可边界
 
