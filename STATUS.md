@@ -14,7 +14,7 @@
 - 自动验证：6 个测试文件、7 个测试通过；严格 TypeScript 检查和生产构建通过；desktop smoke 捕获到 468,312 个全透明像素与 93,288 个可见像素，Relax 正常、0 runtime exception；原 debug player 仍完成 6 动画、1,227 帧、0 runtime/WebGL error。
 - 人工视觉验收：阿米娅(医疗)的 `Relax` 已在真实 Windows 透明桌面窗口中通过；背景透明、角色显示、边缘、清晰度、裁切、尺寸与 debug player 动画一致性均获确认。
 - 最小桌宠状态层已完成：仅包含 `IDLE / MOVE / INTERACT`，并通过独立映射层对应 `Relax / Move / Interact`。启动进入 `IDLE`；Interact 期间忽略自动移动和重复点击，Spine completion event 触发后才返回 `IDLE`，没有用固定时长猜测动画结束。
-- 自动移动已接通真实 Electron 窗口：行为配置集中管理 idle/move 随机区间与 `90 px/s` 速度；主进程按实际时间增量移动，使用主显示器 `workArea` 和窗口真实外框约束水平位置，到边缘即停止并通知 renderer 回到 `IDLE`。Windows 150% DPI 下额外保留 2 logical px 边界内缩，避免无边框透明窗口外框取整越界。
+- 自动移动已接通真实 Electron 窗口：行为配置集中管理 idle/move 随机区间与 `90 px/s` 速度；主进程按实际时间增量移动，使用主显示器 `workArea` 和当前角色 Interaction Bounds 约束水平位置，到角色边缘即停止并通知 renderer 回到 `IDLE`。固定透明窗口留白可以移出屏幕；Windows 150% DPI 下额外保留 2 logical px 边界内缩。
 - Move 朝向采用水平镜像：模型原始朝向用于向右，向左时镜像；角色仍使用全部动画联合边界的固定拟合，不改变窗口大小。点击可见 Spine 角色从 `IDLE` 或 `MOVE` 进入一次性 `INTERACT`，并立即停止窗口运动。
 - desktop preload 只暴露开始/停止移动与边界完成通知；Debug Player、PRTS asset pipeline、Spine runtime、atlas normalization 与 skeleton loader 均未改动。
 - 自动验证：6 个测试文件、12 个测试通过；严格 TypeScript 检查、生产构建、Debug Player 全 6 动画 1,227 帧 WebGL smoke、Desktop 真实窗口行为 smoke 全部通过。Desktop smoke 已验证 `IDLE → MOVE → INTERACT → IDLE`、Interact 非循环及 completion 回调、窗口水平位移与主显示器 workArea 边界、透明合成和 0 runtime exception。
@@ -52,4 +52,10 @@
 - 菜单缩放使用约 200ms 的连续 ease-out：每帧同步视觉 scale、Sit placement 与 Interaction Bounds，BrowserWindow 与 Pixi surface 全程保持 `600×650` / `900×975` 不变；Special 调度会等待正在进行的缩放事务完成。桌面窗口禁用 background throttling，保证失焦/遮挡时的动画与缩放节奏。
 - 诊断回归先证明旧实现从 100% 放到 105% 会把 logical surface 从 `480×520` 改为 `504×546`；修复后 100%→125% 的放大过程至少产生 4 个单调中间帧，logical surface 始终为 `600×650`，FSM/animation revision 不变。当前停在右键菜单与放大无闪烁的人工视觉验收节点。
 - “桌宠尺寸选择 + 右键功能菜单”阶段已完成人工视觉验收并正式冻结：`productionScale=0.5`；小/中/大固定为 75%/100%/125%，其中中（100%）为标准生产尺寸；右键角色打开功能菜单且不触发 Interact，左键 Interact 保持不变；鼠标滚轮不再控制尺寸；三档均使用约 200ms 平滑过渡和固定 `600×650` 普通透明窗口，不在缩放期间重建 BrowserWindow/Pixi Canvas；Special 继续沿用既有动态窗口扩展机制。本阶段完成后停止，不继续开发其他功能。
+- 桌宠拖拽与位置记忆已实现：角色主体左键按下后以 `6 logical px` 区分 click/drag；阈值内松开仍进入 `Interact`，超过阈值后停止自动 Move、移动真实 BrowserWindow content bounds，松开不触发 Interact，并以 1.5s idle cooldown 回到正常行为。
+- 拖拽全程使用 Electron/CSS logical screen coordinates，不乘 `devicePixelRatio`；固定 `productionScale=0.5`、当前 `userScale`、`600×650` content size、ground/world anchor 和 renderer Interaction Bounds 语义不变。拖拽期间仅临时强制窗口捕获鼠标，结束后恢复原有 Interaction Bounds 驱动的透明区域穿透；Special 状态在 renderer 与 main 两层拒绝拖拽。
+- 最后位置按 character/skin/model 写入 Electron userData 的 `desktop-positions.json`。同一桌宠启动时优先恢复；缺失、损坏、非有限或越过当前主显示器 workArea 的位置会回退/按 Relax Interaction Bounds 夹回角色可见区域，透明容器本身允许部分越界。verify 模式不读取或写入用户位置；第一版没有多显示器迁移。
+- 人工验收发现首版用完整 `600×650` 透明容器做拖拽 clamp，角色会在距屏幕边缘约一段透明留白处提前停止。现已统一改为 Interaction Bounds clamp：拖拽、后续自动 Move 和重启恢复都只要求角色主体完整留在 workArea，避免空气墙或 Move 将角色拉回。
+- 自动回归现为 15 个测试文件、69 个测试；新增覆盖 click/drag threshold、drag 不产生 click、窗口 seam 更新与松开保持、透明容器越界而角色贴边、自动 Move 不拉回、位置保存/读取、损坏与越界恢复、三档 userScale、150% DPI logical delta、Interaction Bounds 及拖拽期间 mouse capture/结束后 passthrough。默认与真实 Special 隐藏 Electron smoke 均已通过三档真实窗口拖拽、Move→Drag→Relax cooldown、scale/content/DPI 不变、现有点击 Interact 与透明穿透，以及 Special 禁拖拽。
+- “拖拽 + 位置记忆 + 角色主体边界”阶段已完成人工验收并正式冻结：click/drag 固定使用 `6 logical px` threshold；drag 暂停自动 Move 且不触发 Interact；松开保持位置并进入短暂 idle cooldown；位置按 character/skin/model 保存和恢复；越界恢复、手动拖拽与自动 Move 统一以角色 Interaction Bounds 夹取到主显示器 workArea，禁止再以整个透明 BrowserWindow 作为角色边界；Special 期间禁止拖拽；75%/100%/125% 与 Windows 150% DPI 均通过。本阶段完成后停止，不继续开发其他功能。
 

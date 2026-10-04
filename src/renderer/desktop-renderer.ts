@@ -27,11 +27,13 @@ import {
   type UserScale,
 } from "../main/scale-model";
 import {
+  containsInteractionPoint,
   interactionPoseForState,
   transformInteractionBounds,
   type InteractionBounds,
   type InteractionPose,
 } from "../main/desktop-interaction";
+import { DesktopDragGesture, type DesktopDragSnapshot } from "../main/desktop-drag";
 import {
   calculateViewportOverflow,
   type ViewportOverflow,
@@ -115,6 +117,7 @@ interface DesktopBehaviorVerification {
   specialLoop: boolean | null;
   specialDuration: number | null;
   specialProtectedState: PetState | null;
+  specialDragBlocked: boolean | null;
   specialCompletedState: PetState | null;
   specialWindowCycles: SpecialWindowCycle[];
   completedState: PetState;
@@ -143,6 +146,14 @@ interface DesktopPetBridge {
   updatePointer(point: { x: number; y: number }): void;
   clearPointer(): void;
   setMovement(direction: MoveDirection | 0): void;
+  prepareDrag(
+    point: { x: number; y: number },
+    interactionBounds: InteractionBounds,
+  ): Promise<boolean>;
+  startDrag(point: { x: number; y: number }): Promise<DesktopDragSnapshot>;
+  updateDrag(point: { x: number; y: number }): void;
+  endDrag(point: { x: number; y: number }): Promise<DesktopDragSnapshot>;
+  cancelDrag(): Promise<DesktopDragSnapshot>;
   setUserScale(userScale: UserScale): Promise<NormalWindowScaleSnapshot>;
   showContextMenu(): void;
   expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
@@ -241,6 +252,26 @@ interface DesktopTestApi {
   waitForScaleTransition(): Promise<ScaleTransitionSnapshot>;
   getInteractionSnapshot(): InteractionSnapshot;
   completeInteractionForVerification(): InteractionSnapshot;
+  verifyPointerDrag(request: {
+    startClient: { x: number; y: number };
+    startScreen: { x: number; y: number };
+    thresholdScreen: { x: number; y: number };
+    endScreen: { x: number; y: number };
+  }): Promise<{
+    stateBefore: PetState;
+    stateAfter: PetState;
+    stateAfterCooldownProbe: PetState;
+    animationAfter: string;
+    interactionBoundsBefore: InteractionBounds;
+    interactionBoundsAfter: InteractionBounds;
+    userScaleBefore: UserScale;
+    userScaleAfter: UserScale;
+    displayScaleBefore: number;
+    displayScaleAfter: number;
+    localAnchorBefore: { x: number; y: number };
+    localAnchorAfter: { x: number; y: number };
+    runtimeErrors: string[];
+  }>;
 }
 
 interface ScaleTransitionSnapshot {
@@ -264,6 +295,7 @@ declare global {
 const SPECIAL_RENDER_PADDING = 2;
 const SPECIAL_BOUNDS_SAMPLE_RATE = 60;
 const POSE_MIX_SECONDS = 0.15;
+const DRAG_IDLE_COOLDOWN_MS = 1_500;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
 const behaviorConfig = query.get("behaviorTiming") === "debug"
@@ -373,6 +405,12 @@ async function boot(): Promise<DesktopDiagnostics> {
   let specialCompletionPromise: Promise<void> = Promise.resolve();
   let activeSpecialCycle: SpecialWindowCycle | undefined;
   const specialWindowCycles: SpecialWindowCycle[] = [];
+  const dragGesture = new DesktopDragGesture();
+  let dragPreparation: Promise<boolean> | undefined;
+  let dragStart: Promise<DesktopDragSnapshot | undefined> | undefined;
+  let dragInProgress = false;
+  let latestDragScreenPoint: { x: number; y: number } | undefined;
+  let gestureCompletion: Promise<void> = Promise.resolve();
 
   const currentInteractionLocalBounds = (): Rectangle =>
     interactionLocalBoundsByPose[interactionPoseForState(state)];
@@ -767,15 +805,96 @@ async function boot(): Promise<DesktopDiagnostics> {
     return scaleTransitionSnapshot();
   };
 
+  const clientPoint = (event: MouseEvent): { x: number; y: number } => ({
+    x: event.clientX,
+    y: event.clientY,
+  });
+  const screenPoint = (event: MouseEvent): { x: number; y: number } => ({
+    x: event.screenX,
+    y: event.screenY,
+  });
+  const resumeAfterDrag = (): void => {
+    dragInProgress = false;
+    latestDragScreenPoint = undefined;
+    lastActivityAt = performance.now();
+    enterState("IDLE");
+    clearStateTimer();
+    stateTimer = window.setTimeout(runAutomaticBehavior, DRAG_IDLE_COOLDOWN_MS);
+  };
+  const startPreparedDrag = (point: { x: number; y: number }): Promise<DesktopDragSnapshot | undefined> => {
+    if (dragStart) return dragStart;
+    latestDragScreenPoint = point;
+    dragStart = (async () => {
+      const prepared = await dragPreparation;
+      if (!prepared || state === "SPECIAL") {
+        dragGesture.cancel();
+        await window.desktopPet.cancelDrag();
+        return undefined;
+      }
+      clearStateTimer();
+      window.desktopPet.setMovement(0);
+      const snapshot = await window.desktopPet.startDrag(point);
+      dragInProgress = true;
+      if (latestDragScreenPoint
+        && (latestDragScreenPoint.x !== point.x || latestDragScreenPoint.y !== point.y)) {
+        window.desktopPet.updateDrag(latestDragScreenPoint);
+      }
+      return snapshot;
+    })();
+    return dragStart;
+  };
+  const handleMouseDown = (event: MouseEvent): void => {
+    if (event.button !== 0 || state === "SPECIAL"
+      || !containsInteractionPoint(currentInteractionBounds(), clientPoint(event))) return;
+    dragGesture.press(clientPoint(event));
+    clearStateTimer();
+    if (state === "MOVE") window.desktopPet.setMovement(0);
+    dragPreparation = window.desktopPet.prepareDrag(
+      screenPoint(event),
+      currentInteractionBounds(),
+    );
+    dragStart = undefined;
+    latestDragScreenPoint = screenPoint(event);
+  };
+  const handleMouseMove = (event: MouseEvent): void => {
+    window.desktopPet.updatePointer(clientPoint(event));
+    latestDragScreenPoint = screenPoint(event);
+    const result = dragGesture.move(clientPoint(event));
+    if (result === "DRAG_START") {
+      void startPreparedDrag(screenPoint(event)).catch(recordRuntimeError);
+    } else if (result === "DRAG_MOVE") {
+      if (dragInProgress) window.desktopPet.updateDrag(screenPoint(event));
+    }
+  };
+  const handleMouseUp = (event: MouseEvent): void => {
+    if (event.button !== 0 || !dragGesture.active) return;
+    const result = dragGesture.release();
+    gestureCompletion = (async () => {
+      if (result === "CLICK") {
+        const prepared = await dragPreparation;
+        await window.desktopPet.cancelDrag();
+        if (prepared && state !== "SPECIAL") dispatch("CLICK");
+      } else if (result === "DRAG_END") {
+        await startPreparedDrag(screenPoint(event));
+        if (dragInProgress) {
+          try {
+            await window.desktopPet.endDrag(screenPoint(event));
+          } finally {
+            resumeAfterDrag();
+          }
+        }
+      }
+      dragPreparation = undefined;
+      dragStart = undefined;
+    })().catch(recordRuntimeError);
+  };
+
   window.desktopPet.onMovementEnded(() => dispatch("MOVE_FINISHED"));
   pet.eventMode = "static";
   pet.cursor = "pointer";
-  pet.on("pointertap", (event) => {
-    if (event.button === 0) dispatch("CLICK");
-  });
-  window.addEventListener("mousemove", (event) => {
-    window.desktopPet.updatePointer({ x: event.clientX, y: event.clientY });
-  }, { passive: true });
+  window.addEventListener("mousedown", handleMouseDown);
+  window.addEventListener("mousemove", handleMouseMove, { passive: true });
+  window.addEventListener("mouseup", handleMouseUp);
   window.addEventListener("mouseleave", () => {
     window.desktopPet.clearPointer();
   });
@@ -913,6 +1032,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialLoop: boolean | null = null;
       let specialDuration: number | null = null;
       let specialProtectedState: PetState | null = null;
+      let specialDragBlocked: boolean | null = null;
       let specialCompletedState: PetState | null = null;
       let specialInteractionBounds: InteractionBounds | null = null;
       if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
@@ -938,6 +1058,36 @@ async function boot(): Promise<DesktopDiagnostics> {
         dispatch("SLEEP_TIMEOUT");
         dispatch("CLICK");
         specialProtectedState = state;
+        const specialBounds = currentInteractionBounds();
+        const specialPoint = {
+          x: specialBounds.x + specialBounds.width / 2,
+          y: specialBounds.y + specialBounds.height / 2,
+        };
+        window.dispatchEvent(new MouseEvent("mousedown", {
+          button: 0,
+          buttons: 1,
+          clientX: specialPoint.x,
+          clientY: specialPoint.y,
+          screenX: specialPoint.x,
+          screenY: specialPoint.y,
+        }));
+        window.dispatchEvent(new MouseEvent("mousemove", {
+          button: 0,
+          buttons: 1,
+          clientX: specialPoint.x + 20,
+          clientY: specialPoint.y,
+          screenX: specialPoint.x + 20,
+          screenY: specialPoint.y,
+        }));
+        window.dispatchEvent(new MouseEvent("mouseup", {
+          button: 0,
+          buttons: 0,
+          clientX: specialPoint.x + 20,
+          clientY: specialPoint.y,
+          screenX: specialPoint.x + 20,
+          screenY: specialPoint.y,
+        }));
+        specialDragBlocked = state === "SPECIAL" && !dragGesture.active && !dragInProgress;
         if (specialDuration !== null) {
           advancePet(specialDuration + 0.01);
           await specialCompletionPromise;
@@ -988,6 +1138,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         specialLoop,
         specialDuration,
         specialProtectedState,
+        specialDragBlocked,
         specialCompletedState,
         specialWindowCycles: [...specialWindowCycles],
         completedState: state,
@@ -1019,6 +1170,70 @@ async function boot(): Promise<DesktopDiagnostics> {
         animation: pet.state.getCurrent(0)?.animation.name ?? "",
         loop: pet.state.getCurrent(0)?.loop ?? false,
         bounds: currentInteractionBounds(),
+      };
+    },
+    verifyPointerDrag: async (request) => {
+      enterState("MOVE", 1);
+      advancePet(0);
+      app.render();
+      const stateBefore = state;
+      const interactionBoundsBefore = currentInteractionBounds();
+      const userScaleBefore = userScale;
+      const displayScaleBefore = pet.scale.y;
+      const localAnchorBefore = { x: pet.position.x, y: pet.position.y };
+      const eventOptions = {
+        bubbles: true,
+        button: 0,
+        buttons: 1,
+      };
+      window.dispatchEvent(new MouseEvent("mousedown", {
+        ...eventOptions,
+        clientX: request.startClient.x,
+        clientY: request.startClient.y,
+        screenX: request.startScreen.x,
+        screenY: request.startScreen.y,
+      }));
+      window.dispatchEvent(new MouseEvent("mousemove", {
+        ...eventOptions,
+        clientX: request.startClient.x + 6,
+        clientY: request.startClient.y,
+        screenX: request.thresholdScreen.x,
+        screenY: request.thresholdScreen.y,
+      }));
+      window.dispatchEvent(new MouseEvent("mousemove", {
+        ...eventOptions,
+        clientX: request.startClient.x + 6,
+        clientY: request.startClient.y,
+        screenX: request.endScreen.x,
+        screenY: request.endScreen.y,
+      }));
+      window.dispatchEvent(new MouseEvent("mouseup", {
+        ...eventOptions,
+        buttons: 0,
+        clientX: request.startClient.x + 6,
+        clientY: request.startClient.y,
+        screenX: request.endScreen.x,
+        screenY: request.endScreen.y,
+      }));
+      await gestureCompletion;
+      const stateAfter = state;
+      const animationAfter = pet.state.getCurrent(0)?.animation.name ?? "";
+      const interactionBoundsAfter = currentInteractionBounds();
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+      return {
+        stateBefore,
+        stateAfter,
+        stateAfterCooldownProbe: state,
+        animationAfter,
+        interactionBoundsBefore,
+        interactionBoundsAfter,
+        userScaleBefore,
+        userScaleAfter: userScale,
+        displayScaleBefore,
+        displayScaleAfter: pet.scale.y,
+        localAnchorBefore,
+        localAnchorAfter: { x: pet.position.x, y: pet.position.y },
+        runtimeErrors: [...runtimeErrors],
       };
     },
   };

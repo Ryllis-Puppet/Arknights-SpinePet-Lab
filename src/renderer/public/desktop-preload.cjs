@@ -13,6 +13,21 @@ contextBridge.exposeInMainWorld("desktopPet", {
   setMovement(direction) {
     ipcRenderer.send("desktop:set-movement", direction);
   },
+  prepareDrag(point, interactionBounds) {
+    return ipcRenderer.invoke("desktop:prepare-drag", { point, interactionBounds });
+  },
+  startDrag(point) {
+    return ipcRenderer.invoke("desktop:start-drag", point);
+  },
+  updateDrag(point) {
+    ipcRenderer.send("desktop:update-drag", point);
+  },
+  endDrag(point) {
+    return ipcRenderer.invoke("desktop:end-drag", point);
+  },
+  cancelDrag() {
+    return ipcRenderer.invoke("desktop:cancel-drag");
+  },
   setUserScale(userScale) {
     return ipcRenderer.invoke("desktop:set-user-scale", userScale);
   },

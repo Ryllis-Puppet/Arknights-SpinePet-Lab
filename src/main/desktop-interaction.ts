@@ -63,6 +63,8 @@ export type ApplyMouseIgnore = (ignore: boolean, forward: boolean) => void;
 
 export class MousePassthroughController {
   #ignoringMouse = true;
+  #interactive = false;
+  #dragging = false;
 
   constructor(private readonly applyMouseIgnore: ApplyMouseIgnore) {
     this.applyMouseIgnore(true, true);
@@ -73,7 +75,17 @@ export class MousePassthroughController {
   }
 
   setInteractive(interactive: boolean): void {
-    const ignore = !interactive;
+    this.#interactive = interactive;
+    this.#applyState();
+  }
+
+  setDragging(dragging: boolean): void {
+    this.#dragging = dragging;
+    this.#applyState();
+  }
+
+  #applyState(): void {
+    const ignore = !(this.#interactive || this.#dragging);
     if (ignore === this.#ignoringMouse) return;
     this.#ignoringMouse = ignore;
     this.applyMouseIgnore(ignore, ignore);

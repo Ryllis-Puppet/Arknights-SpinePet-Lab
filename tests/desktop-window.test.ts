@@ -54,4 +54,19 @@ describe("desktop preview window", () => {
       reachedBoundary: true,
     });
   });
+
+  it("lets automatic Move use the character bounds instead of transparent window padding", () => {
+    const workArea = { x: 0, y: 0, width: 1_920, height: 1_040 };
+    const interactionBounds = { x: 230, y: 389, width: 140, height: 237 };
+
+    expect(advanceHorizontalPosition(
+      1_540,
+      600,
+      workArea,
+      1,
+      90,
+      1,
+      interactionBounds,
+    )).toEqual({ x: 1_550, reachedBoundary: true });
+  });
 });

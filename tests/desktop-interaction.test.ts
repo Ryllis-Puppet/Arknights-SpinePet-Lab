@@ -81,4 +81,18 @@ describe("mouse passthrough controller", () => {
     expect(controller.ignoringMouse).toBe(true);
     expect(apply).toHaveBeenLastCalledWith(true, true);
   });
+
+  it("keeps the mouse captured during drag and restores transparent passthrough afterward", () => {
+    const apply = vi.fn();
+    const controller = new MousePassthroughController(apply);
+
+    controller.setDragging(true);
+    controller.setInteractive(false);
+    expect(controller.ignoringMouse).toBe(false);
+
+    controller.setDragging(false);
+    controller.setInteractive(false);
+    expect(controller.ignoringMouse).toBe(true);
+    expect(apply).toHaveBeenLastCalledWith(true, true);
+  });
 });

@@ -28,7 +28,7 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 - `debug`：打开有边框调试播放器，可枚举并切换全部动画。
 - `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌宠窗口；角色外的透明区域默认鼠标穿透，只有当前姿态的角色主体 Interaction Bounds 会恢复点击。短空闲时在 `Relax` / `Move` 间克制切换，较长无操作进入 `Sit`，更长无操作进入循环 `Sleep`。点击可从 `Relax` / `Move` / `Sit` / `Sleep` 进入一次完整 `Interact`，完成后回到 `Relax`。只有当前皮肤/模型实际包含 `Special` 时才会低概率播放；播放期间忽略点击和自动行为。`run` 保留为同义入口。
 - `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
-- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、主体点击 Interact、当前模型的五种可用行为、可选 Special capability、Special 动态窗口与 10 次无漂移复位、completion、inactivity 重置、真实窗口位移及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
+- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、主体点击 Interact、拖拽阈值与三档尺寸下的真实窗口位移、当前模型的五种可用行为、可选 Special capability、Special 动态窗口与 10 次无漂移复位、completion、inactivity 重置及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
 
 人工验收时可只对当前进程启用缩短计时；不设置环境变量时始终使用自然默认值：
 
@@ -39,6 +39,8 @@ $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医�
 桌面模式运行期间，在角色主体上点击鼠标右键，打开原生功能菜单，再从“尺寸”中选择“小（75%） / 中（100%） / 大（125%）”。人物倍率使用约 200ms 的平滑 ease-out 过渡；缩放不会重载角色、重置动画或重启窗口。透明区域继续穿透，鼠标滚轮不再承担尺寸控制。
 
 尺寸只在当前进程内生效，重启恢复 100%。为保持 Special 动态扩窗事务原子性，Special 播放期间拒绝尺寸切换；Special 完成后立即恢复。
+
+角色主体支持左键拖放：轻点并在 `6 logical px` 阈值内松开仍触发 `Interact`，超过阈值后进入拖拽且不会触发交互动画。拖拽会暂停自动 `Move`，保持当前 `productionScale × userScale` 与 ground/world anchor，松开后停在新位置并短暂保持 `Relax`，再恢复正常行为。边界以角色 Interaction Bounds 为准，固定 `600×650` 透明容器可以部分移出屏幕，因此角色能真正靠近 workArea 四边。最后位置按角色、皮肤和模型保存到 Electron 本地 userData；下次启动优先恢复，并按当前主显示器 `workArea` 自动夹回角色可见区域。第一版只处理主显示器；Special 播放期间禁止拖拽。
 
 `debug` 和 `desktop` 都只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 

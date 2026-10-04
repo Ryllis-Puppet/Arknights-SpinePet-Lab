@@ -13,7 +13,6 @@ import {
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   expandedContentBounds,
-  initialDesktopPosition,
   type ViewportOverflow,
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
@@ -35,6 +34,18 @@ import {
 } from "./desktop-interaction.js";
 import type { ModelKind, ResolvedCharacter } from "./types.js";
 import { desktopContextMenuTemplate } from "./desktop-menu.js";
+import {
+  DESKTOP_DRAG_THRESHOLD,
+  DesktopWindowDragController,
+  dragContentBounds,
+  type DesktopDragSnapshot,
+} from "./desktop-drag.js";
+import {
+  desktopPositionKey,
+  loadDesktopPosition,
+  restoreDesktopPosition,
+  saveDesktopPosition,
+} from "./desktop-position-store.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -283,6 +294,7 @@ interface DesktopBehaviorVerification {
   specialLoop: boolean | null;
   specialDuration: number | null;
   specialProtectedState: string | null;
+  specialDragBlocked: boolean | null;
   specialCompletedState: string | null;
   specialWindowCycles: Array<{
     overflow: ViewportOverflow;
@@ -334,6 +346,22 @@ interface InteractionSnapshot {
   bounds: InteractionBounds;
 }
 
+interface DesktopDragVerification {
+  stateBefore: string;
+  stateAfter: string;
+  stateAfterCooldownProbe: string;
+  animationAfter: string;
+  interactionBoundsBefore: InteractionBounds;
+  interactionBoundsAfter: InteractionBounds;
+  userScaleBefore: UserScale;
+  userScaleAfter: UserScale;
+  displayScaleBefore: number;
+  displayScaleAfter: number;
+  localAnchorBefore: Point;
+  localAnchorAfter: Point;
+  runtimeErrors: string[];
+}
+
 interface UserScaleSnapshot {
   previousUserScale: UserScale;
   userScale: UserScale;
@@ -370,6 +398,8 @@ interface ScaleTransitionSnapshot {
 
 interface DesktopMousePassthrough {
   readonly ignoringMouse: boolean;
+  readonly interactionBounds: InteractionBounds | undefined;
+  setDragging(dragging: boolean): void;
   refresh(): void;
   dispose(): void;
 }
@@ -398,6 +428,11 @@ interface NormalWindowScaleSnapshot {
 
 interface DesktopScaleController {
   readonly userScale: UserScale;
+  dispose(): void;
+}
+
+interface DesktopMovementController {
+  stop(): void;
   dispose(): void;
 }
 
@@ -469,6 +504,10 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
     get ignoringMouse() {
       return controller.ignoringMouse;
     },
+    get interactionBounds() {
+      return interactionBounds ? { ...interactionBounds } : undefined;
+    },
+    setDragging: (dragging) => controller.setDragging(dragging),
     refresh,
     dispose: () => {
       ipcMain.removeListener("desktop:set-interaction-bounds", onInteractionBounds);
@@ -653,10 +692,11 @@ function isViewportOverflow(value: unknown): value is ViewportOverflow {
 function installDesktopMovement(
   win: BrowserWindow,
   getUserScale: () => UserScale,
+  getInteractionBounds: () => InteractionBounds | undefined,
   onWindowMoved?: () => void,
-): () => void {
+): DesktopMovementController {
   let direction: MoveDirection | 0 = 0;
-  let exactX = win.getBounds().x;
+  let exactX = win.getContentBounds().x;
   let lastTick = performance.now();
 
   const stop = (notifyRenderer: boolean): void => {
@@ -668,7 +708,7 @@ function installDesktopMovement(
     if (event.sender !== win.webContents) return;
     if (requestedDirection !== -1 && requestedDirection !== 0 && requestedDirection !== 1) return;
     direction = requestedDirection;
-    exactX = win.getBounds().x;
+    exactX = win.getContentBounds().x;
     lastTick = performance.now();
   };
   ipcMain.on("desktop:set-movement", onMovement);
@@ -678,8 +718,8 @@ function installDesktopMovement(
     const deltaSeconds = Math.min(0.1, Math.max(0, now - lastTick) / 1_000);
     lastTick = now;
     if (!direction || win.isDestroyed()) return;
-    const bounds = win.getBounds();
-    if (Math.abs(bounds.x - Math.round(exactX)) > 1) exactX = bounds.x;
+    const contentBounds = win.getContentBounds();
+    if (Math.abs(contentBounds.x - Math.round(exactX)) > 1) exactX = contentBounds.x;
     const displayWorkArea = screen.getPrimaryDisplay().workArea;
     const workArea = {
       x: displayWorkArea.x + 2,
@@ -689,24 +729,20 @@ function installDesktopMovement(
     };
     const step = advanceHorizontalPosition(
       exactX,
-      bounds.width,
+      contentBounds.width,
       workArea,
       direction,
       effectiveMoveSpeed(BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond, getUserScale()),
       deltaSeconds,
+      getInteractionBounds(),
     );
     exactX = step.x;
     const x = Math.round(exactX);
-    const y = bounds.y;
-    const contentBounds = win.getContentBounds();
-    const contentOffset = {
-      x: contentBounds.x - bounds.x,
-      y: contentBounds.y - bounds.y,
-    };
-    if (x !== bounds.x || y !== bounds.y) {
+    const y = contentBounds.y;
+    if (x !== contentBounds.x) {
       win.setContentBounds({
-        x: x + contentOffset.x,
-        y: y + contentOffset.y,
+        x,
+        y,
         width: contentBounds.width,
         height: contentBounds.height,
       }, false);
@@ -715,10 +751,112 @@ function installDesktopMovement(
     if (step.reachedBoundary) stop(true);
   }, 16);
 
-  return () => {
-    clearInterval(timer);
-    ipcMain.removeListener("desktop:set-movement", onMovement);
+  return {
+    stop: () => stop(false),
+    dispose: () => {
+      clearInterval(timer);
+      ipcMain.removeListener("desktop:set-movement", onMovement);
+    },
   };
+}
+
+function installDesktopDrag(
+  win: BrowserWindow,
+  specialWindow: DesktopSpecialWindowController,
+  movement: DesktopMovementController,
+  mousePassthrough: DesktopMousePassthrough,
+  savePosition?: (position: Point) => Promise<void>,
+): () => void {
+  const placementArea = (): Electron.Rectangle => {
+    const workArea = screen.getPrimaryDisplay().workArea;
+    return {
+      x: workArea.x + 2,
+      y: workArea.y + 2,
+      width: Math.max(0, workArea.width - 4),
+      height: Math.max(0, workArea.height - 4),
+    };
+  };
+  const controller = new DesktopWindowDragController(
+    win,
+    placementArea,
+    mousePassthrough.refresh,
+  );
+  const onPrepare = (event: Electron.IpcMainInvokeEvent, value: unknown): boolean => {
+    if (event.sender !== win.webContents || !isDragPrepareRequest(value) || specialWindow.expanded) {
+      return false;
+    }
+    controller.prepare(value.point, value.interactionBounds);
+    return true;
+  };
+  const onStart = (event: Electron.IpcMainInvokeEvent, value: unknown): DesktopDragSnapshot => {
+    if (event.sender !== win.webContents || !isPoint(value) || specialWindow.expanded) {
+      throw new Error("Desktop drag is unavailable");
+    }
+    movement.stop();
+    mousePassthrough.setDragging(true);
+    try {
+      return controller.start(value);
+    } catch (error) {
+      mousePassthrough.setDragging(false);
+      mousePassthrough.refresh();
+      throw error;
+    }
+  };
+  const onUpdate = (event: Electron.IpcMainEvent, value: unknown): void => {
+    if (event.sender !== win.webContents || !isPoint(value) || !controller.dragging) return;
+    controller.update(value);
+  };
+  const onEnd = async (
+    event: Electron.IpcMainInvokeEvent,
+    value: unknown,
+  ): Promise<DesktopDragSnapshot> => {
+    if (event.sender !== win.webContents || !isPoint(value)) {
+      throw new Error("Invalid desktop drag end request");
+    }
+    if (controller.dragging) controller.update(value);
+    const result = controller.end();
+    mousePassthrough.setDragging(false);
+    mousePassthrough.refresh();
+    if (savePosition) {
+      try {
+        await savePosition({ x: result.x, y: result.y });
+      } catch (error) {
+        console.error(`[desktop] failed to save position: ${String(error)}`);
+      }
+    }
+    return result;
+  };
+  const onCancel = (event: Electron.IpcMainInvokeEvent): DesktopDragSnapshot => {
+    if (event.sender !== win.webContents) throw new Error("Invalid desktop drag cancel request");
+    controller.cancel();
+    mousePassthrough.setDragging(false);
+    mousePassthrough.refresh();
+    return { ...win.getContentBounds(), dragging: false };
+  };
+
+  ipcMain.handle("desktop:prepare-drag", onPrepare);
+  ipcMain.handle("desktop:start-drag", onStart);
+  ipcMain.on("desktop:update-drag", onUpdate);
+  ipcMain.handle("desktop:end-drag", onEnd);
+  ipcMain.handle("desktop:cancel-drag", onCancel);
+  return () => {
+    controller.cancel();
+    mousePassthrough.setDragging(false);
+    ipcMain.removeHandler("desktop:prepare-drag");
+    ipcMain.removeHandler("desktop:start-drag");
+    ipcMain.removeListener("desktop:update-drag", onUpdate);
+    ipcMain.removeHandler("desktop:end-drag");
+    ipcMain.removeHandler("desktop:cancel-drag");
+  };
+}
+
+function isDragPrepareRequest(value: unknown): value is {
+  point: Point;
+  interactionBounds: InteractionBounds;
+} {
+  if (!value || typeof value !== "object") return false;
+  const request = value as { point?: unknown; interactionBounds?: unknown };
+  return isPoint(request.point) && isInteractionBounds(request.interactionBounds);
 }
 
 async function openDesktopPreview(
@@ -739,12 +877,23 @@ async function openDesktopPreview(
     width: Math.max(0, displayWorkArea.width - 4),
     height: Math.max(0, displayWorkArea.height - 4),
   };
-  const initialPosition = initialDesktopPosition(win.getBounds(), placementArea);
-  const initialWindowBounds = win.getBounds();
-  const initialContentBounds = win.getContentBounds();
+  const positionFile = join(app.getPath("userData"), "desktop-positions.json");
+  const positionKey = desktopPositionKey(
+    localPackage.manifest.characterName,
+    localPackage.manifest.skin,
+    localPackage.manifest.modelType,
+  );
+  const savedPosition = verifyOnly
+    ? undefined
+    : await loadDesktopPosition(positionFile, positionKey);
+  const initialPosition = restoreDesktopPosition(
+    savedPosition,
+    DESKTOP_WINDOW_GEOMETRY,
+    placementArea,
+  );
   win.setContentBounds({
-    x: initialPosition.x + initialContentBounds.x - initialWindowBounds.x,
-    y: initialPosition.y + initialContentBounds.y - initialWindowBounds.y,
+    x: initialPosition.x,
+    y: initialPosition.y,
     width: DESKTOP_WINDOW_GEOMETRY.width,
     height: DESKTOP_WINDOW_GEOMETRY.height,
   }, false);
@@ -768,6 +917,23 @@ async function openDesktopPreview(
     "window.spineDesktopReady",
     true,
   ) as DesktopDiagnostics;
+  if (savedPosition) {
+    const restoredPosition = restoreDesktopPosition(
+      savedPosition,
+      DESKTOP_WINDOW_GEOMETRY,
+      placementArea,
+      diagnostics.interactionBounds,
+    );
+    const restoredContentBounds = win.getContentBounds();
+    if (restoredContentBounds.x !== restoredPosition.x
+      || restoredContentBounds.y !== restoredPosition.y) {
+      win.setContentBounds({
+        ...restoredContentBounds,
+        ...restoredPosition,
+      }, false);
+      mousePassthrough.refresh();
+    }
+  }
   if (diagnostics.runtimeErrors.length) {
     throw new Error(`desktop renderer runtime errors:\n${diagnostics.runtimeErrors.join("\n")}`);
   }
@@ -776,12 +942,23 @@ async function openDesktopPreview(
   console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
   console.log(`[desktop] render bounds=${JSON.stringify(diagnostics.renderBounds)}; interaction bounds=${JSON.stringify(diagnostics.interactionBounds)}; window bounds=${JSON.stringify(diagnostics.windowBounds)}`);
   console.log(`[desktop] scale=${diagnostics.productionScale}*${diagnostics.userScale}=${diagnostics.effectiveScale}; Relax bottom=${diagnostics.relaxBottom.toFixed(3)}; Sit bottom=${diagnostics.sitBottom.toFixed(3)}; delta=${diagnostics.groundDelta.toFixed(3)}; Sit offset=${diagnostics.sitPoseOffsetY.toFixed(3)}px`);
-  const disposeMovement = installDesktopMovement(
+  const movement = installDesktopMovement(
     win,
     () => scaleController.userScale,
+    () => mousePassthrough.interactionBounds,
     mousePassthrough.refresh,
   );
-  win.once("closed", disposeMovement);
+  win.once("closed", movement.dispose);
+  const disposeDrag = installDesktopDrag(
+    win,
+    specialWindow,
+    movement,
+    mousePassthrough,
+    verifyOnly
+      ? undefined
+      : (position) => saveDesktopPosition(positionFile, positionKey, position),
+  );
+  win.once("closed", disposeDrag);
 
   if (!verifyOnly) {
     console.log("[desktop] size control: right-click the character, then choose 小（75%）/ 中（100%）/ 大（125%）");
@@ -999,6 +1176,7 @@ async function openDesktopPreview(
       && behavior.specialDuration !== null
       && behavior.specialDuration > 0
       && behavior.specialProtectedState === "SPECIAL"
+      && behavior.specialDragBlocked === true
       && behavior.specialCompletedState === "IDLE"
       && specialWindowVerificationPassed
     : behavior.specialSchedulerEvent === "IDLE_TIMEOUT"
@@ -1009,6 +1187,7 @@ async function openDesktopPreview(
       && behavior.specialLoop === null
       && behavior.specialDuration === null
       && behavior.specialProtectedState === null
+      && behavior.specialDragBlocked === null
       && behavior.specialCompletedState === null;
   const groundTolerance = 1.5;
   const sitGroundVerificationPassed =
@@ -1067,6 +1246,83 @@ async function openDesktopPreview(
     || behavior.completedAnimation !== "Relax"
     || behavior.runtimeErrors.length) {
     throw new Error(`desktop behavior verification failed: ${JSON.stringify(behavior)}`);
+  }
+
+  for (const dragScale of [0.75, 1.25, 1] as const) {
+    await win.webContents.executeJavaScript(
+      `window.spineDesktop.setUserScale(${dragScale})`,
+      true,
+    );
+    const beforeDrag = win.getContentBounds();
+    const dragInteractionBounds = await win.webContents.executeJavaScript(
+      "window.spineDesktop.getInteractionSnapshot().bounds",
+      true,
+    ) as InteractionBounds;
+    const startClient = {
+      x: Math.round(dragInteractionBounds.x + dragInteractionBounds.width / 2),
+      y: Math.round(dragInteractionBounds.y + dragInteractionBounds.height / 2),
+    };
+    const startScreen = {
+      x: beforeDrag.x + startClient.x,
+      y: beforeDrag.y + startClient.y,
+    };
+    const delta = {
+      x: beforeDrag.x + beforeDrag.width + 48
+        <= verifiedWorkArea.x + verifiedWorkArea.width ? 48 : -48,
+      y: beforeDrag.y - 30 >= verifiedWorkArea.y ? -30 : 30,
+    };
+    const thresholdScreen = {
+      x: startScreen.x + DESKTOP_DRAG_THRESHOLD,
+      y: startScreen.y,
+    };
+    const endScreen = {
+      x: startScreen.x + delta.x,
+      y: startScreen.y + delta.y,
+    };
+    const request = { startClient, startScreen, thresholdScreen, endScreen };
+    const dragVerification = await win.webContents.executeJavaScript(
+      `window.spineDesktop.verifyPointerDrag(${JSON.stringify(request)})`,
+      true,
+    ) as DesktopDragVerification;
+    const afterDrag = win.getContentBounds();
+    const expectedDragBounds = dragContentBounds(
+      beforeDrag,
+      startScreen,
+      endScreen,
+      {
+        x: verifiedWorkArea.x + 2,
+        y: verifiedWorkArea.y + 2,
+        width: Math.max(0, verifiedWorkArea.width - 4),
+        height: Math.max(0, verifiedWorkArea.height - 4),
+      },
+      dragVerification.interactionBoundsBefore,
+    );
+    if (dragVerification.stateBefore !== "MOVE"
+      || dragVerification.stateAfter !== "IDLE"
+      || dragVerification.stateAfterCooldownProbe !== "IDLE"
+      || dragVerification.animationAfter !== "Relax"
+      || dragVerification.userScaleBefore !== dragScale
+      || dragVerification.userScaleAfter !== dragScale
+      || dragVerification.displayScaleBefore !== PRODUCTION_SCALE * dragScale
+      || dragVerification.displayScaleAfter !== PRODUCTION_SCALE * dragScale
+      || !samePoint(dragVerification.localAnchorBefore, dragVerification.localAnchorAfter, 0.01)
+      || !sameBounds(afterDrag, expectedDragBounds, 1)
+      || afterDrag.width !== beforeDrag.width
+      || afterDrag.height !== beforeDrag.height
+      || !boundsInsideWindow(dragVerification.interactionBoundsAfter, {
+        x: 0,
+        y: 0,
+        width: afterDrag.width,
+        height: afterDrag.height,
+      })
+      || dragVerification.runtimeErrors.length) {
+      throw new Error(`desktop drag verification failed at ${dragScale}: ${JSON.stringify({
+        beforeDrag,
+        afterDrag,
+        expectedDragBounds,
+        dragVerification,
+      })}`);
+    }
   }
 
   const pointerBounds = await win.webContents.executeJavaScript(

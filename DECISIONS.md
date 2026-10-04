@@ -57,3 +57,13 @@ Model descriptor 同时记录角色与皮肤身份、模型类型、meta 提供�
 真实 Special 验收样本为阿米娅(医疗)「寰宇独奏」基建模型。它由 live meta 发现，Skeleton 3.8.99 提供 `Default / Interact / Move / Relax / Sit / Sleep / Special`；其中 `Special` 为 21.567s、非循环，completion 返回 IDLE，播放期间继续沿用既有不可抢断规则。
 
 角色生产缩放固定为 Spine 原素材绝对 `productionScale = 0.5`，并预留 `effectiveScale = productionScale × userScale`（当前 `userScale = 1.0`）。禁止窗口占比 fit、bounds/身高归一化及角色特例。Relax bounds 是 ground reference；Sit 使用隔离的 Spine probe 自动读取其非循环终态 bounds，计算 `groundDelta = sitBottom - relaxBottom`，再在最终 display placement 层应用 `-groundDelta × effectiveScale`。由于 Spine 混合期间 mesh bounds 并非线性变化，进入/退出 Sit 的 0.15s mix 使用当前 blended pose bottom 逐帧执行相同 ground 公式，终态仍严格收敛到预计算 correction；不修改 skeleton，也不把该规则推断到 Sleep 或其他行为。
+
+## 拖拽、logical 坐标与位置持久化
+
+左键输入先进入独立手势状态，以起点到当前位置的欧氏距离和固定 `6 logical px` 阈值区分 click 与 drag。阈值内 mouseup 才派发 `CLICK`；一旦越过阈值，整个手势只产生 drag start/update/end，绝不再派发 Interact。Special 状态不武装手势，main process 在动态窗口已扩展时也拒绝 drag IPC，避免两种窗口几何事务重叠。
+
+拖拽只移动 BrowserWindow 的 logical content origin。main process 在 mousedown 保存初始 cursor screen point、content bounds 与当时的 Interaction Bounds，后续位置始终等于初始 content origin 加 cursor logical delta。边界夹取要求 Interaction Bounds 完整留在主显示器 workArea，而不要求固定 `600×650` 透明容器完整留屏；这样角色能抵达四边，透明留白可安全越界。自动 Move 使用同一水平边界规则，避免拖放后把角色拉回。不使用 renderer DPR、physical pixels 或增量累加，因此 150% DPI 不重复乘倍率，也不会在阈值跨越时跳位。content width/height、Spine transform、`productionScale`、`userScale`、pose correction 与 Interaction Bounds 的 content-local 几何均不改变。
+
+候选拖拽按下时暂停自动 Move；正式拖拽期间 MousePassthroughController 临时保持窗口捕获，即使 cursor 到达 workArea 边缘也能可靠收到 mouseup。结束后立刻恢复 Interaction Bounds 命中驱动的 ignore/forward 状态，进入 Relax 并设置 1.5s idle cooldown，随后才继续普通自动行为。
+
+持久化记录 normal content origin，而不是可能含平台边框差异的 outer window bounds，也不保存 Special 扩窗几何。键由 character/skin/model 三元组组成，配置原子写入 Electron userData 下的 `desktop-positions.json`；启动时等待 renderer 提供 Relax Interaction Bounds，再按当前主显示器 workArea 重新夹取角色可见区域。verify 模式隔离真实用户配置。本阶段明确不做多显示器迁移。

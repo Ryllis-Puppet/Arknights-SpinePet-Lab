@@ -121,9 +121,15 @@ export function advanceHorizontalPosition(
   direction: -1 | 1,
   speedPixelsPerSecond: number,
   deltaSeconds: number,
+  visibleBounds?: Rectangle,
 ): HorizontalStep {
-  const minX = workArea.x;
-  const maxX = Math.max(minX, workArea.x + workArea.width - windowWidth);
+  const minX = visibleBounds ? workArea.x - visibleBounds.x : workArea.x;
+  const maxX = visibleBounds
+    ? Math.max(
+      minX,
+      workArea.x + workArea.width - visibleBounds.x - visibleBounds.width,
+    )
+    : Math.max(minX, workArea.x + workArea.width - windowWidth);
   const nextX = x + direction * speedPixelsPerSecond * Math.max(0, deltaSeconds);
   const clampedX = Math.min(maxX, Math.max(minX, nextX));
   return {
