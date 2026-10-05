@@ -123,3 +123,11 @@ Dragging 时 renderer 不发送 context-menu 请求，并拒绝 userScale 与 mo
 Manual Drag 的 renderer→main position update 使用 latest-wins coalescing，而不是为每个 mousemove 创建并发 IPC。任意时刻只允许一个 update invoke 在途；新 screen point 覆盖单个 pending point，当前 invoke 完成后直接提交最新坐标。drag end 丢弃中间 pending point，等待在途 update 后由 end request 按最终 cursor 重算绝对 content bounds。该策略不丢最终位置，也不改变基于初始 cursor/content bounds 的 DPI-safe 几何，只消除 BrowserWindow 更新稍慢时累积历史坐标造成的追赶延迟。
 
 Windows 上的透明桌面窗口在隐藏状态设置 `alwaysOnTop` 后，`show()` 可能未保留可见层级。所有正式 desktop 启动路径因此统一先显示窗口，再立即重新声明 `setAlwaysOnTop(true)`；创建参数仍保留 `alwaysOnTop: true`。隐藏 acceptance 窗口的 `isAlwaysOnTop()` 返回值不能代表实际显示后的层级，不再作为验收条件；启动顺序由纯窗口 seam 回归覆盖，真实启动由桌面可见性检查确认。
+
+## Stage Freeze — Interaction v1 + Drag latest-wins + Windows topmost lifecycle fix
+
+本阶段以 `c3b47e8` 为最终稳定代码基线并正式冻结。Behavior、Placement、Presentation 是三个正交语义层：Behavior 持有 committed 行为及其 completion/timer 语义；Placement 只描述候选手势与 Dragging；Presentation Resolver 无状态地选择 animation/facing。Drag 永远不是 Behavior state。只有 Relax/Move 可在横向 Drag 中借用 Move presentation；Interact/Sit/Sleep/Special 始终保留自己的 committed animation。
+
+Manual Drag 获得位置所有权时必须同步终止 Auto Move，旧 path/timer 此后不得继续写 BrowserWindow position，Drag end 也不得恢复旧路径。位置 IPC 使用 latest-wins 单航班协议：一个 update 在途、一个可覆盖的 pending 最新点；end 清除 pending、等待在途请求完成，再用 mouseup 最终 screen point 计算并提交绝对终点。该协议禁止历史 mousemove 队列追赶，同时保证最终位置不会被迟到 update 覆盖。
+
+Windows 透明 BrowserWindow 的可见层级只在显示后确认：构造参数继续声明 `alwaysOnTop: true`，所有正式桌宠路径必须按 `show() → setAlwaysOnTop(true)` 执行。隐藏窗口阶段的 `isAlwaysOnTop()` 不是有效的可见性判据。以上规则已通过 18 files / 140 tests、strict TypeScript、production build、Electron/WebGL acceptance 与 150% DPI，并在人工验收后冻结；后续功能必须另立阶段。

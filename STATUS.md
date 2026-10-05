@@ -109,3 +109,13 @@
 - 修复 Windows 上桌宠进程正常、renderer/WebGL 已完成加载但窗口未显示在桌面前景的问题：隐藏窗口 `show()` 后重新执行 `setAlwaysOnTop(true)`，不再依赖创建时对尚未显示窗口设置的置顶状态。隐藏 Electron smoke 不再把 `isAlwaysOnTop()` 当作可见窗口的有效探针；显示顺序由独立回归测试锁定。
 - 修复后的完整 `npm run verify` 已通过：18 files / 140 tests、strict TypeScript、production build、runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop、塑心非阿米娅 desktop 与通用 session-switch sequence 全部成功。
 
+## Stage Freeze — Interaction v1 + Drag latest-wins + Windows topmost lifecycle fix
+
+- 本阶段已完成人工验收并正式冻结；最终稳定代码基线为 `c3b47e8`，由 Interaction v1 `3d57dd2b4b766fb5706e91f0232a9f3b08408db0`、Drag latest-wins `926570fb9304be8252fdfb4fda7280a8a94ea042` 与 Windows topmost lifecycle fix `c3b47e8` 组成。
+- 三层语义正式固定：Behavior 是 committed `IDLE / MOVE / INTERACT / SIT / SLEEP / SPECIAL`；Placement 独立表示手动拖拽生命周期；Presentation 只解析当前应显示的 animation 与 facing。Drag 属于 Placement，不新增 Behavior state，也不创建组合 FSM state。
+- `Relax / Move` 在横向 Manual Drag 时可由 Presentation Resolver 选择 Move presentation；`Interact / Sit / Sleep / Special` 在 Drag 中保持自身 committed animation，不暂停、不重播、不被 Move presentation 覆盖。
+- Manual Drag 越过阈值后立即成为 BrowserWindow position 的唯一 writer，Auto Move 同步停止并永久放弃旧路径；Drag end 不恢复被接管的 Auto Move，只允许既有 Scheduler 在 cooldown 后重新作出新决策。
+- Drag position IPC 固定采用 latest-wins：任意时刻最多一笔窗口更新在途；期间的 mousemove 只覆盖单个最新目标，不排队历史位置；mouseup 丢弃中间 pending point、等待在途更新收束，并始终以最终鼠标位置提交终点。
+- Windows 生命周期规则固定为：BrowserWindow 创建时保留 `alwaysOnTop: true`，正式显示路径执行 `show()` 后立即再次 `setAlwaysOnTop(true)`。隐藏窗口的 `isAlwaysOnTop()` 不作为可见层级验收依据。
+- 冻结基线完整验证为 18 test files / 140 tests，并通过 strict TypeScript、production build、Electron/WebGL acceptance 与 Windows 150% DPI。后续阶段不得在本冻结中顺带加入新的点击、悬停、长按、Scheduler、桌面感知或窗口能力，也不得借机大改 renderer/FSM。
+
