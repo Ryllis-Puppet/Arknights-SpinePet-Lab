@@ -145,3 +145,13 @@ Click 只在左键手势未越过 `6 logical px` 且 mouseup 后形成；达到�
 Interaction v1.1 已在功能提交 `17e9088cd898075381d44e4f76b22ed9e44cba8b` 上完成自动与人工视觉验收并正式冻结。冻结矩阵为 Relax→Interact；Auto Move→终止旧路线后 Interact（无 Interact capability 时 Relax）；Interact→保持当前 TrackEntry；Sit/Sleep→Relax；Special→保持至正常 completion。所有有效主体 Click 刷新 activity timestamp。
 
 既有 gesture threshold 是 Click 与 Drag 的唯一分界。Sit/Sleep Drag 不解释为 Wake/Stand，Special Drag 继续保持 Behavior、Placement 与动态窗口事务正交。冻结验证为 19 test files / 156 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance 与人工视觉验收通过；Behavior Scheduler v2 不在本阶段内。
+
+## Experiment — Behavior Scheduler v2
+
+Behavior Scheduler v2 是可回退实验，不修改 Interaction v1.1 的冻结矩阵，也不删除或替换旧 Scheduler。缺省运行继续使用旧逻辑；主进程仅在 `SPINEPET_SCHEDULER_V2=1` 时向 renderer 传递 `scheduler=v2`。`SPINEPET_DEBUG_TIMING=1` 只把同一 v2 profile 的时间参数统一缩放为 `0.1×`，不改变 eligibility、权重或随机结构。
+
+v2 的模块边界是 `SchedulerContext → SchedulerDecision`。输入显式包含 Behavior、Placement、时间戳、最近自主行为、capabilities、Drag/Menu/Session 状态；输出仅为 `STAY / MOVE / SIT / SLEEP / SPECIAL / RETURN_TO_RELAX`。模块不得读取角色显示名，不得调用动画、窗口、Pixi、Spine 或位置 API；renderer 组合根注入 clock/RNG，并把 decision 映射到既有 FSM event。
+
+评估采用 decision-point 模型：Relax 和 Sit 入场各生成一次 dwell，STAY 才生成下一段；Move/Interact/Special completion 继续由既有 runtime 回到 Relax；Sleep 不自动评估或唤醒。每次评估先过滤 capability、状态来源、cooldown、activity grace 与 Drag/Menu/Session，再对剩余候选做一次加权选择。Move cooldown 从自主 Move completion 起算；Manual Drag 中的 Move presentation 不写入该时间戳。
+
+本实验只使用统一 `DefaultBehaviorProfile`，不引入角色 profile、显示名分支或长期行为历史。人工体验通过前不得把 v2 设为默认或宣布正式冻结。

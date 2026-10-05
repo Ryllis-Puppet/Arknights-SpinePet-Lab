@@ -18,6 +18,7 @@ import {
   type ViewportOverflow,
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
+import { behaviorSchedulerV2Query } from "./behavior-scheduler-v2.js";
 import { parseCliOptions } from "./cli.js";
 import { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./pose-ground.js";
 import {
@@ -776,7 +777,15 @@ function installDesktopContextMenu(
         onExit: options.onExit ?? (() => app.quit()),
       },
     ));
-    menu.popup({ window: win });
+    win.webContents.send("desktop:context-menu-visibility", true);
+    menu.popup({
+      window: win,
+      callback: () => {
+        if (!win.isDestroyed()) {
+          win.webContents.send("desktop:context-menu-visibility", false);
+        }
+      },
+    });
   };
   ipcMain.on("desktop:show-context-menu", onShowContextMenu);
   return () => ipcMain.removeListener("desktop:show-context-menu", onShowContextMenu);
@@ -1253,6 +1262,7 @@ async function openSwitchableDesktopPreview(
         query: {
           assetBase: "spine-asset://model/",
           ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
+          ...behaviorSchedulerV2Query(process.env),
         },
       });
       const desktopDiagnostics = await win.webContents.executeJavaScript(
@@ -1445,6 +1455,7 @@ async function openDesktopPreview(
     query: {
       assetBase: "spine-asset://model/",
       ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
+      ...behaviorSchedulerV2Query(process.env),
     },
   });
   const diagnostics = await win.webContents.executeJavaScript(

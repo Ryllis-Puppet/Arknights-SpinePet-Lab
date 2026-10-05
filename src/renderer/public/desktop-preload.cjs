@@ -53,4 +53,9 @@ contextBridge.exposeInMainWorld("desktopPet", {
     ipcRenderer.on("desktop:user-scale-selected", handler);
     return () => ipcRenderer.removeListener("desktop:user-scale-selected", handler);
   },
+  onContextMenuVisibilityChanged(listener) {
+    const handler = (_event, open) => listener(open);
+    ipcRenderer.on("desktop:context-menu-visibility", handler);
+    return () => ipcRenderer.removeListener("desktop:context-menu-visibility", handler);
+  },
 });

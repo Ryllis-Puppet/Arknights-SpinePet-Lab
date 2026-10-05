@@ -36,6 +36,14 @@ import {
 import { DesktopDragLifecycle, type DesktopDragSnapshot } from "../main/desktop-drag";
 import { resolveClickPolicy } from "../main/click-policy";
 import {
+  BehaviorSchedulerV2,
+  DEFAULT_BEHAVIOR_PROFILE,
+  scaleBehaviorProfile,
+  schedulerDecisionToEvent,
+  type SchedulerContext,
+  type SchedulerDecision,
+} from "../main/behavior-scheduler-v2";
+import {
   DragVelocityTracker,
   behaviorAfterManualDrag,
   resolvePresentation,
@@ -204,6 +212,7 @@ interface DesktopPetBridge {
   restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
   onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
+  onContextMenuVisibilityChanged(listener: (open: boolean) => void): () => void;
 }
 
 interface UserScaleSnapshot {
@@ -346,9 +355,13 @@ const POSE_MIX_SECONDS = 0.15;
 const DRAG_IDLE_COOLDOWN_MS = 1_500;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
+const schedulerV2Enabled = query.get("scheduler") === "v2";
 const behaviorConfig = query.get("behaviorTiming") === "debug"
   ? DEBUG_BEHAVIOR_CONFIG
   : BEHAVIOR_CONFIG;
+const behaviorProfileV2 = query.get("behaviorTiming") === "debug"
+  ? scaleBehaviorProfile(DEFAULT_BEHAVIOR_PROFILE, 0.1)
+  : DEFAULT_BEHAVIOR_PROFILE;
 const runtimeErrors: string[] = [];
 
 window.addEventListener("error", (event) => {
@@ -451,8 +464,26 @@ async function boot(): Promise<DesktopDiagnostics> {
   let isDragActive = (): boolean => false;
   let stateTimer: number | undefined;
   let switchPreparing = false;
-  let lastActivityAt = performance.now();
-  let lastSpecialAt = performance.now();
+  const bootStartedAt = performance.now();
+  let behaviorEnteredAt = bootStartedAt;
+  let previousBehavior: PetState | null = null;
+  let previousAutonomousBehavior: SchedulerDecision | null = null;
+  let autonomousMoveActive = false;
+  let lastActivityAt = bootStartedAt;
+  let lastMoveAt: number | null = null;
+  let lastSitAt: number | null = null;
+  let lastSpecialAt: number | null = bootStartedAt;
+  let lastWakeAt: number | null = null;
+  let lastDragEndAt: number | null = null;
+  let lastInteractionAt: number | null = null;
+  let menuOpen = false;
+  const schedulerV2 = schedulerV2Enabled
+    ? new BehaviorSchedulerV2({
+      clock: { now: () => performance.now() },
+      random: { next: () => Math.random() },
+      profile: behaviorProfileV2,
+    })
+    : null;
   let poseOffsetY = 0;
   let sitExitGroundLockSeconds = 0;
   let publishedInteractionBounds: InteractionBounds | undefined;
@@ -557,8 +588,52 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const inactivityMs = (): number => Math.max(0, performance.now() - lastActivityAt);
 
+  const schedulerContext = (currentTime = performance.now()): SchedulerContext => ({
+    currentBehavior: state,
+    currentPlacement: placement,
+    currentTime,
+    behaviorEnteredAt,
+    lastActivityAt,
+    previousBehavior,
+    previousAutonomousBehavior,
+    lastMoveAt,
+    lastSitAt,
+    lastSpecialAt,
+    lastWakeAt,
+    lastDragEndAt,
+    lastInteractionAt,
+    capabilities: {
+      move: true,
+      sit: true,
+      sleep: true,
+      special: catalog.special !== undefined,
+    },
+    dragging: isDragActive(),
+    menuOpen,
+    sessionRunning: !switchPreparing,
+  });
+
+  const recordAutonomousDecision = (decision: SchedulerDecision, now: number): void => {
+    if (decision === "MOVE") autonomousMoveActive = true;
+    if (decision === "SIT") lastSitAt = now;
+    if (decision === "SPECIAL") lastSpecialAt = now;
+    if (decision === "MOVE" || decision === "SIT" || decision === "SPECIAL") {
+      previousAutonomousBehavior = decision;
+    }
+  };
+
   const scheduleAutomaticBehavior = (): void => {
     clearStateTimer();
+    if (schedulerV2) {
+      if (switchPreparing || menuOpen || isDragActive() || placement === "DRAGGING") return;
+      const nextDecisionAt = schedulerV2.nextDecisionAt;
+      if (nextDecisionAt === null) return;
+      stateTimer = window.setTimeout(
+        runAutomaticBehavior,
+        Math.max(0, nextDecisionAt - performance.now()),
+      );
+      return;
+    }
     if (switchPreparing) return;
     if (placement === "DRAGGING" && state !== "SIT") return;
     if (state === "IDLE") {
@@ -575,10 +650,23 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const runAutomaticBehavior = (): void => {
     stateTimer = undefined;
+    if (schedulerV2) {
+      if (scaleAnimation) {
+        stateTimer = window.setTimeout(runAutomaticBehavior, 250);
+        return;
+      }
+      const now = performance.now();
+      const decision = schedulerV2.evaluate(schedulerContext(now));
+      recordAutonomousDecision(decision, now);
+      const event = schedulerDecisionToEvent(decision);
+      if (event) dispatch(event);
+      else scheduleAutomaticBehavior();
+      return;
+    }
     const event = selectAutomaticEvent(
       state,
       inactivityMs(),
-      Math.max(0, performance.now() - lastSpecialAt),
+      Math.max(0, performance.now() - (lastSpecialAt ?? performance.now())),
       catalog.special !== undefined,
       Math.random,
       behaviorConfig,
@@ -706,6 +794,10 @@ async function boot(): Promise<DesktopDiagnostics> {
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     const previousState = state;
     state = nextState;
+    if (previousState === "MOVE" && state !== "MOVE") autonomousMoveActive = false;
+    previousBehavior = previousState;
+    behaviorEnteredAt = performance.now();
+    schedulerV2?.onEnterBehavior(state);
     const revision = transitionRevision.advance();
     animationRevision++;
     presentationMoving = state === "MOVE";
@@ -767,6 +859,8 @@ async function boot(): Promise<DesktopDiagnostics> {
   const dispatch = (event: PetEvent, moveDirection?: MoveDirection): boolean => {
     const nextState = transitionPetState(state, event);
     if (nextState === state) return false;
+    if (event === "MOVE_FINISHED" && autonomousMoveActive) lastMoveAt = performance.now();
+    if (event === "INTERACT_COMPLETE") lastInteractionAt = performance.now();
     enterState(nextState, moveDirection);
     return true;
   };
@@ -777,7 +871,12 @@ async function boot(): Promise<DesktopDiagnostics> {
       placement,
       capabilities: { interact: catalog.interact !== undefined },
     });
-    if (decision.recordActivity) lastActivityAt = performance.now();
+    if (decision.recordActivity) {
+      const now = performance.now();
+      lastActivityAt = now;
+      schedulerV2?.onUserActivity(state);
+      if (decision.action === "WAKE_TO_RELAX") lastWakeAt = now;
+    }
 
     if (decision.action === "INTERACT") {
       dispatch("INTERACT_REQUESTED");
@@ -955,11 +1054,18 @@ async function boot(): Promise<DesktopDiagnostics> {
       return;
     }
 
-    lastActivityAt = performance.now();
+    const dragEndedAt = performance.now();
+    lastActivityAt = dragEndedAt;
+    lastDragEndAt = dragEndedAt;
     const nextBehavior = behaviorAfterManualDrag(state);
+    if (schedulerV2 && nextBehavior === "SIT") schedulerV2.onUserActivity("SIT");
     placement = "STATIONARY";
     if (nextBehavior === "IDLE") {
       enterState("IDLE");
+      if (schedulerV2) {
+        scheduleAutomaticBehavior();
+        return;
+      }
       clearStateTimer();
       stateTimer = window.setTimeout(runAutomaticBehavior, DRAG_IDLE_COOLDOWN_MS);
       return;
@@ -1041,6 +1147,15 @@ async function boot(): Promise<DesktopDiagnostics> {
     event.preventDefault();
     if (isDragActive()) return;
     window.desktopPet.showContextMenu();
+  });
+  window.desktopPet.onContextMenuVisibilityChanged((open) => {
+    menuOpen = open;
+    if (!schedulerV2) return;
+    if (open) {
+      if (state === "IDLE" || state === "SIT") clearStateTimer();
+      return;
+    }
+    scheduleAutomaticBehavior();
   });
   window.desktopPet.onUserScaleSelected((nextScale) => {
     void selectUserScale(nextScale)

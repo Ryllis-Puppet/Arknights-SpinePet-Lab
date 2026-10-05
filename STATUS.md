@@ -1,5 +1,14 @@
 # Status
 
+## Behavior Scheduler v2 — Experimental
+
+- v2 已作为独立纯决策模块加入，旧 Scheduler 保留且仍是默认；只有 `SPINEPET_SCHEDULER_V2=1` 才启用实验调度。Scheduler 只读取 `SchedulerContext`、维护行为 decision point 并返回 typed decision，动画、窗口、Pixi/Spine、位置与 FSM transition 仍由既有 runtime 执行。
+- production profile 集中定义 Relax dwell `6–14s`、Sit minimum `12–20s`、Sleep idle `100s`、Special cooldown `150s`、Interaction/Drag/Wake grace `8s / 6s / 25s`、Move completion cooldown `10s`；Relax 基础权重 `STAY 45 / MOVE 35`，Sit 随 inactivity 分段增长，Special 权重 `2.5`，近期 Move/Sit 分别乘 `0.35 / 0.5`。
+- v2 只在 Relax/Sit dwell 到期时评估；Sleep 不创建自动 decision point。候选先按 capability、来源状态、cooldown、grace、Drag/Menu/Session 状态过滤，再使用注入 RNG 做一次加权选择。测试注入 fake clock/fixed RNG；生产 clock/RNG 只在 renderer 组合根注入。
+- `SPINEPET_DEBUG_TIMING=1` 对同一 v2 profile 使用 `timeScale=0.1`，所有时间参数统一缩短，权重与随机结构不变。人工体验命令同时设置两个环境变量；本阶段仍为 Experimental，等待 5–10 分钟人工观察后再决定是否替代旧 Scheduler。
+- 新增 20 个纯 Scheduler 测试；带 v2 flag 的真实阿米娅 desktop acceptance 已通过，既有 Interaction v1/v1.1、Drag Presentation、Special Drag、scale、position、mouse passthrough、DesktopSession 与 model switch 代码路径未被 Scheduler 重写。
+- 最终完整 `npm run verify` 通过：20 test files / 176 tests、strict TypeScript、production build，以及 runtime/player/default/Special/non-Amiya/model-switch 全部 Electron/WebGL acceptance。
+
 - 稳定资源基线保持不变：阿米娅(医疗) `char_1037_amiya3`、塑心 `char_245_cello`、缄默德克萨斯 `char_1028_texas2` 的默认/基建 Spine 3.8.99 本地包均已缓存并通过大小、SHA-256、atlas pages 与版本校验；本轮未修改 PRTS 获取管线。
 - Spine Debug Player 已完成：`debug` 直接读取本地 manifest，经受限 `spine-asset://model/` 协议向 renderer 提供 `.skel`、`.atlas` 与全部 texture pages；普通 Electron 窗口提供 animation 自动列表、duration、当前动画、loop、暂停、重播与 mixing 控制。
 - 阿米娅真实 runtime 结果：Spine `3.8.99`；1 个 skin；259 bones；116 slots；83 mesh（64 weighted）；31 region；2 clipping；8 IK；18 transform constraints；包含 deform 与 draw-order timeline；无 two-color tint；slot blend mode 均为 normal。

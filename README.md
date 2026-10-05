@@ -30,11 +30,13 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 - `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
 - `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、state-aware Click Policy、重复 Interact 点击抑制、拖拽阈值与三档尺寸下的真实窗口位移、当前模型行为、可选 Special capability、Special 动态窗口与 10 次无漂移复位、completion、inactivity 重置及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
 
-人工验收时可只对当前进程启用缩短计时；不设置环境变量时始终使用自然默认值：
+Behavior Scheduler v2 当前是可回退实验；不设置 `SPINEPET_SCHEDULER_V2` 时仍使用旧 Scheduler。人工体验时可只对当前 PowerShell 进程启用 v2，并用统一 `timeScale=0.1` 缩短同一 profile 的全部时间参数：
 
 ```powershell
-$env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医疗)"
+$env:SPINEPET_SCHEDULER_V2='1'; $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医疗)"
 ```
+
+v2 只在 Relax/Sit 的 decision point 选择下一项自主 Behavior；Sleep 不会定时醒来。它不会直接控制动画、窗口或位置，现有 Click/Drag/Special/scale/session 规则继续由原 runtime 负责。
 
 桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 退出”原生功能菜单。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
 
