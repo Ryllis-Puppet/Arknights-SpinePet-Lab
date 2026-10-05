@@ -122,7 +122,7 @@ interface DesktopBehaviorVerification {
   specialLoop: boolean | null;
   specialDuration: number | null;
   specialProtectedState: PetState | null;
-  specialDragBlocked: boolean | null;
+  specialDragAllowed: boolean | null;
   specialCompletedState: PetState | null;
   specialWindowCycles: SpecialWindowCycle[];
   completedState: PetState;
@@ -409,6 +409,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   let viewportOffset = { x: 0, y: 0 };
   let specialStartPromise: Promise<void> = Promise.resolve();
   let specialCompletionPromise: Promise<void> = Promise.resolve();
+  let waitForDragIdle: () => Promise<void> = async () => undefined;
   let activeSpecialCycle: SpecialWindowCycle | undefined;
   const specialWindowCycles: SpecialWindowCycle[] = [];
 
@@ -593,6 +594,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const finishSpecial = async (revision: number): Promise<void> => {
+    await waitForDragIdle();
     const restoredSnapshot = await window.desktopPet.restoreSpecialWindow();
     viewportOffset = { x: 0, y: 0 };
     app.renderer.resize(
@@ -823,6 +825,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   });
   const resumeAfterDrag = (): void => {
     lastActivityAt = performance.now();
+    if (state === "SPECIAL") return;
     enterState("IDLE");
     clearStateTimer();
     stateTimer = window.setTimeout(runAutomaticBehavior, DRAG_IDLE_COOLDOWN_MS);
@@ -843,11 +846,15 @@ async function boot(): Promise<DesktopDiagnostics> {
     },
     reportError: recordRuntimeError,
   });
+  waitForDragIdle = async () => {
+    while (dragLifecycle.active) await nextFrame();
+    await dragLifecycle.settled;
+  };
   const cancelGesture = (reason: string): void => {
     void dragLifecycle.cancelGesture(reason).catch(recordRuntimeError);
   };
   const handleMouseDown = (event: MouseEvent): void => {
-    if (event.button !== 0 || switchPreparing || state === "SPECIAL"
+    if (event.button !== 0 || switchPreparing
       || !containsInteractionPoint(currentInteractionBounds(), clientPoint(event))) return;
     dragLifecycle.press(
       clientPoint(event),
@@ -1039,7 +1046,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialLoop: boolean | null = null;
       let specialDuration: number | null = null;
       let specialProtectedState: PetState | null = null;
-      let specialDragBlocked: boolean | null = null;
+      let specialDragAllowed: boolean | null = null;
       let specialCompletedState: PetState | null = null;
       let specialInteractionBounds: InteractionBounds | null = null;
       if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
@@ -1070,31 +1077,22 @@ async function boot(): Promise<DesktopDiagnostics> {
           x: specialBounds.x + specialBounds.width / 2,
           y: specialBounds.y + specialBounds.height / 2,
         };
-        window.dispatchEvent(new MouseEvent("mousedown", {
-          button: 0,
-          buttons: 1,
-          clientX: specialPoint.x,
-          clientY: specialPoint.y,
-          screenX: specialPoint.x,
-          screenY: specialPoint.y,
-        }));
-        window.dispatchEvent(new MouseEvent("mousemove", {
-          button: 0,
-          buttons: 1,
-          clientX: specialPoint.x + 20,
-          clientY: specialPoint.y,
-          screenX: specialPoint.x + 20,
-          screenY: specialPoint.y,
-        }));
-        window.dispatchEvent(new MouseEvent("mouseup", {
-          button: 0,
-          buttons: 0,
-          clientX: specialPoint.x + 20,
-          clientY: specialPoint.y,
-          screenX: specialPoint.x + 20,
-          screenY: specialPoint.y,
-        }));
-        specialDragBlocked = state === "SPECIAL" && !dragLifecycle.active && !dragLifecycle.dragging;
+        const specialScreenPoint = { x: 1_000, y: 1_000 };
+        dragLifecycle.press(specialPoint, specialScreenPoint, specialBounds);
+        dragLifecycle.move(
+          { x: specialPoint.x + 20, y: specialPoint.y },
+          { x: specialScreenPoint.x + 20, y: specialScreenPoint.y },
+        );
+        await dragLifecycle.settled;
+        specialDragAllowed = state === "SPECIAL" && dragLifecycle.dragging;
+        await dragLifecycle.release({
+          x: specialScreenPoint.x + 20,
+          y: specialScreenPoint.y,
+        });
+        specialDragAllowed = specialDragAllowed
+          && state === "SPECIAL"
+          && !dragLifecycle.active
+          && !dragLifecycle.dragging;
         if (specialDuration !== null) {
           advancePet(specialDuration + 0.01);
           await specialCompletionPromise;
@@ -1145,7 +1143,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         specialLoop,
         specialDuration,
         specialProtectedState,
-        specialDragBlocked,
+        specialDragAllowed,
         specialCompletedState,
         specialWindowCycles: [...specialWindowCycles],
         completedState: state,

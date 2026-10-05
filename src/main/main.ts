@@ -13,6 +13,7 @@ import {
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   expandedContentBounds,
+  translateBoundsWithContentMove,
   type ViewportOverflow,
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
@@ -313,7 +314,7 @@ interface DesktopBehaviorVerification {
   specialLoop: boolean | null;
   specialDuration: number | null;
   specialProtectedState: string | null;
-  specialDragBlocked: boolean | null;
+  specialDragAllowed: boolean | null;
   specialCompletedState: string | null;
   specialWindowCycles: Array<{
     overflow: ViewportOverflow;
@@ -434,6 +435,8 @@ interface SpecialWindowSnapshot {
 
 interface DesktopSpecialWindowController {
   readonly expanded: boolean;
+  readonly normalPosition: Point;
+  trackContentMove(previous: Electron.Rectangle, current: Electron.Rectangle): void;
   dispose(): void;
 }
 
@@ -621,6 +624,25 @@ function installDesktopSpecialWindow(
   return {
     get expanded() {
       return normalContentBounds !== undefined;
+    },
+    get normalPosition() {
+      const bounds = normalContentBounds ?? win.getContentBounds();
+      return { x: bounds.x, y: bounds.y };
+    },
+    trackContentMove: (previous, current) => {
+      if (!normalContentBounds) return;
+      normalContentBounds = translateBoundsWithContentMove(
+        normalContentBounds,
+        previous,
+        current,
+      );
+      if (normalWindowBounds) {
+        normalWindowBounds = translateBoundsWithContentMove(
+          normalWindowBounds,
+          previous,
+          current,
+        );
+      }
     },
     dispose: () => {
       ipcMain.removeHandler("desktop:expand-special-window");
@@ -821,17 +843,20 @@ function installDesktopDrag(
   const controller = new DesktopWindowDragController(
     win,
     placementArea,
-    mousePassthrough.refresh,
+    (previous, current) => {
+      specialWindow.trackContentMove(previous, current);
+      mousePassthrough.refresh();
+    },
   );
   const onPrepare = (event: Electron.IpcMainInvokeEvent, value: unknown): boolean => {
-    if (event.sender !== win.webContents || !isDragPrepareRequest(value) || specialWindow.expanded) {
+    if (event.sender !== win.webContents || !isDragPrepareRequest(value)) {
       return false;
     }
     controller.prepare(value.point, value.interactionBounds);
     return true;
   };
   const onStart = (event: Electron.IpcMainInvokeEvent, value: unknown): DesktopDragSnapshot => {
-    if (event.sender !== win.webContents || !isPoint(value) || specialWindow.expanded) {
+    if (event.sender !== win.webContents || !isPoint(value)) {
       throw new Error("Desktop drag is unavailable");
     }
     movement.stop();
@@ -863,7 +888,7 @@ function installDesktopDrag(
     mousePassthrough.refresh();
     if (savePosition) {
       try {
-        await savePosition({ x: result.x, y: result.y });
+        await savePosition(specialWindow.normalPosition);
       } catch (error) {
         console.error(`[desktop] failed to save position: ${String(error)}`);
       }
@@ -1592,8 +1617,25 @@ async function openDesktopPreview(
   const specialEffectiveScale = PRODUCTION_SCALE * specialVerificationUserScale;
   const specialWindowVerificationPassed = behavior.specialAvailable
     ? behavior.specialWindowCycles.length === 10
-      && behavior.specialWindowCycles.every((cycle) => {
+      && behavior.specialWindowCycles.every((cycle, cycleIndex) => {
         const expectedExpanded = expandedContentBounds(cycle.normalContentBounds, cycle.overflow);
+        const dragDelta = cycleIndex === 0 && behavior.specialDragAllowed
+          ? { x: 20, y: 0 }
+          : { x: 0, y: 0 };
+        const expectedRestoredContentBounds = {
+          ...cycle.normalContentBounds,
+          x: cycle.normalContentBounds.x + dragDelta.x,
+          y: cycle.normalContentBounds.y + dragDelta.y,
+        };
+        const expectedRestoredWindowBounds = {
+          ...cycle.normalWindowBounds,
+          x: cycle.normalWindowBounds.x + dragDelta.x,
+          y: cycle.normalWindowBounds.y + dragDelta.y,
+        };
+        const expectedRestoredAnchor = {
+          x: cycle.normalDesktopAnchor.x + dragDelta.x,
+          y: cycle.normalDesktopAnchor.y + dragDelta.y,
+        };
         const shiftedRenderBounds = {
           ...cycle.renderBounds,
           x: cycle.renderBounds.x + cycle.overflow.left,
@@ -1604,8 +1646,8 @@ async function openDesktopPreview(
           && sameBounds(cycle.expandedContentBounds, expectedExpanded, 1)
           && cycle.restoredContentBounds.width === specialNormalGeometry.width
           && cycle.restoredContentBounds.height === specialNormalGeometry.height
-          && sameBounds(cycle.restoredContentBounds, cycle.normalContentBounds, 1)
-          && sameBounds(cycle.restoredWindowBounds, cycle.normalWindowBounds, 1)
+          && sameBounds(cycle.restoredContentBounds, expectedRestoredContentBounds, 1)
+          && sameBounds(cycle.restoredWindowBounds, expectedRestoredWindowBounds, 1)
           && cycle.expandedLogicalSize.width === cycle.expandedContentBounds.width
           && cycle.expandedLogicalSize.height === cycle.expandedContentBounds.height
           && cycle.restoredLogicalSize.width === specialNormalGeometry.width
@@ -1619,7 +1661,7 @@ async function openDesktopPreview(
           && cycle.restoredPixelSize.height
             === Math.round(specialNormalGeometry.height * diagnostics.devicePixelRatio)
           && samePoint(cycle.normalDesktopAnchor, cycle.expandedDesktopAnchor, 1)
-          && samePoint(cycle.normalDesktopAnchor, cycle.restoredDesktopAnchor, 1)
+          && samePoint(expectedRestoredAnchor, cycle.restoredDesktopAnchor, 1)
           && cycle.scaleBefore === specialEffectiveScale
           && cycle.scaleDuring === specialEffectiveScale
           && cycle.scaleAfter === specialEffectiveScale
@@ -1647,7 +1689,7 @@ async function openDesktopPreview(
       && behavior.specialDuration !== null
       && behavior.specialDuration > 0
       && behavior.specialProtectedState === "SPECIAL"
-      && behavior.specialDragBlocked === true
+      && behavior.specialDragAllowed === true
       && behavior.specialCompletedState === "IDLE"
       && specialWindowVerificationPassed
     : behavior.specialSchedulerEvent === "IDLE_TIMEOUT"
@@ -1658,7 +1700,7 @@ async function openDesktopPreview(
       && behavior.specialLoop === null
       && behavior.specialDuration === null
       && behavior.specialProtectedState === null
-      && behavior.specialDragBlocked === null
+      && behavior.specialDragAllowed === null
       && behavior.specialCompletedState === null;
   const groundTolerance = 1.5;
   const sitGroundVerificationPassed =
@@ -1883,7 +1925,7 @@ async function openDesktopPreview(
   console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
   if (behavior.specialWindowCycles.length) {
     const specialWindow = behavior.specialWindowCycles[0]!;
-    console.log(`[verify-desktop] Special window ${specialWindow.normalContentBounds.width}x${specialWindow.normalContentBounds.height} -> ${specialWindow.expandedContentBounds.width}x${specialWindow.expandedContentBounds.height} -> ${specialWindow.restoredContentBounds.width}x${specialWindow.restoredContentBounds.height}; 10 cycles stable`);
+    console.log(`[verify-desktop] Special window ${specialWindow.normalContentBounds.width}x${specialWindow.normalContentBounds.height} -> ${specialWindow.expandedContentBounds.width}x${specialWindow.expandedContentBounds.height} -> ${specialWindow.restoredContentBounds.width}x${specialWindow.restoredContentBounds.height}; drag +20px; 10 cycles stable`);
   }
   console.log(`[verify-desktop] content size stable / window moved within workArea / WebGL alpha / mixed-alpha frame / 0 runtime errors`);
   console.log(`[verify-desktop] transparent=${transparentPixels}; visible=${visiblePixels}; screenshot: ${screenshotPath}`);

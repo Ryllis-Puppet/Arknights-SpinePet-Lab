@@ -44,7 +44,7 @@ $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医�
 
 尺寸只在当前进程内生效，重启恢复 100%。为保持 Special 动态扩窗事务原子性，Special 播放期间拒绝尺寸与模型切换；Special 完成后立即恢复。
 
-角色主体支持左键拖放：轻点并在 `6 logical px` 阈值内松开仍触发 `Interact`，超过阈值后进入拖拽且不会触发交互动画。拖拽会暂停自动 `Move`，保持当前 `productionScale × userScale` 与 ground/world anchor，松开后停在新位置并短暂保持 `Relax`，再恢复正常行为。边界以角色 Interaction Bounds 为准，固定 `600×650` 透明容器可以部分移出屏幕，因此角色能真正靠近 workArea 四边。最后位置按角色、皮肤和模型保存到 Electron 本地 userData；下次启动优先恢复，并按当前主显示器 `workArea` 自动夹回角色可见区域。第一版只处理主显示器；Special 播放期间禁止拖拽。
+角色主体支持左键拖放：轻点并在 `6 logical px` 阈值内松开仍触发 `Interact`，超过阈值后进入拖拽且不会触发交互动画。普通状态拖拽会暂停自动 `Move`，松开后停在新位置并短暂保持 `Relax`，再恢复正常行为。Special 播放期间同样可以拖拽；动画不会中断，动态扩展窗口与其记录的 normal bounds 同步平移，Special completion 会在拖拽后的新位置收回为 `600×650`，不会跳回旧位置。若动画恰在拖拽中结束，窗口恢复会等待当前手势完成。边界始终以角色 Interaction Bounds 为准，透明容器可以部分移出屏幕，因此角色能真正靠近 workArea 四边。最后位置按角色、皮肤和模型保存到 Electron 本地 userData；下次启动优先恢复，并按当前主显示器 `workArea` 自动夹回角色可见区域。第一版只处理主显示器。
 
 `debug` 和 `desktop` 都只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 

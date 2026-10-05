@@ -60,7 +60,9 @@ Model descriptor 同时记录角色与皮肤身份、模型类型、meta 提供�
 
 ## 拖拽、logical 坐标与位置持久化
 
-左键输入先进入独立手势状态，以起点到当前位置的欧氏距离和固定 `6 logical px` 阈值区分 click 与 drag。阈值内 mouseup 才派发 `CLICK`；一旦越过阈值，整个手势只产生 drag start/update/end，绝不再派发 Interact。Special 状态不武装手势，main process 在动态窗口已扩展时也拒绝 drag IPC，避免两种窗口几何事务重叠。
+左键输入先进入独立手势状态，以起点到当前位置的欧氏距离和固定 `6 logical px` 阈值区分 click 与 drag。阈值内 mouseup 才派发 `CLICK`；一旦越过阈值，整个手势只产生 drag start/update/end，绝不再派发 Interact。Special 继续使用 Relax Interaction Bounds 武装同一套手势；短点击不会中断 Special，越过阈值后允许移动当前动态扩展窗口。
+
+Special 拖动不能只移动 expanded content origin：main process 每次接收 drag logical delta 时，同时平移事务中保存的 normal content/window bounds。completion 因此会恢复到拖动后的 normal origin，而不是 Special 开始前的旧位置；位置持久化也写入该 normal origin，不写 expanded origin。若 Special completion 与活动拖拽重叠，renderer 等待 gesture end/cancel 完成后再提交 restore，从而避免 restore 与迟到 drag update 竞争。Spine animation track、transition revision、viewport overflow、角色 scale 与 Interaction Bounds 语义均不改变。
 
 拖拽只移动 BrowserWindow 的 logical content origin。main process 在 mousedown 保存初始 cursor screen point、content bounds 与当时的 Interaction Bounds，后续位置始终等于初始 content origin 加 cursor logical delta。边界夹取要求 Interaction Bounds 完整留在主显示器 workArea，而不要求固定 `600×650` 透明容器完整留屏；这样角色能抵达四边，透明留白可安全越界。自动 Move 使用同一水平边界规则，避免拖放后把角色拉回。不使用 renderer DPR、physical pixels 或增量累加，因此 150% DPI 不重复乘倍率，也不会在阈值跨越时跳位。content width/height、Spine transform、`productionScale`、`userScale`、pose correction 与 Interaction Bounds 的 content-local 几何均不改变。
 

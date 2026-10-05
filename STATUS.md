@@ -78,3 +78,10 @@
 - 普通 suite 新增 `desktop-switch.test.ts`，覆盖稳定请求、prepare failure 保活、prepare 成功后 dispose、single-session commit 顺序、并发串行、Drag/Interact/Special 拒绝、activation rollback 与 scale 保留。当前普通回归为 17 files / 116 tests。
 - 新增真实 `verify-switch` acceptance：阿米娅(医疗)默认 → 塑心「无我唯识」→ 阿米娅默认 → 缄默德克萨斯默认 → 阿米娅「寰宇独奏」全部完成 session rebuild；每次保持 125% committed scale，并验证无 Special/有 Special capability 随新 skeleton 刷新。产品路径没有角色专用 runtime 分支；角色名只存在于 acceptance sequence。
 
+## Special Drag
+
+- Special 播放期间现在允许使用既有 `6 logical px` 手势阈值拖动角色；短点击不触发 Interact，拖拽不切换 FSM state、不重播或中断 Special animation。
+- 拖动 expanded Special window 时同步平移事务保存的 normal content/window bounds；completion 在新位置恢复固定 `600×650`，模型位置持久化保存 normal origin。动画若在手势中完成，会等待 drag end/cancel 后再 restore，避免迟到 update 把扩窗重新写回。
+- Interaction Bounds 仍复用 Relax 主体区域，外围特效保持鼠标穿透；workArea clamp 仍只约束角色主体。`productionScale`、committed `userScale`、DPR、Special overflow 与单 session 规则均未改变。
+- 新增 2 个普通回归，当前为 17 files / 118 tests；真实阿米娅「寰宇独奏」smoke 在 Special 中完成 20 logical px drag，验证状态仍为 Special、结束后新位置 normal restore，以及后续 9 次 Special 循环无尺寸/位置漂移。
+

@@ -303,7 +303,7 @@ export class DesktopWindowDragController {
   constructor(
     private readonly window: DragWindow,
     private readonly getWorkArea: () => Rectangle,
-    private readonly onWindowMoved?: () => void,
+    private readonly onWindowMoved?: (previous: Rectangle, current: Rectangle) => void,
   ) {}
 
   get prepared(): boolean {
@@ -343,7 +343,7 @@ export class DesktopWindowDragController {
     const current = this.window.getContentBounds();
     if (target.x !== current.x || target.y !== current.y) {
       this.window.setContentBounds(target, false);
-      this.onWindowMoved?.();
+      this.onWindowMoved?.(current, target);
     }
     return this.#snapshot();
   }

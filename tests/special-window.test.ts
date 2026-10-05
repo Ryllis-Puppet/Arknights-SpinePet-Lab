@@ -4,6 +4,7 @@ import {
   contentAnchorAfterExpansion,
   expandedContentBounds,
   logicalRectangleToPhysical,
+  translateBoundsWithContentMove,
 } from "../src/main/desktop-window.js";
 
 describe("Special window expansion geometry", () => {
@@ -47,6 +48,17 @@ describe("Special window expansion geometry", () => {
       x: normalContent.x + normalAnchor.x,
       y: normalContent.y + normalAnchor.y,
     });
+  });
+
+  it("moves the recorded normal bounds with a dragged Special window", () => {
+    const expandedBefore = { x: 474, y: 259, width: 792, height: 612 };
+    const expandedAfter = { ...expandedBefore, x: 514, y: 244 };
+
+    expect(translateBoundsWithContentMove(
+      normalContent,
+      expandedBefore,
+      expandedAfter,
+    )).toEqual({ x: 640, y: 285, width: 480, height: 520 });
   });
 
   it("returns exactly to 480x520 through ten 150% DPI expansion cycles", () => {

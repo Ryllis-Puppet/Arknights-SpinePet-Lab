@@ -68,6 +68,27 @@ describe("desktop drag geometry", () => {
     expect(window.getContentBounds()).toEqual({ x: 437, y: 219, width: 600, height: 650 });
   });
 
+  it("reports the exact content translation for Special bounds tracking", () => {
+    let bounds = { x: 300, y: 200, width: 760, height: 650 };
+    const moves: Array<{ previous: typeof bounds; current: typeof bounds }> = [];
+    const drag = new DesktopWindowDragController(
+      {
+        getContentBounds: () => ({ ...bounds }),
+        setContentBounds: (next) => { bounds = { ...next }; },
+      },
+      () => ({ x: 0, y: 0, width: 1_920, height: 1_040 }),
+      (previous, current) => moves.push({ previous, current }),
+    );
+
+    drag.prepare({ x: 600, y: 500 });
+    drag.start({ x: 625, y: 485 });
+
+    expect(moves).toEqual([{
+      previous: { x: 300, y: 200, width: 760, height: 650 },
+      current: { x: 325, y: 185, width: 760, height: 650 },
+    }]);
+  });
+
   it("clamps dragged content into the primary workArea", () => {
     expect(dragContentBounds(
       { x: 400, y: 200, width: 600, height: 650 },

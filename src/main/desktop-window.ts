@@ -60,6 +60,18 @@ export function expandedContentBounds(
   };
 }
 
+export function translateBoundsWithContentMove(
+  bounds: Rectangle,
+  previousContentBounds: Rectangle,
+  currentContentBounds: Rectangle,
+): Rectangle {
+  return {
+    ...bounds,
+    x: bounds.x + currentContentBounds.x - previousContentBounds.x,
+    y: bounds.y + currentContentBounds.y - previousContentBounds.y,
+  };
+}
+
 export function contentAnchorAfterExpansion(
   normalAnchor: Point,
   overflow: ViewportOverflow,
