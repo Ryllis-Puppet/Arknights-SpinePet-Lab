@@ -34,6 +34,7 @@ import {
   type InteractionPose,
 } from "../main/desktop-interaction";
 import { DesktopDragLifecycle, type DesktopDragSnapshot } from "../main/desktop-drag";
+import { resolveClickPolicy } from "../main/click-policy";
 import {
   DragVelocityTracker,
   behaviorAfterManualDrag,
@@ -100,6 +101,15 @@ interface DesktopBehaviorVerification {
   interactAnimation: string;
   interactLoop: boolean;
   inactivityAfterClickMs: number;
+  autoMovePlacementAfterClick: PlacementState;
+  repeatClick: {
+    state: PetState;
+    sameTrackEntry: boolean;
+    sameCompletionListener: boolean;
+    animationRevisionPreserved: boolean;
+    timelinePreserved: boolean;
+    completionTransitionCount: number;
+  };
   sitState: PetState;
   sitAnimation: string;
   sitLoop: boolean;
@@ -114,11 +124,17 @@ interface DesktopBehaviorVerification {
   relaxTransitionBottomMax: number;
   initialScaleY: number;
   sitScaleY: number;
-  interactFromSitState: PetState;
+  sitWakeState: PetState;
+  sitInactivityAfterClickMs: number;
+  sitPostWakeAutomaticEvent: PetEvent | null;
   sleepState: PetState;
   sleepAnimation: string;
   sleepLoop: boolean;
-  interactFromSleepState: PetState;
+  sleepWakeState: PetState;
+  sleepInactivityAfterClickMs: number;
+  sleepPostWakeAutomaticEvent: PetEvent | null;
+  sleepWakeScalePreserved: boolean;
+  sleepWakeAnchorPreserved: boolean;
   committedDrag: {
     interactStateDuring: PetState;
     interactAnimationDuring: string;
@@ -143,6 +159,7 @@ interface DesktopBehaviorVerification {
   specialLoop: boolean | null;
   specialDuration: number | null;
   specialProtectedState: PetState | null;
+  specialInactivityAfterClickMs: number | null;
   specialDragAllowed: boolean | null;
   specialCompletedState: PetState | null;
   specialWindowCycles: SpecialWindowCycle[];
@@ -254,6 +271,10 @@ interface InteractionSnapshot {
   bounds: InteractionBounds;
 }
 
+interface BehaviorPlacementSnapshot extends InteractionSnapshot {
+  placement: PlacementState;
+}
+
 interface DesktopTestApi {
   setSwitchPreparing(preparing: boolean): {
     accepted: boolean;
@@ -276,6 +297,8 @@ interface DesktopTestApi {
   };
   waitForScaleTransition(): Promise<ScaleTransitionSnapshot>;
   getInteractionSnapshot(): InteractionSnapshot;
+  startAutoMoveForVerification(direction: MoveDirection): BehaviorPlacementSnapshot;
+  clickForVerification(): BehaviorPlacementSnapshot;
   completeInteractionForVerification(): InteractionSnapshot;
   verifyPointerDrag(request: {
     startClient: { x: number; y: number };
@@ -397,7 +420,9 @@ async function boot(): Promise<DesktopDiagnostics> {
   const interactionLocalBoundsByPose: Record<InteractionPose, Rectangle> = {
     IDLE: stableBounds.clone(),
     MOVE: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.move)),
-    INTERACT: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.interact)),
+    INTERACT: catalog.interact
+      ? measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.interact))
+      : stableBounds.clone(),
     SIT: measureAnimationBounds(asset.spineData, sitAnimation),
     SLEEP: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.sleep)),
   };
@@ -742,9 +767,39 @@ async function boot(): Promise<DesktopDiagnostics> {
   const dispatch = (event: PetEvent, moveDirection?: MoveDirection): boolean => {
     const nextState = transitionPetState(state, event);
     if (nextState === state) return false;
-    if (event === "CLICK") lastActivityAt = performance.now();
     enterState(nextState, moveDirection);
     return true;
+  };
+
+  const handleBodyClick = (): void => {
+    const decision = resolveClickPolicy({
+      behavior: state,
+      placement,
+      capabilities: { interact: catalog.interact !== undefined },
+    });
+    if (decision.recordActivity) lastActivityAt = performance.now();
+
+    if (decision.action === "INTERACT") {
+      dispatch("INTERACT_REQUESTED");
+      return;
+    }
+    if (decision.action === "WAKE_TO_RELAX") {
+      dispatch("RELAX_REQUESTED");
+      return;
+    }
+    if (decision.action === "CANCEL_AUTO_MOVE_AND_INTERACT") {
+      clearStateTimer();
+      window.desktopPet.setMovement(0);
+      dispatch("INTERACT_REQUESTED");
+      return;
+    }
+    if (decision.action === "CANCEL_AUTO_MOVE_TO_RELAX") {
+      clearStateTimer();
+      window.desktopPet.setMovement(0);
+      dispatch("RELAX_REQUESTED");
+      return;
+    }
+    if (state === "IDLE") scheduleAutomaticBehavior();
   };
 
   const applyVisualUserScale = (visualScale: number): void => {
@@ -931,9 +986,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       if (state === "MOVE") window.desktopPet.setMovement(0);
     },
     resumeAutomatic: resumeAfterDrag,
-    click: () => {
-      if (state !== "SPECIAL") dispatch("CLICK");
-    },
+    click: handleBodyClick,
     reportError: recordRuntimeError,
   });
   isDragActive = () => dragLifecycle.active || dragLifecycle.dragging;
@@ -1080,16 +1133,37 @@ async function boot(): Promise<DesktopDiagnostics> {
       const moveAnimation = pet.state.getCurrent(0)?.animation.name ?? "";
       const moveInteractionBounds = currentInteractionBounds();
       await verifyCurrentAnimationScale();
-      dispatch("CLICK");
+      handleBodyClick();
       const interactFromMoveState = state;
+      const autoMovePlacementAfterClick = placement;
       const interactEntry = pet.state.getCurrent(0);
       const interactAnimation = interactEntry?.animation.name ?? "";
       const interactLoop = interactEntry?.loop ?? true;
+      advancePet(Math.min(0.25, interactEntry?.animation.duration ?? 0));
+      app.render();
+      const repeatTrackEntry = pet.state.getCurrent(0);
+      const repeatListener = repeatTrackEntry?.listener;
+      const repeatTimelineBefore = repeatTrackEntry?.trackTime ?? 0;
+      const repeatAnimationRevisionBefore = animationRevision;
+      const repeatTransitionRevisionBefore = transitionRevision.current;
+      for (let click = 0; click < 4; click++) handleBodyClick();
+      const repeatTrackEntryAfter = pet.state.getCurrent(0);
+      const repeatClickState = state;
+      const repeatClick = {
+        state: repeatClickState,
+        sameTrackEntry: repeatTrackEntryAfter === repeatTrackEntry,
+        sameCompletionListener: repeatTrackEntryAfter?.listener === repeatListener,
+        animationRevisionPreserved: animationRevision === repeatAnimationRevisionBefore,
+        timelinePreserved: (repeatTrackEntryAfter?.trackTime ?? 0) >= repeatTimelineBefore,
+        completionTransitionCount: 0,
+      };
       await verifyCurrentAnimationScale();
       const inactivityAfterClickMs = inactivityMs();
       const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;
       advancePet(duration + 0.01);
       app.render();
+      repeatClick.completionTransitionCount =
+        transitionRevision.current - repeatTransitionRevisionBefore;
 
       enterState("IDLE");
       advancePet(POSE_MIX_SECONDS);
@@ -1117,7 +1191,17 @@ async function boot(): Promise<DesktopDiagnostics> {
       const sitInteractionBounds = currentInteractionBounds();
       const sitCompletedState = state;
       await verifyCurrentAnimationScale();
-      enterState("IDLE");
+      handleBodyClick();
+      const sitWakeState = state;
+      const sitInactivityAfterClickMs = inactivityMs();
+      const sitPostWakeAutomaticEvent = selectAutomaticEvent(
+        state,
+        inactivityMs(),
+        0,
+        false,
+        () => 1,
+        behaviorConfig,
+      );
       const relaxTransitionBottoms = [pet.getBounds().bottom];
       for (let step = 0; step < 6; step++) {
         advancePet(POSE_MIX_SECONDS / 6);
@@ -1125,22 +1209,33 @@ async function boot(): Promise<DesktopDiagnostics> {
         relaxTransitionBottoms.push(pet.getBounds().bottom);
       }
       const relaxAfterSitBottom = pet.getBounds().bottom;
-      enterState("SIT");
-      advancePet(POSE_MIX_SECONDS);
-      dispatch("CLICK");
-      const interactFromSitState = state;
 
       enterState("SIT");
       dispatch("SLEEP_TIMEOUT");
-      advancePet(0);
+      advancePet(POSE_MIX_SECONDS);
+      app.render();
       const sleepState = state;
       const sleepEntry = pet.state.getCurrent(0);
       const sleepAnimation = sleepEntry?.animation.name ?? "";
       const sleepLoop = sleepEntry?.loop ?? false;
       const sleepInteractionBounds = currentInteractionBounds();
       await verifyCurrentAnimationScale();
-      dispatch("CLICK");
-      const interactFromSleepState = state;
+      const sleepWakeScaleBefore = pet.scale.y;
+      const sleepWakeAnchorBefore = { x: pet.position.x, y: pet.position.y };
+      handleBodyClick();
+      const sleepWakeState = state;
+      const sleepInactivityAfterClickMs = inactivityMs();
+      const sleepPostWakeAutomaticEvent = selectAutomaticEvent(
+        state,
+        inactivityMs(),
+        0,
+        false,
+        () => 1,
+        behaviorConfig,
+      );
+      const sleepWakeScalePreserved = pet.scale.y === sleepWakeScaleBefore;
+      const sleepWakeAnchorPreserved = Math.abs(pet.position.x - sleepWakeAnchorBefore.x) <= 0.01
+        && Math.abs(pet.position.y - sleepWakeAnchorBefore.y) <= 0.01;
 
       enterState("INTERACT");
       const interactDragEnd = await beginVerificationDrag();
@@ -1186,6 +1281,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialLoop: boolean | null = null;
       let specialDuration: number | null = null;
       let specialProtectedState: PetState | null = null;
+      let specialInactivityAfterClickMs: number | null = null;
       let specialDragAllowed: boolean | null = null;
       let specialCompletedState: PetState | null = null;
       let specialInteractionBounds: InteractionBounds | null = null;
@@ -1210,8 +1306,9 @@ async function boot(): Promise<DesktopDiagnostics> {
         dispatch("IDLE_TIMEOUT");
         dispatch("SIT_TIMEOUT");
         dispatch("SLEEP_TIMEOUT");
-        dispatch("CLICK");
+        handleBodyClick();
         specialProtectedState = state;
+        specialInactivityAfterClickMs = inactivityMs();
         const specialBounds = currentInteractionBounds();
         const specialPoint = {
           x: specialBounds.x + specialBounds.width / 2,
@@ -1255,6 +1352,8 @@ async function boot(): Promise<DesktopDiagnostics> {
         interactAnimation,
         interactLoop,
         inactivityAfterClickMs,
+        autoMovePlacementAfterClick,
+        repeatClick,
         sitState,
         sitAnimation,
         sitLoop,
@@ -1269,11 +1368,17 @@ async function boot(): Promise<DesktopDiagnostics> {
         relaxTransitionBottomMax: Math.max(...relaxTransitionBottoms),
         initialScaleY,
         sitScaleY,
-        interactFromSitState,
+        sitWakeState,
+        sitInactivityAfterClickMs,
+        sitPostWakeAutomaticEvent,
         sleepState,
         sleepAnimation,
         sleepLoop,
-        interactFromSleepState,
+        sleepWakeState,
+        sleepInactivityAfterClickMs,
+        sleepPostWakeAutomaticEvent,
+        sleepWakeScalePreserved,
+        sleepWakeAnchorPreserved,
         committedDrag: {
           interactStateDuring,
           interactAnimationDuring,
@@ -1298,6 +1403,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         specialLoop,
         specialDuration,
         specialProtectedState,
+        specialInactivityAfterClickMs,
         specialDragAllowed,
         specialCompletedState,
         specialWindowCycles: [...specialWindowCycles],
@@ -1320,6 +1426,27 @@ async function boot(): Promise<DesktopDiagnostics> {
       loop: pet.state.getCurrent(0)?.loop ?? false,
       bounds: currentInteractionBounds(),
     }),
+    startAutoMoveForVerification: (direction) => {
+      if (state !== "IDLE") throw new Error(`Expected IDLE, received ${state}`);
+      dispatch("IDLE_TIMEOUT", direction);
+      return {
+        state,
+        placement,
+        animation: pet.state.getCurrent(0)?.animation.name ?? "",
+        loop: pet.state.getCurrent(0)?.loop ?? false,
+        bounds: currentInteractionBounds(),
+      };
+    },
+    clickForVerification: () => {
+      handleBodyClick();
+      return {
+        state,
+        placement,
+        animation: pet.state.getCurrent(0)?.animation.name ?? "",
+        loop: pet.state.getCurrent(0)?.loop ?? false,
+        bounds: currentInteractionBounds(),
+      };
+    },
     completeInteractionForVerification: () => {
       if (state !== "INTERACT") throw new Error(`Expected INTERACT, received ${state}`);
       const duration = animations.find((animation) => animation.name === catalog.interact)?.duration ?? 0;

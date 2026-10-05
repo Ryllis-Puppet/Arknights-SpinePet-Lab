@@ -26,9 +26,9 @@ npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run s
 - `fetch`：先发现全部 metadata，再只下载所选皮肤/模型并生成含 animation capabilities 的 `manifest.json`；未指定时优先默认皮肤的基建模型。
 - `validate`：不访问网络，按 manifest 复核本地文件大小、SHA-256、atlas texture pages 与 Spine 版本。
 - `debug`：打开有边框调试播放器，可枚举并切换全部动画。
-- `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌宠窗口；角色外的透明区域默认鼠标穿透，只有当前姿态的角色主体 Interaction Bounds 会恢复点击。短空闲时在 `Relax` / `Move` 间克制切换，较长无操作进入 `Sit`，更长无操作进入循环 `Sleep`。点击可从 `Relax` / `Move` / `Sit` / `Sleep` 进入一次完整 `Interact`，完成后回到 `Relax`。只有当前皮肤/模型实际包含 `Special` 时才会低概率播放；播放期间忽略点击和自动行为。`run` 保留为同义入口。
+- `desktop`：只读取现有本地角色包，打开透明、无边框、置顶的桌宠窗口；角色外的透明区域默认鼠标穿透，只有当前姿态的角色主体 Interaction Bounds 会恢复点击。短空闲时在 `Relax` / `Move` 间克制切换，较长无操作进入 `Sit`，更长无操作进入循环 `Sleep`。有效左键点击按当前 Behavior 解析：`Relax` 进入一次 `Interact`；Auto Move 先永久放弃旧路线再进入 `Interact`；`Sit / Sleep` 只回到 `Relax`；`Interact / Special` 不被重播或打断。所有有效主体点击都会刷新 activity；缺少 Interact capability 时安全留在或回到 `Relax`。`run` 保留为同义入口。
 - `test:player`：使用本地阿米娅包启动隐藏 Electron/WebGL，逐帧渲染全部原始动画并检查 runtime/WebGL exception；截图写入 `.cache/amiya-debug-smoke.png`。
-- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、主体点击 Interact、拖拽阈值与三档尺寸下的真实窗口位移、当前模型的五种可用行为、可选 Special capability、Special 动态窗口与 10 次无漂移复位、completion、inactivity 重置及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
+- `test:desktop`：启动隐藏透明窗口，验证窗口配置、WebGL alpha、DOM/Canvas 透明、DPI 像素密度、Render/Window/Interaction Bounds 分离、透明区 mouse-ignore、state-aware Click Policy、重复 Interact 点击抑制、拖拽阈值与三档尺寸下的真实窗口位移、当前模型行为、可选 Special capability、Special 动态窗口与 10 次无漂移复位、completion、inactivity 重置及 content size 稳定；截图写入 `.cache/amiya-desktop-smoke.png`。
 
 人工验收时可只对当前进程启用缩短计时；不设置环境变量时始终使用自然默认值：
 
@@ -44,7 +44,7 @@ $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spinepet -- desktop "阿米娅(医�
 
 尺寸只在当前进程内生效，重启恢复 100%。为保持 Special 动态扩窗事务原子性，Special 播放期间拒绝尺寸与模型切换；Special 完成后立即恢复。
 
-角色主体支持左键拖放：轻点并在 `6 logical px` 阈值内松开仍触发 `Interact`，超过阈值后 Manual Drag 独占窗口位置并取消旧 Auto Move。Behavior 与 Placement 保持正交：`Interact / Sit / Sleep / Special` 在拖动中继续自己的动画和 completion，松手也不被 Drag 改成 Relax；只有 `Relax / Move` 允许 Drag presentation 根据平滑水平速度在 `Relax / Move` 间切换。Move 进入/退出阈值为 `70 / 35 logical px/s`，横向速度需大于纵向的 `1.25×`；反向速度达到 `110 logical px/s` 才翻转 facing，翻转不会重启 Move 时间轴，速度也不会改变 Spine playback timing。松开 Relax/Move 后停在新位置、进入 `Relax` 与 1.5s idle cooldown，不恢复旧 Auto Move。Special 的动态扩展窗口与其记录的 normal bounds 同步平移，completion 会在拖拽后的新位置收回为 `600×650`；若动画先结束，窗口恢复会等待当前手势完成。边界始终以角色 Interaction Bounds 为准，透明容器可以部分移出屏幕，因此角色能真正靠近 workArea 四边。最后位置按角色、皮肤和模型保存到 Electron 本地 userData；下次启动优先恢复，并按当前主显示器 `workArea` 自动夹回角色可见区域。第一版只处理主显示器。
+角色主体支持左键拖放：轻点并在 `6 logical px` 阈值内松开才形成 Click，并交给当前 Behavior 的 Click Policy；一旦达到阈值就只产生 Drag，绝不再产生 Click。超过阈值后 Manual Drag 独占窗口位置并取消旧 Auto Move。Behavior 与 Placement 保持正交：`Interact / Sit / Sleep / Special` 在拖动中继续自己的动画和 completion，松手也不被 Drag 改成 Relax；只有 `Relax / Move` 允许 Drag presentation 根据平滑水平速度在 `Relax / Move` 间切换。Move 进入/退出阈值为 `70 / 35 logical px/s`，横向速度需大于纵向的 `1.25×`；反向速度达到 `110 logical px/s` 才翻转 facing，翻转不会重启 Move 时间轴，速度也不会改变 Spine playback timing。松开 Relax/Move 后停在新位置、进入 `Relax` 与 1.5s idle cooldown，不恢复旧 Auto Move。Special 的动态扩展窗口与其记录的 normal bounds 同步平移，completion 会在拖拽后的新位置收回为 `600×650`；若动画先结束，窗口恢复会等待当前手势完成。边界始终以角色 Interaction Bounds 为准，透明容器可以部分移出屏幕，因此角色能真正靠近 workArea 四边。最后位置按角色、皮肤和模型保存到 Electron 本地 userData；下次启动优先恢复，并按当前主显示器 `workArea` 自动夹回角色可见区域。第一版只处理主显示器。
 
 `debug` 和 `desktop` 都只读取并验证现有本地角色包，不会重新下载资源；本地包不存在时请先执行一次 `fetch`。
 

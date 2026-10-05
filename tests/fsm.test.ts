@@ -29,12 +29,20 @@ describe("desktop-pet state machine", () => {
     expect(animationForState("SPECIAL", specialCatalog)).toBe("Special");
   });
 
+  it("keeps the safe base behaviors available when Interact is absent", () => {
+    const catalogWithoutInteract = mapAnimations(["Relax", "Move", "Sit", "Sleep"]);
+
+    expect(catalogWithoutInteract.interact).toBeUndefined();
+    expect(animationForState("IDLE", catalogWithoutInteract)).toBe("Relax");
+    expect(() => animationForState("INTERACT", catalogWithoutInteract)).toThrow(/unavailable/);
+  });
+
   it("uses the same behavior core when switching skin/model animation inventories", () => {
     const defaultSkin = mapAnimations(["Default", "Relax", "Move", "Interact", "Sit", "Sleep"]);
     const specialSkin = mapAnimations(["Default", "Relax", "Move", "Interact", "Sit", "Sleep", "Special"]);
     for (const selected of [defaultSkin, specialSkin]) {
       expect(animationForState("IDLE", selected)).toBe("Relax");
-      expect(transitionPetState("IDLE", "CLICK")).toBe("INTERACT");
+      expect(transitionPetState("IDLE", "INTERACT_REQUESTED")).toBe("INTERACT");
       expect(transitionPetState("INTERACT", "INTERACT_COMPLETE")).toBe("IDLE");
     }
     expect(defaultSkin.special).toBeUndefined();
@@ -61,25 +69,27 @@ describe("desktop-pet state machine", () => {
     expect(transitionPetState("SPECIAL", "SPECIAL_COMPLETE")).toBe("IDLE");
   });
 
-  it("lets clicks wake SIT or SLEEP through INTERACT while preserving interaction priority", () => {
-    expect(transitionPetState("SIT", "CLICK")).toBe("INTERACT");
-    expect(transitionPetState("SLEEP", "CLICK")).toBe("INTERACT");
+  it("wakes SIT or SLEEP directly to IDLE while preserving interaction priority", () => {
+    expect(transitionPetState("SIT", "RELAX_REQUESTED")).toBe("IDLE");
+    expect(transitionPetState("SLEEP", "RELAX_REQUESTED")).toBe("IDLE");
     expect(transitionPetState("INTERACT", "IDLE_TIMEOUT")).toBe("INTERACT");
     expect(transitionPetState("INTERACT", "SIT_TIMEOUT")).toBe("INTERACT");
     expect(transitionPetState("INTERACT", "SLEEP_TIMEOUT")).toBe("INTERACT");
-    expect(transitionPetState("INTERACT", "CLICK")).toBe("INTERACT");
+    expect(transitionPetState("INTERACT", "INTERACT_REQUESTED")).toBe("INTERACT");
     expect(transitionPetState("INTERACT", "INTERACT_COMPLETE")).toBe("IDLE");
   });
 
-  it("keeps clicks from interrupting SPECIAL so its model track completes cleanly", () => {
-    expect(transitionPetState("SPECIAL", "CLICK")).toBe("SPECIAL");
+  it("keeps interaction requests from interrupting SPECIAL so its model track completes cleanly", () => {
+    expect(transitionPetState("SPECIAL", "INTERACT_REQUESTED")).toBe("SPECIAL");
+    expect(transitionPetState("SPECIAL", "RELAX_REQUESTED")).toBe("SPECIAL");
   });
 
   it("preserves the original IDLE, MOVE and INTERACT loop", () => {
     expect(transitionPetState("IDLE", "IDLE_TIMEOUT")).toBe("MOVE");
     expect(transitionPetState("MOVE", "MOVE_FINISHED")).toBe("IDLE");
-    expect(transitionPetState("IDLE", "CLICK")).toBe("INTERACT");
-    expect(transitionPetState("MOVE", "CLICK")).toBe("INTERACT");
+    expect(transitionPetState("IDLE", "INTERACT_REQUESTED")).toBe("INTERACT");
+    expect(transitionPetState("MOVE", "INTERACT_REQUESTED")).toBe("INTERACT");
+    expect(transitionPetState("MOVE", "RELAX_REQUESTED")).toBe("IDLE");
     expect(transitionPetState("INTERACT", "INTERACT_COMPLETE")).toBe("IDLE");
   });
 

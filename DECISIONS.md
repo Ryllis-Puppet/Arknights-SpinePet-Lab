@@ -44,7 +44,7 @@ BrowserWindow 创建后立即进入 `setIgnoreMouseEvents(true, { forward: true 
 
 阿米娅(医疗)默认基建模型的六个原始条目为 `Default / Interact / Move / Relax / Sit / Sleep`，没有 `Special`。其中 `Default` duration 为 `0.000s`，是资源的默认姿态条目，不是桌宠行为，也绝不作为 `Special` fallback；因此当前模型的调度器完全禁用 `SPECIAL`，不播放替代动画。
 
-实际姿态数据表明 `Sit` 起止姿态不同，采用单次播放并在完成后保持末帧，等待更长 inactivity 后进入 `SLEEP`；`Sleep` 起止姿态一致，采用循环播放。`Interact` 与 `Sit` 使用 Spine completion，不用 `setTimeout` 猜动画长度。若所选模型支持 `Special`，它也使用 completion 回到 `IDLE`，且播放期间不被自动行为或点击抢断。点击 `Sit` 或 `Sleep` 会重置 inactivity 并进入 `INTERACT`。
+实际姿态数据表明 `Sit` 起止姿态不同，采用单次播放并在完成后保持末帧，等待更长 inactivity 后进入 `SLEEP`；`Sleep` 起止姿态一致，采用循环播放。`Interact` 与 `Sit` 使用 Spine completion，不用 `setTimeout` 猜动画长度。若所选模型支持 `Special`，它也使用 completion 回到 `IDLE`，且播放期间不被自动行为或点击抢断。Interaction v1.1 起，点击 `Sit` 或 `Sleep` 会重置 inactivity 并直接回到 `IDLE(Relax)`，不会先播放 Interact。
 
 正式计时与人工验收用缩短计时都集中定义在行为配置中；只有显式设置当前进程环境变量 `SPINEPET_DEBUG_TIMING=1` 才启用缩短值，产品默认保持自然计时。
 
@@ -131,3 +131,11 @@ Windows 上的透明桌面窗口在隐藏状态设置 `alwaysOnTop` 后，`show(
 Manual Drag 获得位置所有权时必须同步终止 Auto Move，旧 path/timer 此后不得继续写 BrowserWindow position，Drag end 也不得恢复旧路径。位置 IPC 使用 latest-wins 单航班协议：一个 update 在途、一个可覆盖的 pending 最新点；end 清除 pending、等待在途请求完成，再用 mouseup 最终 screen point 计算并提交绝对终点。该协议禁止历史 mousemove 队列追赶，同时保证最终位置不会被迟到 update 覆盖。
 
 Windows 透明 BrowserWindow 的可见层级只在显示后确认：构造参数继续声明 `alwaysOnTop: true`，所有正式桌宠路径必须按 `show() → setAlwaysOnTop(true)` 执行。隐藏窗口阶段的 `isAlwaysOnTop()` 不是有效的可见性判据。以上规则已通过 18 files / 140 tests、strict TypeScript、production build、Electron/WebGL acceptance 与 150% DPI，并在人工验收后冻结；后续功能必须另立阶段。
+
+## Interaction v1.1 的 State-aware Click Policy
+
+Click 不是 Behavior state。纯 `Click Policy Resolver` 只读取当前 Behavior、Placement 与实际 Interact capability，输出行为请求；真正状态变化继续通过统一 FSM event、`enterState` 与 transition revision。有效主体 Click 默认刷新 `lastActivityAt`，包括 Interact/Special 中行为上被忽略的点击；透明区域和右键菜单不进入该策略。
+
+最终矩阵为：Relax→Interact（缺少 capability 时保持 Relax）；Auto Move→先停止 main-process position writer、作废旧 timer/path，再 Interact，缺少 capability 时回 Relax；Interact→保持同一 TrackEntry、timeline 与 completion listener；Sit/Sleep→直接 Relax；Special→保持原动画直至 completion。Sit 退出继续复用现有逐帧 pose ground lock，Sleep 不增加专用 geometry offset。
+
+Click 只在左键手势未越过 `6 logical px` 且 mouseup 后形成；达到阈值后只执行 Drag。因而 Sit/Sleep/Special/Interact 的 Drag 均保持既有 committed behavior，Special Drag 与动态窗口事务不变。

@@ -119,3 +119,12 @@
 - Windows 生命周期规则固定为：BrowserWindow 创建时保留 `alwaysOnTop: true`，正式显示路径执行 `show()` 后立即再次 `setAlwaysOnTop(true)`。隐藏窗口的 `isAlwaysOnTop()` 不作为可见层级验收依据。
 - 冻结基线完整验证为 18 test files / 140 tests，并通过 strict TypeScript、production build、Electron/WebGL acceptance 与 Windows 150% DPI。后续阶段不得在本冻结中顺带加入新的点击、悬停、长按、Scheduler、桌面感知或窗口能力，也不得借机大改 renderer/FSM。
 
+## Interaction v1.1 — State-aware Click Policy
+
+- 新增纯 `click-policy.ts`，Click 仍不是 Behavior。Relax/Auto Move 在 capability 可用时进入 Interact；Auto Move 总会先停止位置 writer 并放弃旧路线；Interact/Special 点击不重播、不打断；Sit/Sleep 点击只回 Relax。
+- 有效主体 Click 统一刷新 activity timestamp，包括被 committed behavior 拒绝的 Interact/Special 点击。Sit/Sleep Wake 因此从新的 inactivity 起点重新调度，不会沿用旧 idle 时间立即再次 Sit/Sleep；透明区域和右键规则未改。
+- Sit→Relax 继续使用现有 mix 期间逐帧 ground lock，真实 Electron smoke 的 ground bottom 全程保持在 626 logical px；Sleep→Relax 没有新增角色或 Sleep 专用 offset，并保持 scale/local anchor。
+- Interact capability 现在按当前 skeleton 可选；缺少时 Relax 保持 Relax，Auto Move 停止并回 Relax，不存在角色名分支。所有实际 Behavior 变化仍走统一 transition revision，旧 Move timer/completion 无法恢复旧路径。
+- 普通测试新增 Click Policy、无 Interact capability 与四种 committed behavior 的 click/drag discrimination 覆盖；真实 desktop acceptance 新增 Auto Move ownership、repeat click TrackEntry/listener/timeline、activity reset、Sit ground 与 Sleep wake 断言。
+- 完整验证为 19 test files / 156 tests，并通过 strict TypeScript、production build、2 项 runtime acceptance、阿米娅 Player/默认 desktop/Special desktop、塑心非阿米娅 desktop 与通用 session-switch sequence；150% DPI 与 75% / 100% / 125% 三档 ground geometry 均通过。
+

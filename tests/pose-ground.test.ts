@@ -18,17 +18,20 @@ it("derives Sit correction from Relax and Sit bounds at production scale", () =>
   expect(correction.poseOffsetY).toBeCloseTo(-54.2, 9);
 });
 
-it("keeps the rendered Sit pose on the Relax ground line", () => {
-  const relaxBounds = { y: -426.186, height: 427.745 };
-  const sitBounds = { y: -288.05, height: 407.83 };
-  const correction = calculateSitGroundCorrection(relaxBounds, sitBounds);
-  const groundY = 496;
-  const modelY = groundY - correction.relaxBottom * correction.effectiveScale;
-  const correctedSitBottom =
-    modelY + correction.poseOffsetY + correction.sitBottom * correction.effectiveScale;
+it.each([0.75, 1, 1.25] as const)(
+  "keeps the rendered Sit pose on the Relax ground line at %s userScale",
+  (userScale) => {
+    const relaxBounds = { y: -426.186, height: 427.745 };
+    const sitBounds = { y: -288.05, height: 407.83 };
+    const correction = calculateSitGroundCorrection(relaxBounds, sitBounds, userScale);
+    const groundY = 496;
+    const modelY = groundY - correction.relaxBottom * correction.effectiveScale;
+    const correctedSitBottom =
+      modelY + correction.poseOffsetY + correction.sitBottom * correction.effectiveScale;
 
-  expect(correctedSitBottom).toBeCloseTo(groundY, 9);
-});
+    expect(correctedSitBottom).toBeCloseTo(groundY, 9);
+  },
+);
 
 it("scales Sit correction linearly with userScale", () => {
   const normal = calculateSitGroundCorrection(

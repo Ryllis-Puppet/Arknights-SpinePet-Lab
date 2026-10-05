@@ -287,6 +287,15 @@ interface DesktopBehaviorVerification {
   interactAnimation: string;
   interactLoop: boolean;
   inactivityAfterClickMs: number;
+  autoMovePlacementAfterClick: string;
+  repeatClick: {
+    state: string;
+    sameTrackEntry: boolean;
+    sameCompletionListener: boolean;
+    animationRevisionPreserved: boolean;
+    timelinePreserved: boolean;
+    completionTransitionCount: number;
+  };
   sitState: string;
   sitAnimation: string;
   sitLoop: boolean;
@@ -301,11 +310,17 @@ interface DesktopBehaviorVerification {
   relaxTransitionBottomMax: number;
   initialScaleY: number;
   sitScaleY: number;
-  interactFromSitState: string;
+  sitWakeState: string;
+  sitInactivityAfterClickMs: number;
+  sitPostWakeAutomaticEvent: string | null;
   sleepState: string;
   sleepAnimation: string;
   sleepLoop: boolean;
-  interactFromSleepState: string;
+  sleepWakeState: string;
+  sleepInactivityAfterClickMs: number;
+  sleepPostWakeAutomaticEvent: string | null;
+  sleepWakeScalePreserved: boolean;
+  sleepWakeAnchorPreserved: boolean;
   committedDrag: {
     interactStateDuring: string;
     interactAnimationDuring: string;
@@ -330,6 +345,7 @@ interface DesktopBehaviorVerification {
   specialLoop: boolean | null;
   specialDuration: number | null;
   specialProtectedState: string | null;
+  specialInactivityAfterClickMs: number | null;
   specialDragAllowed: boolean | null;
   specialCompletedState: string | null;
   specialWindowCycles: Array<{
@@ -380,6 +396,10 @@ interface InteractionSnapshot {
   animation: string;
   loop: boolean;
   bounds: InteractionBounds;
+}
+
+interface BehaviorPlacementSnapshot extends InteractionSnapshot {
+  placement: string;
 }
 
 interface DesktopDragVerification {
@@ -1704,6 +1724,8 @@ async function openDesktopPreview(
       && behavior.specialDuration !== null
       && behavior.specialDuration > 0
       && behavior.specialProtectedState === "SPECIAL"
+      && behavior.specialInactivityAfterClickMs !== null
+      && behavior.specialInactivityAfterClickMs <= 100
       && behavior.specialDragAllowed === true
       && behavior.specialCompletedState === "IDLE"
       && specialWindowVerificationPassed
@@ -1715,6 +1737,7 @@ async function openDesktopPreview(
       && behavior.specialLoop === null
       && behavior.specialDuration === null
       && behavior.specialProtectedState === null
+      && behavior.specialInactivityAfterClickMs === null
       && behavior.specialDragAllowed === null
       && behavior.specialCompletedState === null;
   const groundTolerance = 1.5;
@@ -1771,16 +1794,29 @@ async function openDesktopPreview(
     || behavior.interactAnimation !== "Interact"
     || behavior.interactLoop
     || behavior.inactivityAfterClickMs > 100
+    || behavior.autoMovePlacementAfterClick !== "STATIONARY"
+    || behavior.repeatClick.state !== "INTERACT"
+    || !behavior.repeatClick.sameTrackEntry
+    || !behavior.repeatClick.sameCompletionListener
+    || !behavior.repeatClick.animationRevisionPreserved
+    || !behavior.repeatClick.timelinePreserved
+    || behavior.repeatClick.completionTransitionCount !== 1
     || behavior.sitState !== "SIT"
     || behavior.sitAnimation !== "Sit"
     || behavior.sitLoop
     || behavior.sitCompletedState !== "SIT"
     || !sitGroundVerificationPassed
-    || behavior.interactFromSitState !== "INTERACT"
+    || behavior.sitWakeState !== "IDLE"
+    || behavior.sitInactivityAfterClickMs > 100
+    || behavior.sitPostWakeAutomaticEvent !== "IDLE_TIMEOUT"
     || behavior.sleepState !== "SLEEP"
     || behavior.sleepAnimation !== "Sleep"
     || !behavior.sleepLoop
-    || behavior.interactFromSleepState !== "INTERACT"
+    || behavior.sleepWakeState !== "IDLE"
+    || behavior.sleepInactivityAfterClickMs > 100
+    || behavior.sleepPostWakeAutomaticEvent !== "IDLE_TIMEOUT"
+    || !behavior.sleepWakeScalePreserved
+    || !behavior.sleepWakeAnchorPreserved
     || !committedDragVerificationPassed
     || !specialVerificationPassed
     || !sharedAnimationScaleVerificationPassed
@@ -1789,6 +1825,50 @@ async function openDesktopPreview(
     || behavior.completedAnimation !== "Relax"
     || behavior.runtimeErrors.length) {
     throw new Error(`desktop behavior verification failed: ${JSON.stringify(behavior)}`);
+  }
+
+  const autoMoveStartBounds = win.getContentBounds();
+  const autoMoveDirection: MoveDirection =
+    autoMoveStartBounds.x + autoMoveStartBounds.width / 2
+      < verifiedWorkArea.x + verifiedWorkArea.width / 2 ? 1 : -1;
+  const autoMoveStart = await win.webContents.executeJavaScript(
+    `window.spineDesktop.startAutoMoveForVerification(${autoMoveDirection})`,
+    true,
+  ) as BehaviorPlacementSnapshot;
+  await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  const autoMoveMovingBounds = win.getContentBounds();
+  const autoMoveClick = await win.webContents.executeJavaScript(
+    "window.spineDesktop.clickForVerification()",
+    true,
+  ) as BehaviorPlacementSnapshot;
+  await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  const autoMoveStoppedBounds = win.getContentBounds();
+  await new Promise<void>((resolve) => setTimeout(resolve, 300));
+  const autoMoveStableBounds = win.getContentBounds();
+  const autoMoveCompletion = await win.webContents.executeJavaScript(
+    "window.spineDesktop.completeInteractionForVerification()",
+    true,
+  ) as InteractionSnapshot;
+  await new Promise<void>((resolve) => setTimeout(resolve, 300));
+  const autoMovePostCompletionBounds = win.getContentBounds();
+  if (autoMoveStart.state !== "MOVE"
+    || autoMoveStart.placement !== "AUTO_MOVING"
+    || autoMoveMovingBounds.x === autoMoveStartBounds.x
+    || autoMoveClick.state !== "INTERACT"
+    || autoMoveClick.placement !== "STATIONARY"
+    || !sameBounds(autoMoveStoppedBounds, autoMoveStableBounds, 1)
+    || autoMoveCompletion.state !== "IDLE"
+    || !sameBounds(autoMoveStableBounds, autoMovePostCompletionBounds, 1)) {
+    throw new Error(`Auto Move click ownership verification failed: ${JSON.stringify({
+      autoMoveStart,
+      autoMoveClick,
+      autoMoveCompletion,
+      autoMoveStartBounds,
+      autoMoveMovingBounds,
+      autoMoveStoppedBounds,
+      autoMoveStableBounds,
+      autoMovePostCompletionBounds,
+    })}`);
   }
 
   for (const dragScale of [0.75, 1.25, 1] as const) {
@@ -1946,14 +2026,14 @@ async function openDesktopPreview(
   await mkdir(outputDir, { recursive: true });
   const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
   await writeFile(screenshotPath, image.toPNG());
-  console.log(`[verify-desktop] IDLE -> MOVE -> INTERACT / IDLE -> SIT -> SLEEP / click wake-up`);
+  console.log(`[verify-desktop] Relax click -> Interact / Auto Move click cancellation / Sit+Sleep click -> Relax`);
   console.log(`[verify-desktop] Sit ground correction ${diagnostics.sitPoseOffsetY.toFixed(3)}px; endpoints ${behavior.relaxBeforeSitBottom.toFixed(3)} -> ${behavior.sitStartBottom.toFixed(3)} -> ${behavior.sitEndBottom.toFixed(3)} -> ${behavior.relaxAfterSitBottom.toFixed(3)}`);
   console.log(`[verify-desktop] ground transition ranges: Relax->Sit ${behavior.sitTransitionBottomMin.toFixed(3)}..${behavior.sitTransitionBottomMax.toFixed(3)}; Sit->Relax ${behavior.relaxTransitionBottomMin.toFixed(3)}..${behavior.relaxTransitionBottomMax.toFixed(3)}`);
   console.log(`[verify-desktop] mouse passthrough outside -> capture inside -> Interact -> Relax -> passthrough outside`);
   console.log("[verify-desktop] smooth menu scale 100% -> 125% -> 75% -> 100%; fixed canvas and state/animation preserved");
   console.log("[verify-desktop] userScale 75% -> 125% -> 100%; anchor/state/DPI/interaction bounds stable");
   console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
-  console.log("[verify-desktop] Interact completion keeps Drag placement / Sit+Sleep remain committed through Drag");
+  console.log("[verify-desktop] repeated Interact clicks preserve timeline/listener; committed Drag preserves Interact/Sit/Sleep");
   if (behavior.specialWindowCycles.length) {
     const specialWindow = behavior.specialWindowCycles[0]!;
     console.log(`[verify-desktop] Special window ${specialWindow.normalContentBounds.width}x${specialWindow.normalContentBounds.height} -> ${specialWindow.expandedContentBounds.width}x${specialWindow.expandedContentBounds.height} -> ${specialWindow.restoredContentBounds.width}x${specialWindow.restoredContentBounds.height}; drag +20px; 10 cycles stable`);

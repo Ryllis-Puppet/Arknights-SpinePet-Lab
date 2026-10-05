@@ -5,7 +5,8 @@ export type PetState = "IDLE" | "MOVE" | "INTERACT" | "SIT" | "SLEEP" | "SPECIAL
 export type PetEvent =
   | "IDLE_TIMEOUT"
   | "MOVE_FINISHED"
-  | "CLICK"
+  | "INTERACT_REQUESTED"
+  | "RELAX_REQUESTED"
   | "INTERACT_COMPLETE"
   | "SIT_TIMEOUT"
   | "SIT_COMPLETE"
@@ -41,7 +42,7 @@ export class TransitionRevision {
 export interface AnimationCatalog {
   idle: string;
   move: string;
-  interact: string;
+  interact?: string;
   sit: string;
   sleep: string;
   special?: string;
@@ -91,10 +92,17 @@ export function mapAnimations(names: string[]): AnimationCatalog {
   const sit = availableAnimation(capabilities.sit);
   const sleep = availableAnimation(capabilities.sleep);
   const special = availableAnimation(capabilities.special);
-  if (!idle || !move || !interact || !sit || !sleep) {
-    throw new Error(`Desktop behavior requires idle, move, interact, sit and sleep animations; found: ${names.join(", ")}`);
+  if (!idle || !move || !sit || !sleep) {
+    throw new Error(`Desktop behavior requires idle, move, sit and sleep animations; found: ${names.join(", ")}`);
   }
-  return { idle, move, interact, sit, sleep, ...(special ? { special } : {}) };
+  return {
+    idle,
+    move,
+    sit,
+    sleep,
+    ...(interact ? { interact } : {}),
+    ...(special ? { special } : {}),
+  };
 }
 
 function availableAnimation(capability: {
@@ -120,7 +128,13 @@ export function animationForState(state: PetState, catalog: AnimationCatalog): s
 }
 
 export function transitionPetState(state: PetState, event: PetEvent): PetState {
-  if (event === "CLICK" && ["IDLE", "MOVE", "SIT", "SLEEP"].includes(state)) return "INTERACT";
+  if (event === "INTERACT_REQUESTED" && (state === "IDLE" || state === "MOVE")) {
+    return "INTERACT";
+  }
+  if (event === "RELAX_REQUESTED"
+    && (state === "MOVE" || state === "SIT" || state === "SLEEP")) {
+    return "IDLE";
+  }
   if (state === "IDLE" && event === "IDLE_TIMEOUT") return "MOVE";
   if (state === "IDLE" && event === "SIT_TIMEOUT") return "SIT";
   if ((state === "IDLE" || state === "SIT") && event === "SLEEP_TIMEOUT") return "SLEEP";

@@ -8,6 +8,8 @@ import {
   type DesktopDragLifecycleAdapter,
 } from "../src/main/desktop-drag.js";
 import { normalWindowGeometry, SUPPORTED_USER_SCALES } from "../src/main/scale-model.js";
+import { resolveClickPolicy, type ClickAction } from "../src/main/click-policy.js";
+import type { PetState } from "../src/main/fsm.js";
 
 describe("desktop drag gesture", () => {
   it("keeps an ordinary left click below the drag threshold", () => {
@@ -166,6 +168,42 @@ describe("desktop drag lifecycle cancellation", () => {
   }
 
   const interactionBounds = { x: 200, y: 300, width: 100, height: 200 };
+
+  it.each([
+    ["SIT", "WAKE_TO_RELAX"],
+    ["SLEEP", "WAKE_TO_RELAX"],
+    ["SPECIAL", "IGNORE"],
+    ["INTERACT", "IGNORE"],
+  ] as const)(
+    "%s resolves a below-threshold gesture once but never resolves a threshold-crossing drag",
+    async (behavior, expectedAction) => {
+      const actions: ClickAction[] = [];
+      const { lifecycle } = createHarness({
+        click: () => actions.push(resolveClickPolicy({
+          behavior: behavior as PetState,
+          placement: "STATIONARY",
+          capabilities: { interact: true },
+        }).action),
+      });
+
+      lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+      lifecycle.move(
+        { x: 230 + DESKTOP_DRAG_THRESHOLD - 1, y: 350 },
+        { x: 630 + DESKTOP_DRAG_THRESHOLD - 1, y: 550 },
+      );
+      await lifecycle.release({ x: 630 + DESKTOP_DRAG_THRESHOLD - 1, y: 550 });
+      expect(actions).toEqual([expectedAction]);
+
+      lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+      lifecycle.move(
+        { x: 230 + DESKTOP_DRAG_THRESHOLD, y: 350 },
+        { x: 630 + DESKTOP_DRAG_THRESHOLD, y: 550 },
+      );
+      await lifecycle.settled;
+      await lifecycle.release({ x: 650, y: 550 });
+      expect(actions).toEqual([expectedAction]);
+    },
+  );
 
   it.each(["mouseleave", "blur", "visibilitychange", "teardown", "lost-mouseup"] as const)(
     "atomically cancels a pressed or active gesture on %s",
