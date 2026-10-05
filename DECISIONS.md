@@ -119,3 +119,5 @@ Drag velocity 使用基于真实 `dx / dy / dt` 的 EMA，时间常数 75ms。Mo
 越过既有 6 logical px 手势阈值后，main process 立即停止 Auto Move，Manual Drag 成为 BrowserWindow position 的唯一 writer。旧 Auto Move timer/path 被取消且 drag end 不恢复；Relax/Move 统一落到 Relax 并进入 1.5s cooldown。Committed behavior 的 completion 和 timer 与 placement 独立：Interact 可以在 Drag 中完成为 Relax但不会结束手势，Sit 可以按正常 inactivity 进入 Sleep，Sit/Sleep 松手保持当前 Behavior，Special 沿用既有 wait-for-drag restore transaction。
 
 Dragging 时 renderer 不发送 context-menu 请求，并拒绝 userScale 与 model/session switch；原生菜单打开期间由平台菜单捕获输入，因此不会并存新 drag。此阶段不增加 wake/stand/click 特例、动画资源、角色分支、手势或 Scheduler 规则。
+
+Manual Drag 的 renderer→main position update 使用 latest-wins coalescing，而不是为每个 mousemove 创建并发 IPC。任意时刻只允许一个 update invoke 在途；新 screen point 覆盖单个 pending point，当前 invoke 完成后直接提交最新坐标。drag end 丢弃中间 pending point，等待在途 update 后由 end request 按最终 cursor 重算绝对 content bounds。该策略不丢最终位置，也不改变基于初始 cursor/content bounds 的 DPI-safe 几何，只消除 BrowserWindow 更新稍慢时累积历史坐标造成的追赶延迟。

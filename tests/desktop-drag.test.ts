@@ -244,4 +244,33 @@ describe("desktop drag lifecycle cancellation", () => {
       "resume:drag-end",
     ]);
   });
+
+  it("coalesces pointer updates while a window move is still in flight", async () => {
+    let releaseFirstUpdate!: () => void;
+    const firstUpdate = new Promise<void>((resolve) => {
+      releaseFirstUpdate = resolve;
+    });
+    const updatePoints: Array<{ x: number; y: number }> = [];
+    const { lifecycle } = createHarness({
+      update: async (point) => {
+        updatePoints.push({ ...point });
+        if (updatePoints.length === 1) await firstUpdate;
+      },
+    });
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    lifecycle.move({ x: 240, y: 350 }, { x: 640, y: 550 });
+    await lifecycle.settled;
+
+    lifecycle.move({ x: 250, y: 350 }, { x: 650, y: 550 });
+    lifecycle.move({ x: 260, y: 350 }, { x: 660, y: 550 });
+    lifecycle.move({ x: 270, y: 350 }, { x: 670, y: 550 });
+
+    expect(updatePoints).toEqual([{ x: 650, y: 550 }]);
+    releaseFirstUpdate();
+    await lifecycle.settled;
+    expect(updatePoints).toEqual([
+      { x: 650, y: 550 },
+      { x: 670, y: 550 },
+    ]);
+  });
 });

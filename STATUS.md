@@ -105,4 +105,5 @@
 - Interact、Sit、Sleep、Special 都是 committed behavior：Drag 不暂停、不重播、不覆盖 animation。Interact completion 可在 Dragging 中独立回到 Relax 而不结束 placement；Sit/Sleep 松手后保持原状态；Special 继续使用既有 completion/restore sequencing。
 - Dragging 中忽略右键菜单，并拒绝 scale/model mutation；原 click/drag threshold、mouse passthrough、三档 scale、150% DPI、Sit ground correction、position persistence、session rebuild 与 Special 动态窗口规则保持不变。没有角色专用 production 逻辑。
 - 完整 `npm run verify` 已通过：18 files / 138 tests（本轮新增 20 tests）、strict TypeScript、production build、2 项 runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop、塑心非阿米娅 desktop 与通用 session-switch sequence 全部成功；Electron smoke 额外验证 Interact completion 不取消 Drag、Sit/Sleep drag end 保持 committed behavior。
+- Drag pointer update 改为 latest-wins coalescing：最多一个 main-process window update 在途，期间的 mousemove 只保留最新 screen point，完成后直接追到最新位置，不再把所有过时坐标排成 IPC 队列。drag end 会丢弃中间 pending point、等待当前 update 收束，再以最终 cursor position 提交，避免迟到更新覆盖终点。普通回归增加 1 项并发时序测试，当前为 18 files / 139 tests。
 

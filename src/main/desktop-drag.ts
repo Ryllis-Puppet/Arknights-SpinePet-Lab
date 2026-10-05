@@ -110,6 +110,8 @@ export class DesktopDragLifecycle {
   #dragging = false;
   #paused = false;
   #latestScreenPoint: Point | undefined;
+  #pendingUpdatePoint: Point | undefined;
+  #updatePump: Promise<void> | undefined;
   #settled: Promise<void> = Promise.resolve();
 
   constructor(private readonly adapter: DesktopDragLifecycleAdapter) {}
@@ -167,7 +169,7 @@ export class DesktopDragLifecycle {
     if (result === "DRAG_START") {
       this.#settled = this.#startPreparedDrag(screenPoint).then(() => undefined);
     } else if (result === "DRAG_MOVE" && this.#dragging) {
-      this.#settled = this.#updateDrag(screenPoint);
+      this.#settled = this.#queueDragUpdate(screenPoint);
     }
     return result;
   }
@@ -194,6 +196,9 @@ export class DesktopDragLifecycle {
 
       if (result === "DRAG_END") {
         await this.#startPreparedDrag(screenPoint);
+        if (generation !== this.#generation || !this.#dragging) return;
+        this.#pendingUpdatePoint = undefined;
+        await this.#updatePump;
         if (generation !== this.#generation || !this.#dragging) return;
         try {
           await this.adapter.end(screenPoint);
@@ -245,7 +250,7 @@ export class DesktopDragLifecycle {
         this.#dragging = true;
         const latest = this.#latestScreenPoint;
         if (latest && (latest.x !== point.x || latest.y !== point.y)) {
-          await this.#updateDrag(latest);
+          await this.#queueDragUpdate(latest);
         }
         return snapshot;
       } catch (error) {
@@ -271,6 +276,24 @@ export class DesktopDragLifecycle {
     }
   }
 
+  #queueDragUpdate(point: Point): Promise<void> {
+    this.#pendingUpdatePoint = { ...point };
+    if (this.#updatePump) return this.#updatePump;
+    const generation = this.#generation;
+    const pump = (async () => {
+      while (generation === this.#generation && this.#dragging && this.#pendingUpdatePoint) {
+        const nextPoint = this.#pendingUpdatePoint;
+        this.#pendingUpdatePoint = undefined;
+        await this.#updateDrag(nextPoint);
+      }
+    })();
+    const tracked = pump.finally(() => {
+      if (this.#updatePump === tracked) this.#updatePump = undefined;
+    });
+    this.#updatePump = tracked;
+    return tracked;
+  }
+
   #finishWithoutResume(): void {
     ++this.#generation;
     this.#resetLocal();
@@ -291,6 +314,8 @@ export class DesktopDragLifecycle {
     this.#start = undefined;
     this.#dragging = false;
     this.#latestScreenPoint = undefined;
+    this.#pendingUpdatePoint = undefined;
+    this.#updatePump = undefined;
   }
 }
 
