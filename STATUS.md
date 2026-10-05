@@ -85,3 +85,15 @@
 - Interaction Bounds 仍复用 Relax 主体区域，外围特效保持鼠标穿透；workArea clamp 仍只约束角色主体。`productionScale`、committed `userScale`、DPR、Special overflow 与单 session 规则均未改变。
 - 新增 2 个普通回归，当前为 17 files / 118 tests；真实阿米娅「寰宇独奏」smoke 在 Special 中完成 20 logical px drag，验证状态仍为 Special、结束后新位置 normal restore，以及后续 9 次 Special 循环无尺寸/位置漂移。
 
+## Stage Freeze — 通用角色 / 皮肤切换 + DesktopSession rebuild + Special 可拖拽
+
+- 本阶段已完成人工验收并正式冻结；稳定代码基线为 `5f24622`。阿米娅(医疗)、塑心、缄默德克萨斯及其已验收皮肤均走同一通用模型发现、校验与 session rebuild 路径，不存在角色专用 runtime 分支。
+- 角色/皮肤切换固定为 `prepare → validate → dispose old DesktopSession → boot new DesktopSession`。prepare 失败时旧 session 继续存活；新 session boot 失败时用已校验的旧 package 回滚。禁止 renderer hot swap，并始终保持 single-session invariant。
+- `ModelIdentity = characterId + skinId + modelId`；Position Store 使用 schema v2 按模型隔离位置并兼容 v1 无损迁移。`productionScale=0.5`，用户档位固定为 75% / 100% / 125%，committed scale 由 main process 单一持有并跨 session rebuild 保留，不做角色尺寸归一化。
+- capability 每次从当前 skeleton 重新推导；`Default` 不是桌宠行为，`Special` 是可选能力。切换后 capabilities、Render / Interaction / Special bounds、Sit correction 和 movement geometry 全部从新模型重新计算。
+- Special 与拖拽采用正交状态：`Behavior=SPECIAL`、`Placement=DRAGGING`、`Window=SPECIAL_EXPANDED`、`Session=RUNNING` 可以同时成立。Special 不再表示桌宠整体不可操作，但 Special 期间仍禁止角色/皮肤 session 切换。
+- 冻结后的手势规则：Special 内短左键点击不触发 Interact、不打断也不新建 Special；越过 `6 logical px` 才进入拖拽。拖拽期间 Special 时间轴连续播放，不暂停、不重播、不切换行为状态，动态扩展窗口随鼠标移动。
+- 若拖拽先结束，位置保持且 Special 继续，completion 在新位置恢复 normal window；若 Special 先完成，则等待当前 drag end/cancel 后再在新位置恢复。normal origin 被持久化，禁止回弹、重播、累积漂移；既有 cancel、transition revision 与 stale callback guard 保持有效。
+- 本冻结阶段保留所有既有交互：Relax/Move/Interact/Sit/Sleep、右键菜单、三档缩放、透明穿透、Interaction Bounds clamp、位置恢复和动态 Special bounds 均不改变。下一阶段功能不在本次收尾范围内。
+- 冻结收尾的完整 `npm run verify` 已通过：17 files / 118 tests、strict TypeScript、production build、runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop、塑心非阿米娅 Special desktop，以及通用角色/皮肤切换序列全部成功。
+

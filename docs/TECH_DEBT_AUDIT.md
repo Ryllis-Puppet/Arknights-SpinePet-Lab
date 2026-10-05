@@ -287,3 +287,7 @@ main process 的 `CommittedUserScale` 成为唯一 committed owner；renderer �
 - TypeScript strict check 与 Vite production build 通过；约 608 kB chunk warning 是保留的 P2。
 - PRTS 素材继续由 `.gitignore` 排除，没有素材进入 Git。
 
+## Post-audit Stage Freeze Note
+
+后续“通用角色 / 皮肤切换 + DesktopSession rebuild + Special 可拖拽”阶段已完成人工验收并冻结。该阶段没有重新执行技术债审计，也不改变上述债务分级；仅更新一项已过时的交互前提：Special 不再全局阻止 placement drag。当前状态模型明确允许 `Behavior=SPECIAL`、`Placement=DRAGGING`、`Window=SPECIAL_EXPANDED`、`Session=RUNNING` 同时成立，同时继续禁止 Special 期间的角色/皮肤 session 切换。既有统一 cancel、transition revision、stale callback guard、single-session guard 与动态窗口事务仍是该交互成立的安全边界。
+

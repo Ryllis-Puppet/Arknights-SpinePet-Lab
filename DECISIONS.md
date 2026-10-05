@@ -101,3 +101,11 @@ main process 是 committed `userScale` 的唯一 owner；menu checked state、Mo
 main process 的同一个 `CommittedUserScale` 实例跨 session rebuild 复用；新 renderer 启动时从它同步 75%/100%/125% 当前档位。位置继续严格按 schema v2 `ModelIdentity` 分离并在新 renderer 提供 Interaction Bounds 后 clamp。capabilities、Render/Interaction/Special bounds、Sit correction 和 movement geometry 均由新 skeleton/session 重新计算，旧模型几何不跨 session 复用。
 
 切换开始前 renderer 原子检查 gesture 与行为状态：Drag、Interact、Special 直接拒绝；Relax/Move/Sit/Sleep 清除新的自动行为 timer 并停止窗口 Move。准备失败会恢复调度；成功销毁窗口后，旧 completion、drag callback 和 IPC listener 随 session dispose 失效。此规则刻意不设计动画中断或 pending-switch 系统。
+
+## Behavior、Placement、Window 与 Session 状态正交
+
+行为状态、放置手势、窗口形态与 session 生命周期是四个独立维度，不再用单一“Special 锁定”概念代替。合法组合包括 `Behavior=SPECIAL`、`Placement=DRAGGING`、`Window=SPECIAL_EXPANDED`、`Session=RUNNING`：Special 时间轴继续播放，drag 只改变 placement，expanded window 跟随移动，session 保持运行。
+
+因此 Special 期间的短左键点击不产生 Interact，也不打断或重新触发 Special；超过 `6 logical px` 阈值才进入 drag。drag 先结束时 Special 继续，completion 在新的 normal origin 恢复；Special 先结束时 restore 等待当前 gesture end/cancel。两种顺序都必须持久化新的 normal origin，且不得回弹、重播、漂移或让 stale callback 覆盖新位置。现有 cancel、transition revision、Interaction Bounds 与动态 overflow 规则继续生效。
+
+这种正交性不扩大 session mutation 权限：Special 期间仍拒绝角色/皮肤切换，且切换仍只能通过完整 `DesktopSession` rebuild 完成。正式冻结的阶段边界为“通用角色 / 皮肤切换 + DesktopSession rebuild + Special 可拖拽”；后续功能必须另立阶段，不在本决策中顺带扩展。
