@@ -305,6 +305,21 @@ interface DesktopBehaviorVerification {
   sleepAnimation: string;
   sleepLoop: boolean;
   interactFromSleepState: string;
+  committedDrag: {
+    interactStateDuring: string;
+    interactAnimationDuring: string;
+    interactCompletionState: string;
+    interactCompletionKeptDrag: boolean;
+    interactStateAfter: string;
+    sitStateDuring: string;
+    sitAnimationDuring: string;
+    sitStateAfter: string;
+    sitAnimationAfter: string;
+    sleepStateDuring: string;
+    sleepAnimationDuring: string;
+    sleepStateAfter: string;
+    sleepAnimationAfter: string;
+  };
   specialAvailable: boolean;
   specialUserScale: UserScale | null;
   specialScaleChangeRejected: boolean | null;
@@ -1735,6 +1750,20 @@ async function openDesktopPreview(
       && check.effectiveScale === specialEffectiveScale
       && check.displayScale === specialEffectiveScale
       && check.animationRevisionPreserved);
+  const committedDragVerificationPassed =
+    behavior.committedDrag.interactStateDuring === "INTERACT"
+    && behavior.committedDrag.interactAnimationDuring === "Interact"
+    && behavior.committedDrag.interactCompletionState === "IDLE"
+    && behavior.committedDrag.interactCompletionKeptDrag
+    && behavior.committedDrag.interactStateAfter === "IDLE"
+    && behavior.committedDrag.sitStateDuring === "SIT"
+    && behavior.committedDrag.sitAnimationDuring === "Sit"
+    && behavior.committedDrag.sitStateAfter === "SIT"
+    && behavior.committedDrag.sitAnimationAfter === "Sit"
+    && behavior.committedDrag.sleepStateDuring === "SLEEP"
+    && behavior.committedDrag.sleepAnimationDuring === "Sleep"
+    && behavior.committedDrag.sleepStateAfter === "SLEEP"
+    && behavior.committedDrag.sleepAnimationAfter === "Sleep";
   if (behavior.initialState !== "IDLE"
     || behavior.moveState !== "MOVE"
     || behavior.moveAnimation !== "Move"
@@ -1752,6 +1781,7 @@ async function openDesktopPreview(
     || behavior.sleepAnimation !== "Sleep"
     || !behavior.sleepLoop
     || behavior.interactFromSleepState !== "INTERACT"
+    || !committedDragVerificationPassed
     || !specialVerificationPassed
     || !sharedAnimationScaleVerificationPassed
     || !interactionBoundsVerificationPassed
@@ -1923,6 +1953,7 @@ async function openDesktopPreview(
   console.log("[verify-desktop] smooth menu scale 100% -> 125% -> 75% -> 100%; fixed canvas and state/animation preserved");
   console.log("[verify-desktop] userScale 75% -> 125% -> 100%; anchor/state/DPI/interaction bounds stable");
   console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
+  console.log("[verify-desktop] Interact completion keeps Drag placement / Sit+Sleep remain committed through Drag");
   if (behavior.specialWindowCycles.length) {
     const specialWindow = behavior.specialWindowCycles[0]!;
     console.log(`[verify-desktop] Special window ${specialWindow.normalContentBounds.width}x${specialWindow.normalContentBounds.height} -> ${specialWindow.expandedContentBounds.width}x${specialWindow.expandedContentBounds.height} -> ${specialWindow.restoredContentBounds.width}x${specialWindow.restoredContentBounds.height}; drag +20px; 10 cycles stable`);

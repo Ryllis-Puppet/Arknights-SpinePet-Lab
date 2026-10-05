@@ -109,3 +109,13 @@ main process 的同一个 `CommittedUserScale` 实例跨 session rebuild 复用�
 因此 Special 期间的短左键点击不产生 Interact，也不打断或重新触发 Special；超过 `6 logical px` 阈值才进入 drag。drag 先结束时 Special 继续，completion 在新的 normal origin 恢复；Special 先结束时 restore 等待当前 gesture end/cancel。两种顺序都必须持久化新的 normal origin，且不得回弹、重播、漂移或让 stale callback 覆盖新位置。现有 cancel、transition revision、Interaction Bounds 与动态 overflow 规则继续生效。
 
 这种正交性不扩大 session mutation 权限：Special 期间仍拒绝角色/皮肤切换，且切换仍只能通过完整 `DesktopSession` rebuild 完成。正式冻结的阶段边界为“通用角色 / 皮肤切换 + DesktopSession rebuild + Special 可拖拽”；后续功能必须另立阶段，不在本决策中顺带扩展。
+
+## Interaction v1 的 Presentation Resolver
+
+Drag 继续属于 Placement，不新增 Behavior state。renderer 只通过一个纯 `Presentation Resolver` 把当前 Behavior、Placement、平滑 drag velocity、当前 facing/presentation 和模型 animation catalog 解析成 `animation + facing`。`INTERACT / SIT / SLEEP / SPECIAL` 是 committed behavior，resolver 必须返回各自 animation；只有 `IDLE(Relax) / MOVE` 在 `DRAGGING` 时可以选择 Relax 或 Move presentation。
+
+Drag velocity 使用基于真实 `dx / dy / dt` 的 EMA，时间常数 75ms。Move presentation 进入阈值为 70 logical px/s，退出阈值为 35 logical px/s，并要求 `|vx| > |vy| × 1.25`；因此主要纵向移动不走路，按住停止后平滑速度衰减并退出 Move。facing 只有在横向占优且反向速度达到 110 logical px/s 时才切换。renderer 仅在 resolver 选择的 animation name 真正变化时调用 Spine `setAnimation`，所以 facing flip 只更新 transform，不重启 Move timeline。Drag velocity 不参与 Spine timeScale。
+
+越过既有 6 logical px 手势阈值后，main process 立即停止 Auto Move，Manual Drag 成为 BrowserWindow position 的唯一 writer。旧 Auto Move timer/path 被取消且 drag end 不恢复；Relax/Move 统一落到 Relax 并进入 1.5s cooldown。Committed behavior 的 completion 和 timer 与 placement 独立：Interact 可以在 Drag 中完成为 Relax但不会结束手势，Sit 可以按正常 inactivity 进入 Sleep，Sit/Sleep 松手保持当前 Behavior，Special 沿用既有 wait-for-drag restore transaction。
+
+Dragging 时 renderer 不发送 context-menu 请求，并拒绝 userScale 与 model/session switch；原生菜单打开期间由平台菜单捕获输入，因此不会并存新 drag。此阶段不增加 wake/stand/click 特例、动画资源、角色分支、手势或 Scheduler 规则。

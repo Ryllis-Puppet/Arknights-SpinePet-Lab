@@ -97,3 +97,12 @@
 - 本冻结阶段保留所有既有交互：Relax/Move/Interact/Sit/Sleep、右键菜单、三档缩放、透明穿透、Interaction Bounds clamp、位置恢复和动态 Special bounds 均不改变。下一阶段功能不在本次收尾范围内。
 - 冻结收尾的完整 `npm run verify` 已通过：17 files / 118 tests、strict TypeScript、production build、runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop、塑心非阿米娅 Special desktop，以及通用角色/皮肤切换序列全部成功。
 
+## Interaction v1 — Drag Presentation & Behavior Preservation
+
+- 新增薄 `Presentation Resolver`，输入 Behavior、Placement、EMA drag velocity、当前 presentation/facing 与当前模型 animation catalog，只输出应显示的 animation/facing；它不是第二套 FSM，也没有 `DRAG_*` 组合行为状态。
+- `Relax / Move` 在 Dragging 时使用 `70 / 35 logical px/s` Move enter/exit hysteresis，并要求水平速度大于纵向 `1.25×`；EMA 时间常数为 75ms，因此按住停止后会很快回到 Relax presentation。反向水平速度达到 `110 logical px/s` 才切 facing，单纯 flip 不重新 set Move animation。
+- Manual Drag 越过 6px 手势阈值后由 main process 停止 Auto Move，成为唯一 BrowserWindow position writer。Drag end 不恢复旧路径；当前 Behavior 为 Relax/Move 时落到 Relax + 1.5s cooldown，之后 Scheduler 才重新决策。
+- Interact、Sit、Sleep、Special 都是 committed behavior：Drag 不暂停、不重播、不覆盖 animation。Interact completion 可在 Dragging 中独立回到 Relax 而不结束 placement；Sit/Sleep 松手后保持原状态；Special 继续使用既有 completion/restore sequencing。
+- Dragging 中忽略右键菜单，并拒绝 scale/model mutation；原 click/drag threshold、mouse passthrough、三档 scale、150% DPI、Sit ground correction、position persistence、session rebuild 与 Special 动态窗口规则保持不变。没有角色专用 production 逻辑。
+- 完整 `npm run verify` 已通过：18 files / 138 tests（本轮新增 20 tests）、strict TypeScript、production build、2 项 runtime acceptance、阿米娅 Debug Player/默认 desktop/Special desktop、塑心非阿米娅 desktop 与通用 session-switch sequence 全部成功；Electron smoke 额外验证 Interact completion 不取消 Drag、Sit/Sleep drag end 保持 committed behavior。
+

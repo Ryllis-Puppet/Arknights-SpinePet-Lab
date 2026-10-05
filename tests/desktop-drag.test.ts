@@ -228,4 +228,20 @@ describe("desktop drag lifecycle cancellation", () => {
     expect(events.filter((event) => event === "end")).toHaveLength(1);
     expect(events.some((event) => event === "resume:drag-end")).toBe(true);
   });
+
+  it("pauses automatic placement before manual drag owns window updates", async () => {
+    const { lifecycle, events } = createHarness();
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    lifecycle.move({ x: 240, y: 350 }, { x: 640, y: 550 });
+    await lifecycle.settled;
+    await lifecycle.release({ x: 660, y: 560 });
+
+    expect(events).toEqual([
+      "pause",
+      "prepare",
+      "start",
+      "end",
+      "resume:drag-end",
+    ]);
+  });
 });

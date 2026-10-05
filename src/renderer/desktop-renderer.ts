@@ -35,6 +35,12 @@ import {
 } from "../main/desktop-interaction";
 import { DesktopDragLifecycle, type DesktopDragSnapshot } from "../main/desktop-drag";
 import {
+  DragVelocityTracker,
+  behaviorAfterManualDrag,
+  resolvePresentation,
+  type PlacementState,
+} from "../main/presentation-resolver";
+import {
   calculateViewportOverflow,
   type ViewportOverflow,
 } from "../main/desktop-window";
@@ -113,6 +119,21 @@ interface DesktopBehaviorVerification {
   sleepAnimation: string;
   sleepLoop: boolean;
   interactFromSleepState: PetState;
+  committedDrag: {
+    interactStateDuring: PetState;
+    interactAnimationDuring: string;
+    interactCompletionState: PetState;
+    interactCompletionKeptDrag: boolean;
+    interactStateAfter: PetState;
+    sitStateDuring: PetState;
+    sitAnimationDuring: string;
+    sitStateAfter: PetState;
+    sitAnimationAfter: string;
+    sleepStateDuring: PetState;
+    sleepAnimationDuring: string;
+    sleepStateAfter: PetState;
+    sleepAnimationAfter: string;
+  };
   specialAvailable: boolean;
   specialUserScale: UserScale | null;
   specialScaleChangeRejected: boolean | null;
@@ -399,6 +420,10 @@ async function boot(): Promise<DesktopDiagnostics> {
   const transitionRevision = new TransitionRevision();
   let animationRevision = 0;
   let facing: MoveDirection = 1;
+  let placement: PlacementState = "STATIONARY";
+  let presentationMoving = false;
+  const dragVelocity = new DragVelocityTracker();
+  let isDragActive = (): boolean => false;
   let stateTimer: number | undefined;
   let switchPreparing = false;
   let lastActivityAt = performance.now();
@@ -451,6 +476,31 @@ async function boot(): Promise<DesktopDiagnostics> {
     );
     publishInteractionBounds();
   };
+  const applyResolvedPresentation = (
+    timestamp: number,
+    refreshPlacement = true,
+  ): void => {
+    const decision = resolvePresentation({
+      behavior: state,
+      placement,
+      velocity: dragVelocity.velocityAt(timestamp),
+      moving: presentationMoving,
+      facing,
+      catalog,
+    });
+    const animationChanged = pet.state.getCurrent(0)?.animation.name !== decision.animation;
+    const facingChanged = facing !== decision.facing;
+    if (animationChanged) {
+      pet.state.setAnimation(0, decision.animation, true);
+      animationRevision++;
+    }
+    presentationMoving = decision.moving;
+    facing = decision.facing;
+    if (refreshPlacement && (animationChanged || facingChanged)) {
+      updatePoseGroundLock(0);
+      app.render();
+    }
+  };
   const updatePoseGroundLock = (deltaSeconds: number): void => {
     const groundLocked = state === "SIT" || sitExitGroundLockSeconds > 0;
     poseOffsetY = groundLocked
@@ -464,6 +514,9 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
   const advancePet = (deltaSeconds: number): void => {
     pet.update(deltaSeconds);
+    if (placement === "DRAGGING") {
+      applyResolvedPresentation(performance.now(), false);
+    }
     updatePoseGroundLock(deltaSeconds);
   };
   new ResizeObserver(applyPlacement).observe(stage);
@@ -482,6 +535,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const scheduleAutomaticBehavior = (): void => {
     clearStateTimer();
     if (switchPreparing) return;
+    if (placement === "DRAGGING" && state !== "SIT") return;
     if (state === "IDLE") {
       const ordinaryDelay = randomDuration(behaviorConfig.idleMinMs, behaviorConfig.idleMaxMs);
       const untilSit = Math.max(0, behaviorConfig.sitAfterMs - inactivityMs());
@@ -629,8 +683,12 @@ async function boot(): Promise<DesktopDiagnostics> {
     state = nextState;
     const revision = transitionRevision.advance();
     animationRevision++;
+    presentationMoving = state === "MOVE";
     clearStateTimer();
     if (state === "MOVE") facing = moveDirection ?? (Math.random() < 0.5 ? -1 : 1);
+    if (placement !== "DRAGGING") {
+      placement = state === "MOVE" ? "AUTO_MOVING" : "STATIONARY";
+    }
     sitExitGroundLockSeconds = previousState === "SIT" && state !== "SIT"
       ? POSE_MIX_SECONDS
       : 0;
@@ -638,7 +696,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     const animation = animationForState(state, catalog);
     if (state === "MOVE") {
       pet.state.setAnimation(0, animation, true);
-      window.desktopPet.setMovement(facing);
+      if (placement !== "DRAGGING") window.desktopPet.setMovement(facing);
       stateTimer = window.setTimeout(
         () => transitionRevision.runIfCurrent(revision, () => dispatch("MOVE_FINISHED")),
         randomDuration(behaviorConfig.moveMinMs, behaviorConfig.moveMaxMs),
@@ -741,8 +799,8 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const setUserScale = async (requestedScale: number): Promise<UserScaleSnapshot> => {
-    if (state === "SPECIAL") {
-      throw new Error("userScale cannot change while Special is playing");
+    if (state === "SPECIAL" || isDragActive()) {
+      throw new Error("userScale cannot change while Special or Drag is active");
     }
     const nextUserScale = requireUserScale(requestedScale);
     const interactionBoundsBefore = currentInteractionBounds();
@@ -796,8 +854,8 @@ async function boot(): Promise<DesktopDiagnostics> {
   });
 
   const selectUserScale = async (requestedScale: number): Promise<ScaleTransitionSnapshot> => {
-    if (state === "SPECIAL") {
-      throw new Error("userScale cannot change while Special is playing");
+    if (state === "SPECIAL" || isDragActive()) {
+      throw new Error("userScale cannot change while Special or Drag is active");
     }
     const nextScale = requireUserScale(requestedScale);
     if (nextScale === scaleTarget && !scaleAnimation) return scaleTransitionSnapshot();
@@ -823,21 +881,53 @@ async function boot(): Promise<DesktopDiagnostics> {
     x: event.screenX,
     y: event.screenY,
   });
-  const resumeAfterDrag = (): void => {
+  const resumeAfterDrag = (reason: string): void => {
+    const completedManualDrag = placement === "DRAGGING";
+    dragVelocity.reset();
+    if (!completedManualDrag) {
+      placement = state === "MOVE" ? "AUTO_MOVING" : "STATIONARY";
+      if (state === "MOVE") {
+        window.desktopPet.setMovement(facing);
+        clearStateTimer();
+        const revision = transitionRevision.current;
+        stateTimer = window.setTimeout(
+          () => transitionRevision.runIfCurrent(revision, () => dispatch("MOVE_FINISHED")),
+          randomDuration(behaviorConfig.moveMinMs, behaviorConfig.moveMaxMs),
+        );
+      } else if (state === "IDLE") {
+        scheduleAutomaticBehavior();
+      }
+      return;
+    }
+
     lastActivityAt = performance.now();
-    if (state === "SPECIAL") return;
-    enterState("IDLE");
-    clearStateTimer();
-    stateTimer = window.setTimeout(runAutomaticBehavior, DRAG_IDLE_COOLDOWN_MS);
+    const nextBehavior = behaviorAfterManualDrag(state);
+    placement = "STATIONARY";
+    if (nextBehavior === "IDLE") {
+      enterState("IDLE");
+      clearStateTimer();
+      stateTimer = window.setTimeout(runAutomaticBehavior, DRAG_IDLE_COOLDOWN_MS);
+      return;
+    }
+    if (nextBehavior === "SIT" && reason === "drag-end") scheduleAutomaticBehavior();
   };
   const dragLifecycle = new DesktopDragLifecycle({
     prepare: (point, bounds) => window.desktopPet.prepareDrag(point, bounds),
-    start: (point) => window.desktopPet.startDrag(point),
-    update: (point) => window.desktopPet.updateDrag(point),
+    start: async (point) => {
+      const snapshot = await window.desktopPet.startDrag(point);
+      placement = "DRAGGING";
+      presentationMoving = state === "MOVE";
+      applyResolvedPresentation(performance.now());
+      return snapshot;
+    },
+    update: async (point) => {
+      await window.desktopPet.updateDrag(point);
+      applyResolvedPresentation(performance.now());
+    },
     end: (point) => window.desktopPet.endDrag(point),
     cancel: () => window.desktopPet.cancelDrag(),
     pauseAutomatic: () => {
-      clearStateTimer();
+      if (state === "IDLE" || state === "MOVE") clearStateTimer();
       if (state === "MOVE") window.desktopPet.setMovement(0);
     },
     resumeAutomatic: resumeAfterDrag,
@@ -846,6 +936,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     },
     reportError: recordRuntimeError,
   });
+  isDragActive = () => dragLifecycle.active || dragLifecycle.dragging;
   waitForDragIdle = async () => {
     while (dragLifecycle.active) await nextFrame();
     await dragLifecycle.settled;
@@ -856,6 +947,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const handleMouseDown = (event: MouseEvent): void => {
     if (event.button !== 0 || switchPreparing
       || !containsInteractionPoint(currentInteractionBounds(), clientPoint(event))) return;
+    dragVelocity.begin(screenPoint(event), performance.now());
     dragLifecycle.press(
       clientPoint(event),
       screenPoint(event),
@@ -868,10 +960,12 @@ async function boot(): Promise<DesktopDiagnostics> {
       cancelGesture("lost-mouseup");
       return;
     }
+    if (dragLifecycle.active) dragVelocity.sample(screenPoint(event), performance.now());
     dragLifecycle.move(clientPoint(event), screenPoint(event));
   };
   const handleMouseUp = (event: MouseEvent): void => {
     if (event.button !== 0 || !dragLifecycle.active) return;
+    dragVelocity.sample(screenPoint(event), performance.now());
     void dragLifecycle.release(screenPoint(event)).catch(recordRuntimeError);
   };
 
@@ -892,6 +986,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   window.addEventListener("pagehide", () => cancelGesture("teardown"));
   window.addEventListener("contextmenu", (event) => {
     event.preventDefault();
+    if (isDragActive()) return;
     window.desktopPet.showContextMenu();
   });
   window.desktopPet.onUserScaleSelected((nextScale) => {
@@ -956,6 +1051,24 @@ async function boot(): Promise<DesktopDiagnostics> {
             enlarged.animationRevisionBefore === enlarged.animationRevisionAfter,
         });
         await setUserScale(1);
+      };
+      const beginVerificationDrag = async (): Promise<{ x: number; y: number }> => {
+        const bounds = currentInteractionBounds();
+        const point = {
+          x: bounds.x + bounds.width / 2,
+          y: bounds.y + bounds.height / 2,
+        };
+        const screen = { x: 1_100, y: 800 };
+        const timestamp = performance.now();
+        dragVelocity.begin(screen, timestamp);
+        dragLifecycle.press(point, screen, bounds);
+        dragVelocity.sample({ x: screen.x + 20, y: screen.y }, timestamp + 16);
+        dragLifecycle.move(
+          { x: point.x + 20, y: point.y },
+          { x: screen.x + 20, y: screen.y },
+        );
+        await dragLifecycle.settled;
+        return { x: screen.x + 20, y: screen.y };
       };
       const initialState = state;
       const initialScaleY = pet.scale.y;
@@ -1028,6 +1141,33 @@ async function boot(): Promise<DesktopDiagnostics> {
       await verifyCurrentAnimationScale();
       dispatch("CLICK");
       const interactFromSleepState = state;
+
+      enterState("INTERACT");
+      const interactDragEnd = await beginVerificationDrag();
+      const interactStateDuring = state;
+      const interactAnimationDuring = pet.state.getCurrent(0)?.animation.name ?? "";
+      advancePet(duration + 0.01);
+      app.render();
+      const interactCompletionState = state;
+      const interactCompletionKeptDrag = dragLifecycle.dragging;
+      await dragLifecycle.release(interactDragEnd);
+      const interactStateAfter = state;
+
+      enterState("SIT");
+      const sitDragEnd = await beginVerificationDrag();
+      const sitStateDuring = state;
+      const sitAnimationDuring = pet.state.getCurrent(0)?.animation.name ?? "";
+      await dragLifecycle.release(sitDragEnd);
+      const sitStateAfter = state;
+      const sitAnimationAfter = pet.state.getCurrent(0)?.animation.name ?? "";
+
+      enterState("SLEEP");
+      const sleepDragEnd = await beginVerificationDrag();
+      const sleepStateDuring = state;
+      const sleepAnimationDuring = pet.state.getCurrent(0)?.animation.name ?? "";
+      await dragLifecycle.release(sleepDragEnd);
+      const sleepStateAfter = state;
+      const sleepAnimationAfter = pet.state.getCurrent(0)?.animation.name ?? "";
 
       enterState("IDLE");
       const specialAvailable = catalog.special !== undefined;
@@ -1134,6 +1274,21 @@ async function boot(): Promise<DesktopDiagnostics> {
         sleepAnimation,
         sleepLoop,
         interactFromSleepState,
+        committedDrag: {
+          interactStateDuring,
+          interactAnimationDuring,
+          interactCompletionState,
+          interactCompletionKeptDrag,
+          interactStateAfter,
+          sitStateDuring,
+          sitAnimationDuring,
+          sitStateAfter,
+          sitAnimationAfter,
+          sleepStateDuring,
+          sleepAnimationDuring,
+          sleepStateAfter,
+          sleepAnimationAfter,
+        },
         specialAvailable,
         specialUserScale,
         specialScaleChangeRejected,
