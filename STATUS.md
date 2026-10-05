@@ -128,3 +128,11 @@
 - 普通测试新增 Click Policy、无 Interact capability 与四种 committed behavior 的 click/drag discrimination 覆盖；真实 desktop acceptance 新增 Auto Move ownership、repeat click TrackEntry/listener/timeline、activity reset、Sit ground 与 Sleep wake 断言。
 - 完整验证为 19 test files / 156 tests，并通过 strict TypeScript、production build、2 项 runtime acceptance、阿米娅 Player/默认 desktop/Special desktop、塑心非阿米娅 desktop 与通用 session-switch sequence；150% DPI 与 75% / 100% / 125% 三档 ground geometry 均通过。
 
+## Stage Freeze — Interaction v1.1 State-aware Click Policy
+
+- Interaction v1.1 已完成人工视觉验收并正式冻结；功能代码基线为 `17e9088cd898075381d44e4f76b22ed9e44cba8b`。
+- 正式 Click Policy 固定为：Relax→Interact；Auto Move→停止并作废旧自动路线→Interact，无 Interact capability 时回 Relax；Interact→保持当前 Interact；Sit/Sleep→Relax；Special→保持当前 Special。
+- 所有有效角色主体 Click 均刷新 `lastActivityAt`。透明区域不计 activity，右键菜单维持既有规则。
+- Click 只在既有 `6 logical px` drag threshold 内完成 mouseup 后形成；一旦越过阈值只产生 Drag。Sit/Sleep Drag 不起身或唤醒，Special Drag 继续采用已冻结的可拖拽与动态窗口规则。
+- 冻结验收基线为 19 test files / 156 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance 与人工视觉验收通过。Behavior Scheduler v2 及其他新功能不属于本冻结范围。
+

@@ -139,3 +139,9 @@ Click 不是 Behavior state。纯 `Click Policy Resolver` 只读取当前 Behavi
 最终矩阵为：Relax→Interact（缺少 capability 时保持 Relax）；Auto Move→先停止 main-process position writer、作废旧 timer/path，再 Interact，缺少 capability 时回 Relax；Interact→保持同一 TrackEntry、timeline 与 completion listener；Sit/Sleep→直接 Relax；Special→保持原动画直至 completion。Sit 退出继续复用现有逐帧 pose ground lock，Sleep 不增加专用 geometry offset。
 
 Click 只在左键手势未越过 `6 logical px` 且 mouseup 后形成；达到阈值后只执行 Drag。因而 Sit/Sleep/Special/Interact 的 Drag 均保持既有 committed behavior，Special Drag 与动态窗口事务不变。
+
+## Stage Freeze — Interaction v1.1 State-aware Click Policy
+
+Interaction v1.1 已在功能提交 `17e9088cd898075381d44e4f76b22ed9e44cba8b` 上完成自动与人工视觉验收并正式冻结。冻结矩阵为 Relax→Interact；Auto Move→终止旧路线后 Interact（无 Interact capability 时 Relax）；Interact→保持当前 TrackEntry；Sit/Sleep→Relax；Special→保持至正常 completion。所有有效主体 Click 刷新 activity timestamp。
+
+既有 gesture threshold 是 Click 与 Drag 的唯一分界。Sit/Sleep Drag 不解释为 Wake/Stand，Special Drag 继续保持 Behavior、Placement 与动态窗口事务正交。冻结验证为 19 test files / 156 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance 与人工视觉验收通过；Behavior Scheduler v2 不在本阶段内。
