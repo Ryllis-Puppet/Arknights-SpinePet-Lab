@@ -13,6 +13,7 @@ import {
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   expandedContentBounds,
+  showDesktopWindow,
   translateBoundsWithContentMove,
   type ViewportOverflow,
 } from "./desktop-window.js";
@@ -1302,7 +1303,7 @@ async function openSwitchableDesktopPreview(
       console.log(`[desktop] ${desktopDiagnostics.characterName} / ${desktopDiagnostics.skin} / ${desktopDiagnostics.modelType}; ${desktopDiagnostics.animation}; Spine ${desktopDiagnostics.spineVersion}`);
       console.log(`[desktop] userScale=${scaleController.userScale}; identity=${JSON.stringify(prepared.request)}`);
       quitWhenWindowsClose = true;
-      win.show();
+      showDesktopWindow(win);
       return runtime;
     } catch (error) {
       session.abort();
@@ -1474,7 +1475,7 @@ async function openDesktopPreview(
   if (!verifyOnly) {
     console.log("[desktop] size control: right-click the character, then choose 小（75%）/ 中（100%）/ 大（125%）");
     quitWhenWindowsClose = true;
-    win.show();
+    showDesktopWindow(win);
     return;
   }
 
@@ -1494,7 +1495,6 @@ async function openDesktopPreview(
     || Math.abs(diagnostics.sitPoseOffsetY + diagnostics.groundDelta * diagnostics.effectiveScale) > 1e-6) {
     throw new Error(`desktop scale/pose correction mismatch: ${JSON.stringify(diagnostics)}`);
   }
-  if (!win.isAlwaysOnTop()) throw new Error("desktop window is not always on top");
   const contentBounds = win.getContentBounds();
   if (contentBounds.width !== diagnostics.logicalSize.width || contentBounds.height !== diagnostics.logicalSize.height) {
     throw new Error(`window/content geometry mismatch: ${JSON.stringify(contentBounds)} vs ${JSON.stringify(diagnostics.logicalSize)}`);

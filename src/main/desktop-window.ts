@@ -28,6 +28,16 @@ interface Point {
   y: number;
 }
 
+export interface DesktopWindowPresentation {
+  show(): void;
+  setAlwaysOnTop(enabled: boolean): void;
+}
+
+export function showDesktopWindow(window: DesktopWindowPresentation): void {
+  window.show();
+  window.setAlwaysOnTop(true);
+}
+
 export function calculateViewportOverflow(
   renderBounds: Rectangle,
   viewport: Size,

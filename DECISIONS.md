@@ -121,3 +121,5 @@ Drag velocity 使用基于真实 `dx / dy / dt` 的 EMA，时间常数 75ms。Mo
 Dragging 时 renderer 不发送 context-menu 请求，并拒绝 userScale 与 model/session switch；原生菜单打开期间由平台菜单捕获输入，因此不会并存新 drag。此阶段不增加 wake/stand/click 特例、动画资源、角色分支、手势或 Scheduler 规则。
 
 Manual Drag 的 renderer→main position update 使用 latest-wins coalescing，而不是为每个 mousemove 创建并发 IPC。任意时刻只允许一个 update invoke 在途；新 screen point 覆盖单个 pending point，当前 invoke 完成后直接提交最新坐标。drag end 丢弃中间 pending point，等待在途 update 后由 end request 按最终 cursor 重算绝对 content bounds。该策略不丢最终位置，也不改变基于初始 cursor/content bounds 的 DPI-safe 几何，只消除 BrowserWindow 更新稍慢时累积历史坐标造成的追赶延迟。
+
+Windows 上的透明桌面窗口在隐藏状态设置 `alwaysOnTop` 后，`show()` 可能未保留可见层级。所有正式 desktop 启动路径因此统一先显示窗口，再立即重新声明 `setAlwaysOnTop(true)`；创建参数仍保留 `alwaysOnTop: true`。隐藏 acceptance 窗口的 `isAlwaysOnTop()` 返回值不能代表实际显示后的层级，不再作为验收条件；启动顺序由纯窗口 seam 回归覆盖，真实启动由桌面可见性检查确认。

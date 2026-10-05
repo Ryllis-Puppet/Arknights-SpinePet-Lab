@@ -4,6 +4,7 @@ import {
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   initialDesktopPosition,
+  showDesktopWindow,
 } from "../src/main/desktop-window.js";
 
 describe("desktop preview window", () => {
@@ -31,6 +32,17 @@ describe("desktop preview window", () => {
   it("keeps a fixed maximum content area for every user scale", () => {
     expect(desktopWindowOptions(undefined, 0.75)).toMatchObject({ width: 600, height: 650 });
     expect(desktopWindowOptions(undefined, 1.25)).toMatchObject({ width: 600, height: 650 });
+  });
+
+  it("reasserts always-on-top after the hidden desktop window is shown", () => {
+    const events: string[] = [];
+
+    showDesktopWindow({
+      show: () => events.push("show"),
+      setAlwaysOnTop: (enabled) => events.push(`always-on-top:${enabled}`),
+    });
+
+    expect(events).toEqual(["show", "always-on-top:true"]);
   });
 
   it("moves horizontally from elapsed time rather than frame count", () => {
