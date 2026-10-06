@@ -155,3 +155,13 @@ v2 的模块边界是 `SchedulerContext → SchedulerDecision`。输入显式包
 评估采用 decision-point 模型：Relax 和 Sit 入场各生成一次 dwell，STAY 才生成下一段；Move/Interact/Special completion 继续由既有 runtime 回到 Relax；Sleep 不自动评估或唤醒。每次评估先过滤 capability、状态来源、cooldown、activity grace 与 Drag/Menu/Session，再对剩余候选做一次加权选择。Move cooldown 从自主 Move completion 起算；Manual Drag 中的 Move presentation 不写入该时间戳。
 
 本实验只使用统一 `DefaultBehaviorProfile`，不引入角色 profile、显示名分支或长期行为历史。人工体验通过前不得把 v2 设为默认或宣布正式冻结。
+
+## Experiment — Behavior Scheduler v2.1 Three-Lane Policy
+
+v2 的人工体验结论为失败：统一 `STAY/MOVE/SIT/SPECIAL` 候选池与递增 Sit weight 会让长 inactivity 持续把决策吸入 Rest，并让低权重 Special starvation；统一 `timeScale=0.1` 又把 production 的长周期关系压缩成高频 Sit/Sleep。v2 checkpoint 保留用于 A/B，不覆盖或改写其历史。
+
+v2.1 保留相同的纯 Scheduler seam、Decision Point、Clock/RNG 注入、typed decision 与 profile 配置，但把 policy 分为互不竞争的三条 lane。Normal Activity 的加权池永久只有 STAY/MOVE；Special 由独立 `nextSpecialAt` 到期后等待安全 Relax，绝不再抽低概率；Rest 由 inactivity eligibility 生成一次性 Sit opportunity，Sit completion 才能单次尝试 Sleep。自主 Move/Relax/Special 不刷新用户 inactivity。
+
+自主优先级为 committed/user control > overdue Special > overdue Sit opportunity > Normal Activity。Special completion 清除旧 Sit opportunity并施加 post-Special grace；Sit completion 无论 Sleep 不可用或尝试失败都回 Relax并设置 Sit cooldown，失败的 Sleep 另设 retry cooldown。Wake 使用独立 Sit/Sleep protection，避免旧 inactivity 立即重建休息链。
+
+Production 与 Debug Acceptance 是两个显式 profile，使用同一算法但没有比例派生关系。模式由 `SPINEPET_SCHEDULER=legacy|v2|v2.1` 明确选择，缺省永远为 legacy。人工验收通过前，v2.1 不得成为默认或合入稳定 master。

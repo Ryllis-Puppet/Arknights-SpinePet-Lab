@@ -18,7 +18,7 @@ import {
   type ViewportOverflow,
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
-import { behaviorSchedulerV2Query } from "./behavior-scheduler-v2.js";
+import { schedulerQueryFromEnvironment } from "./scheduler-mode.js";
 import { parseCliOptions } from "./cli.js";
 import { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./pose-ground.js";
 import {
@@ -791,6 +791,16 @@ function installDesktopContextMenu(
   return () => ipcMain.removeListener("desktop:show-context-menu", onShowContextMenu);
 }
 
+function installDesktopBehaviorTimeline(win: BrowserWindow): () => void {
+  const onTimeline = (event: Electron.IpcMainEvent, entry: unknown): void => {
+    if (event.sender !== win.webContents || typeof entry !== "string") return;
+    if (!/^\[behavior-timeline\] \d{2}:\d{2} (Relax|Move|Interact|Sit|Sleep|Special)$/.test(entry)) return;
+    console.log(entry);
+  };
+  ipcMain.on("desktop:behavior-timeline", onTimeline);
+  return () => ipcMain.removeListener("desktop:behavior-timeline", onTimeline);
+}
+
 function isViewportOverflow(value: unknown): value is ViewportOverflow {
   if (!value || typeof value !== "object") return false;
   const overflow = value as Partial<ViewportOverflow>;
@@ -1225,6 +1235,7 @@ async function openSwitchableDesktopPreview(
     try {
       const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
       const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
+      session.installDisposer(() => installDesktopBehaviorTimeline(win));
       const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
       const displayWorkArea = screen.getPrimaryDisplay().workArea;
       const placementArea = {
@@ -1262,7 +1273,7 @@ async function openSwitchableDesktopPreview(
         query: {
           assetBase: "spine-asset://model/",
           ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
-          ...behaviorSchedulerV2Query(process.env),
+          ...schedulerQueryFromEnvironment(process.env),
         },
       });
       const desktopDiagnostics = await win.webContents.executeJavaScript(
@@ -1450,12 +1461,13 @@ async function openDesktopPreview(
   session.installDisposer(
     () => installDesktopContextMenu(win, () => scaleController.userScale),
   );
+  session.installDisposer(() => installDesktopBehaviorTimeline(win));
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
   await win.loadFile(renderer, {
     query: {
       assetBase: "spine-asset://model/",
       ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
-      ...behaviorSchedulerV2Query(process.env),
+      ...schedulerQueryFromEnvironment(process.env),
     },
   });
   const diagnostics = await win.webContents.executeJavaScript(

@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld("desktopPet", {
   showContextMenu() {
     ipcRenderer.send("desktop:show-context-menu");
   },
+  recordBehaviorTimeline(entry) {
+    ipcRenderer.send("desktop:behavior-timeline", entry);
+  },
   expandSpecialWindow(overflow) {
     return ipcRenderer.invoke("desktop:expand-special-window", overflow);
   },

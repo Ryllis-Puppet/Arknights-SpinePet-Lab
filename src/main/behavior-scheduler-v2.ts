@@ -141,6 +141,7 @@ export interface SchedulerContext {
   dragging: boolean;
   menuOpen: boolean;
   sessionRunning: boolean;
+  scaleTransactionActive?: boolean;
 }
 
 export interface SchedulerClock {

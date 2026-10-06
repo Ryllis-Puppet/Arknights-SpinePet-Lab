@@ -44,6 +44,11 @@ import {
   type SchedulerDecision,
 } from "../main/behavior-scheduler-v2";
 import {
+  BehaviorSchedulerV21,
+  DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE,
+  PRODUCTION_BEHAVIOR_PROFILE,
+} from "../main/behavior-scheduler-v2-1";
+import {
   DragVelocityTracker,
   behaviorAfterManualDrag,
   resolvePresentation,
@@ -208,6 +213,7 @@ interface DesktopPetBridge {
   setUserScale(userScale: UserScale): Promise<ScaleChangeResult>;
   getUserScale(): Promise<ScaleStateSnapshot>;
   showContextMenu(): void;
+  recordBehaviorTimeline(entry: string): void;
   expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
   restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
@@ -355,13 +361,16 @@ const POSE_MIX_SECONDS = 0.15;
 const DRAG_IDLE_COOLDOWN_MS = 1_500;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
-const schedulerV2Enabled = query.get("scheduler") === "v2";
+const schedulerMode = query.get("scheduler") ?? "legacy";
 const behaviorConfig = query.get("behaviorTiming") === "debug"
   ? DEBUG_BEHAVIOR_CONFIG
   : BEHAVIOR_CONFIG;
 const behaviorProfileV2 = query.get("behaviorTiming") === "debug"
   ? scaleBehaviorProfile(DEFAULT_BEHAVIOR_PROFILE, 0.1)
   : DEFAULT_BEHAVIOR_PROFILE;
+const behaviorProfileV21 = query.get("behaviorTiming") === "debug"
+  ? DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE
+  : PRODUCTION_BEHAVIOR_PROFILE;
 const runtimeErrors: string[] = [];
 
 window.addEventListener("error", (event) => {
@@ -477,13 +486,20 @@ async function boot(): Promise<DesktopDiagnostics> {
   let lastDragEndAt: number | null = null;
   let lastInteractionAt: number | null = null;
   let menuOpen = false;
-  const schedulerV2 = schedulerV2Enabled
+  const behaviorScheduler = schedulerMode === "v2"
     ? new BehaviorSchedulerV2({
       clock: { now: () => performance.now() },
       random: { next: () => Math.random() },
       profile: behaviorProfileV2,
     })
-    : null;
+    : schedulerMode === "v2.1"
+      ? new BehaviorSchedulerV21({
+        clock: { now: () => performance.now() },
+        random: { next: () => Math.random() },
+        profile: behaviorProfileV21,
+        specialAvailable: catalog.special !== undefined,
+      })
+      : null;
   let poseOffsetY = 0;
   let sitExitGroundLockSeconds = 0;
   let publishedInteractionBounds: InteractionBounds | undefined;
@@ -611,6 +627,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     dragging: isDragActive(),
     menuOpen,
     sessionRunning: !switchPreparing,
+    scaleTransactionActive: scaleAnimation !== undefined,
   });
 
   const recordAutonomousDecision = (decision: SchedulerDecision, now: number): void => {
@@ -624,9 +641,9 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const scheduleAutomaticBehavior = (): void => {
     clearStateTimer();
-    if (schedulerV2) {
+    if (behaviorScheduler) {
       if (switchPreparing || menuOpen || isDragActive() || placement === "DRAGGING") return;
-      const nextDecisionAt = schedulerV2.nextDecisionAt;
+      const nextDecisionAt = behaviorScheduler.nextDecisionAt;
       if (nextDecisionAt === null) return;
       stateTimer = window.setTimeout(
         runAutomaticBehavior,
@@ -650,13 +667,13 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const runAutomaticBehavior = (): void => {
     stateTimer = undefined;
-    if (schedulerV2) {
+    if (behaviorScheduler) {
       if (scaleAnimation) {
         stateTimer = window.setTimeout(runAutomaticBehavior, 250);
         return;
       }
       const now = performance.now();
-      const decision = schedulerV2.evaluate(schedulerContext(now));
+      const decision = behaviorScheduler.evaluate(schedulerContext(now));
       recordAutonomousDecision(decision, now);
       const event = schedulerDecisionToEvent(decision);
       if (event) dispatch(event);
@@ -794,10 +811,16 @@ async function boot(): Promise<DesktopDiagnostics> {
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     const previousState = state;
     state = nextState;
+    if (schedulerMode === "v2.1") {
+      const timelineBehavior = state === "IDLE" ? "Relax" : state[0] + state.slice(1).toLowerCase();
+      window.desktopPet.recordBehaviorTimeline(`[behavior-timeline] ${formatTimelineTimestamp(
+        performance.now() - bootStartedAt,
+      )} ${timelineBehavior}`);
+    }
     if (previousState === "MOVE" && state !== "MOVE") autonomousMoveActive = false;
     previousBehavior = previousState;
     behaviorEnteredAt = performance.now();
-    schedulerV2?.onEnterBehavior(state);
+    behaviorScheduler?.onEnterBehavior(state);
     const revision = transitionRevision.advance();
     animationRevision++;
     presentationMoving = state === "MOVE";
@@ -874,7 +897,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (decision.recordActivity) {
       const now = performance.now();
       lastActivityAt = now;
-      schedulerV2?.onUserActivity(state);
+      behaviorScheduler?.onUserActivity(state);
       if (decision.action === "WAKE_TO_RELAX") lastWakeAt = now;
     }
 
@@ -1058,11 +1081,11 @@ async function boot(): Promise<DesktopDiagnostics> {
     lastActivityAt = dragEndedAt;
     lastDragEndAt = dragEndedAt;
     const nextBehavior = behaviorAfterManualDrag(state);
-    if (schedulerV2 && nextBehavior === "SIT") schedulerV2.onUserActivity("SIT");
+    if (behaviorScheduler && nextBehavior === "SIT") behaviorScheduler.onUserActivity("SIT");
     placement = "STATIONARY";
     if (nextBehavior === "IDLE") {
       enterState("IDLE");
-      if (schedulerV2) {
+      if (behaviorScheduler) {
         scheduleAutomaticBehavior();
         return;
       }
@@ -1150,7 +1173,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   });
   window.desktopPet.onContextMenuVisibilityChanged((open) => {
     menuOpen = open;
-    if (!schedulerV2) return;
+    if (!behaviorScheduler) return;
     if (open) {
       if (state === "IDLE" || state === "SIT") clearStateTimer();
       return;
@@ -1860,6 +1883,13 @@ function rectangleData(rectangle: Rectangle): { x: number; y: number; width: num
     width: rectangle.width,
     height: rectangle.height,
   };
+}
+
+function formatTimelineTimestamp(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1_000));
+  const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
+  const seconds = (totalSeconds % 60).toString().padStart(2, "0");
+  return `${minutes}:${seconds}`;
 }
 
 function required<T extends Element>(selector: string): T {
