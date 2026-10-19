@@ -49,6 +49,11 @@ import {
   PRODUCTION_BEHAVIOR_PROFILE,
 } from "../main/behavior-scheduler-v2-1";
 import {
+  evaluateDisturbancePolicy,
+  type DisturbanceMode,
+  type DisturbanceSnapshot,
+} from "../main/disturbance-policy";
+import {
   DragVelocityTracker,
   behaviorAfterManualDrag,
   resolvePresentation,
@@ -212,13 +217,16 @@ interface DesktopPetBridge {
   cancelDrag(): Promise<DesktopDragSnapshot>;
   setUserScale(userScale: UserScale): Promise<ScaleChangeResult>;
   getUserScale(): Promise<ScaleStateSnapshot>;
+  getDisturbanceState(): Promise<DisturbanceSnapshot>;
   showContextMenu(): void;
   recordBehaviorTimeline(entry: string): void;
+  recordDisturbanceDebug(entry: string): void;
   expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
   restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
   onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
   onContextMenuVisibilityChanged(listener: (open: boolean) => void): () => void;
+  onDisturbanceModeChanged(listener: (mode: DisturbanceMode) => void): () => void;
 }
 
 interface UserScaleSnapshot {
@@ -313,6 +321,7 @@ interface DesktopTestApi {
   waitForScaleTransition(): Promise<ScaleTransitionSnapshot>;
   getInteractionSnapshot(): InteractionSnapshot;
   startAutoMoveForVerification(direction: MoveDirection): BehaviorPlacementSnapshot;
+  setDisturbanceModeForVerification(mode: DisturbanceMode): BehaviorPlacementSnapshot;
   clickForVerification(): BehaviorPlacementSnapshot;
   completeInteractionForVerification(): InteractionSnapshot;
   verifyPointerDrag(request: {
@@ -371,6 +380,7 @@ const behaviorProfileV2 = query.get("behaviorTiming") === "debug"
 const behaviorProfileV21 = query.get("behaviorTiming") === "debug"
   ? DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE
   : PRODUCTION_BEHAVIOR_PROFILE;
+const disturbanceDebug = query.get("behaviorTiming") === "debug";
 const runtimeErrors: string[] = [];
 
 window.addEventListener("error", (event) => {
@@ -453,6 +463,8 @@ async function boot(): Promise<DesktopDiagnostics> {
     : undefined;
   let normalViewportSize = { width: app.screen.width, height: app.screen.height };
   const initialScaleState = await window.desktopPet.getUserScale();
+  const initialDisturbanceState = await window.desktopPet.getDisturbanceState();
+  let disturbanceMode = initialDisturbanceState.effectiveMode;
   let displayUserScale = initialScaleState.committedUserScale as number;
   let scaleTarget: UserScale = initialScaleState.committedUserScale;
   let scaleAnimation: Promise<void> | undefined;
@@ -486,20 +498,22 @@ async function boot(): Promise<DesktopDiagnostics> {
   let lastDragEndAt: number | null = null;
   let lastInteractionAt: number | null = null;
   let menuOpen = false;
+  const behaviorSchedulerV21 = schedulerMode === "v2.1"
+    ? new BehaviorSchedulerV21({
+      clock: { now: () => performance.now() },
+      random: { next: () => Math.random() },
+      profile: behaviorProfileV21,
+      specialAvailable: catalog.special !== undefined,
+    })
+    : null;
+  behaviorSchedulerV21?.onDisturbanceModeChanged(disturbanceMode);
   const behaviorScheduler = schedulerMode === "v2"
     ? new BehaviorSchedulerV2({
       clock: { now: () => performance.now() },
       random: { next: () => Math.random() },
       profile: behaviorProfileV2,
     })
-    : schedulerMode === "v2.1"
-      ? new BehaviorSchedulerV21({
-        clock: { now: () => performance.now() },
-        random: { next: () => Math.random() },
-        profile: behaviorProfileV21,
-        specialAvailable: catalog.special !== undefined,
-      })
-      : null;
+    : behaviorSchedulerV21;
   let poseOffsetY = 0;
   let sitExitGroundLockSeconds = 0;
   let publishedInteractionBounds: InteractionBounds | undefined;
@@ -627,6 +641,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     dragging: isDragActive(),
     menuOpen,
     sessionRunning: !switchPreparing,
+    disturbanceMode,
     scaleTransactionActive: scaleAnimation !== undefined,
   });
 
@@ -673,7 +688,13 @@ async function boot(): Promise<DesktopDiagnostics> {
         return;
       }
       const now = performance.now();
+      const specialWasPending = behaviorSchedulerV21?.specialPending ?? false;
       const decision = behaviorScheduler.evaluate(schedulerContext(now));
+      if (disturbanceDebug
+        && !specialWasPending
+        && behaviorSchedulerV21?.specialPending) {
+        window.desktopPet.recordDisturbanceDebug("[DND] special pending");
+      }
       recordAutonomousDecision(decision, now);
       const event = schedulerDecisionToEvent(decision);
       if (event) dispatch(event);
@@ -886,6 +907,37 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (event === "INTERACT_COMPLETE") lastInteractionAt = performance.now();
     enterState(nextState, moveDirection);
     return true;
+  };
+
+  const applyDisturbanceMode = (mode: DisturbanceMode): void => {
+    if (mode !== "NORMAL" && mode !== "DND") return;
+    const previousMode = disturbanceMode;
+    disturbanceMode = mode;
+    behaviorSchedulerV21?.onDisturbanceModeChanged(mode);
+    if (disturbanceDebug
+      && previousMode === "DND"
+      && mode === "NORMAL"
+      && behaviorSchedulerV21?.specialPending) {
+      window.desktopPet.recordDisturbanceDebug("[DND] pending special grace started");
+    }
+    const policy = evaluateDisturbancePolicy({
+      mode,
+      behavior: state,
+      placement,
+      specialPending: behaviorSchedulerV21?.specialPending ?? false,
+    });
+    if (policy.shouldCancelCurrentAutoMove) {
+      if (disturbanceDebug) {
+        window.desktopPet.recordDisturbanceDebug("[DND] cancel autonomous move");
+      }
+      clearStateTimer();
+      window.desktopPet.setMovement(0);
+      dispatch("RELAX_REQUESTED");
+      return;
+    }
+    if (previousMode !== mode && (state === "IDLE" || state === "SIT")) {
+      scheduleAutomaticBehavior();
+    }
   };
 
   const handleBodyClick = (): void => {
@@ -1180,6 +1232,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
     scheduleAutomaticBehavior();
   });
+  window.desktopPet.onDisturbanceModeChanged(applyDisturbanceMode);
   window.desktopPet.onUserScaleSelected((nextScale) => {
     void selectUserScale(nextScale)
       .then(() => {
@@ -1431,6 +1484,9 @@ async function boot(): Promise<DesktopDiagnostics> {
         advancePet(0);
         specialState = state;
         specialInteractionBounds = currentInteractionBounds();
+        applyDisturbanceMode("DND");
+        if (state !== "SPECIAL") throw new Error("DND interrupted a committed Special");
+        applyDisturbanceMode("NORMAL");
         try {
           await setUserScale(0.75);
           specialScaleChangeRejected = false;
@@ -1567,6 +1623,16 @@ async function boot(): Promise<DesktopDiagnostics> {
     startAutoMoveForVerification: (direction) => {
       if (state !== "IDLE") throw new Error(`Expected IDLE, received ${state}`);
       dispatch("IDLE_TIMEOUT", direction);
+      return {
+        state,
+        placement,
+        animation: pet.state.getCurrent(0)?.animation.name ?? "",
+        loop: pet.state.getCurrent(0)?.loop ?? false,
+        bounds: currentInteractionBounds(),
+      };
+    },
+    setDisturbanceModeForVerification: (mode) => {
+      applyDisturbanceMode(mode);
       return {
         state,
         placement,

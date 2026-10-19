@@ -165,3 +165,13 @@ v2.1 保留相同的纯 Scheduler seam、Decision Point、Clock/RNG 注入、typ
 自主优先级为 committed/user control > overdue Special > overdue Sit opportunity > Normal Activity。Special completion 清除旧 Sit opportunity并施加 post-Special grace；Sit completion 无论 Sleep 不可用或尝试失败都回 Relax并设置 Sit cooldown，失败的 Sleep 另设 retry cooldown。Wake 使用独立 Sit/Sleep protection，避免旧 inactivity 立即重建休息链。
 
 Production 与 Debug Acceptance 是两个显式 profile，使用同一算法但没有比例派生关系。模式由 `SPINEPET_SCHEDULER=legacy|v2|v2.1` 明确选择，缺省永远为 legacy。人工验收通过前，v2.1 不得成为默认或合入稳定 master。
+
+## Disturbance Policy v1
+
+Disturbance 是与 Behavior、Placement、Interaction、Session 正交的环境维度，只包含 `NORMAL / DND`。effective mode 只由 `manualDnd || autoFullscreenDnd` 合并产生，两个来源不能分别操纵 Scheduler。右键菜单 checked 只反映 manual source，让用户能区分自己的显式选择与自动全屏状态。
+
+DND 不是暂停、冻结或强制休息。纯 `Disturbance Policy` 允许 Relax、Sit、Sleep 与全部用户主动 Interact/Drag/Menu/Scale/Model Switch，只阻止新的 Auto Move 和 Special。当前 Auto Move 在 DND 生效时复用现有 movement stop、FSM transition revision 和 position ownership，停在已到达的位置并回 Relax；当前 Interact 与已 committed Special 均正常 completion，Special 动态窗口与拖拽事务不变。
+
+Behavior Scheduler v2.1 只在 Normal Activity 的 Move eligibility 与 Special lane 查询 policy，Rest Progression 完全不读取 DND。Special rare-event clock 到期但被 DND 阻止时保留原到期事件为 `specialPending`，不重抽 `nextSpecialAt`；DND 解除后按 production 15s、Debug Acceptance 5s 的 post-DND grace 等待安全 Relax，播放 completion 后才清 pending 并生成下一次 rare-event schedule。
+
+Windows fullscreen detection 位于独立 adapter，不进入 Scheduler 或 `main.ts` 的几何规则。前台窗口必须覆盖其 primary monitor bounds；只覆盖 workArea 的 maximized window 明确不是 fullscreen。检测周期 750ms，进入/退出均要求连续 2 次一致样本，容忍 8px 系统边框，并排除本进程窗口、非主显示器、不可见和最小化窗口。第一版使用 Windows 自带 PowerShell 持久 helper 调用 User32，不引入 npm/native dependency、不按标题或进程名单分类，也不实现多显示器策略。

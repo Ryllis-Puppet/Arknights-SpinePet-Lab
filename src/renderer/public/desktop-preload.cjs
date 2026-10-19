@@ -34,11 +34,17 @@ contextBridge.exposeInMainWorld("desktopPet", {
   getUserScale() {
     return ipcRenderer.invoke("desktop:get-user-scale");
   },
+  getDisturbanceState() {
+    return ipcRenderer.invoke("desktop:get-disturbance-state");
+  },
   showContextMenu() {
     ipcRenderer.send("desktop:show-context-menu");
   },
   recordBehaviorTimeline(entry) {
     ipcRenderer.send("desktop:behavior-timeline", entry);
+  },
+  recordDisturbanceDebug(entry) {
+    ipcRenderer.send("desktop:disturbance-debug", entry);
   },
   expandSpecialWindow(overflow) {
     return ipcRenderer.invoke("desktop:expand-special-window", overflow);
@@ -60,5 +66,10 @@ contextBridge.exposeInMainWorld("desktopPet", {
     const handler = (_event, open) => listener(open);
     ipcRenderer.on("desktop:context-menu-visibility", handler);
     return () => ipcRenderer.removeListener("desktop:context-menu-visibility", handler);
+  },
+  onDisturbanceModeChanged(listener) {
+    const handler = (_event, mode) => listener(mode);
+    ipcRenderer.on("desktop:disturbance-mode-changed", handler);
+    return () => ipcRenderer.removeListener("desktop:disturbance-mode-changed", handler);
   },
 });

@@ -57,6 +57,7 @@ function context(overrides: Partial<SchedulerContext> = {}): SchedulerContext {
     dragging: false,
     menuOpen: false,
     sessionRunning: true,
+    disturbanceMode: "NORMAL",
     ...overrides,
   };
 }

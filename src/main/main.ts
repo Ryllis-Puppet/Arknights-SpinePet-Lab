@@ -66,6 +66,12 @@ import {
   type SwitchReadiness,
   type SwitchableDesktopSession,
 } from "./desktop-switch.js";
+import {
+  DisturbanceState,
+  type DisturbanceMode,
+  type DisturbanceSnapshot,
+} from "./disturbance-policy.js";
+import { WindowsFullscreenDetector } from "./fullscreen-detector.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -482,6 +488,12 @@ interface DesktopScaleController {
   dispose(): void;
 }
 
+interface DesktopDisturbanceController {
+  snapshot(): DisturbanceSnapshot;
+  setManualDnd(enabled: boolean): void;
+  dispose(): void;
+}
+
 interface DesktopMovementController {
   stop(): void;
   dispose(): void;
@@ -754,6 +766,7 @@ function installDesktopScale(
 function installDesktopContextMenu(
   win: BrowserWindow,
   getUserScale: () => UserScale,
+  disturbance: DesktopDisturbanceController,
   options: {
     getSwitchAllowed?: () => Promise<boolean>;
     getSkins?: () => DesktopSkinMenuItem[];
@@ -768,12 +781,14 @@ function installDesktopContextMenu(
     const menu = Menu.buildFromTemplate(desktopContextMenuTemplate(
       {
         currentScale: getUserScale(),
+        manualDnd: disturbance.snapshot().manualDnd,
         switchAllowed,
         skins: options.getSkins?.() ?? [],
         onChangeCharacter: options.onChangeCharacter ?? (() => undefined),
         onSelectScale: (userScale) => {
         if (!win.isDestroyed()) win.webContents.send("desktop:user-scale-selected", userScale);
         },
+        onToggleManualDnd: (enabled) => disturbance.setManualDnd(enabled),
         onExit: options.onExit ?? (() => app.quit()),
       },
     ));
@@ -791,14 +806,67 @@ function installDesktopContextMenu(
   return () => ipcMain.removeListener("desktop:show-context-menu", onShowContextMenu);
 }
 
+function installDesktopDisturbance(
+  win: BrowserWindow,
+  state: DisturbanceState,
+): DesktopDisturbanceController {
+  const debug = process.env.SPINEPET_DEBUG_TIMING === "1";
+  const publish = (previousMode: DisturbanceMode): void => {
+    const snapshot = state.snapshot();
+    if (debug) {
+      console.log(`[DND] manual=${snapshot.manualDnd ? "on" : "off"} fullscreen=${snapshot.autoFullscreenDnd ? "on" : "off"} effective=${snapshot.effectiveMode}`);
+    }
+    if (snapshot.effectiveMode !== previousMode && !win.isDestroyed()) {
+      win.webContents.send("desktop:disturbance-mode-changed", snapshot.effectiveMode);
+    }
+  };
+  const update = (source: "manual" | "fullscreen", enabled: boolean): void => {
+    const previous = state.snapshot();
+    const changed = source === "manual"
+      ? state.setManualDnd(enabled)
+      : state.setAutoFullscreenDnd(enabled);
+    if (changed) publish(previous.effectiveMode);
+  };
+  ipcMain.handle("desktop:get-disturbance-state", (event): DisturbanceSnapshot => {
+    if (event.sender !== win.webContents) throw new Error("Invalid disturbance state request");
+    return state.snapshot();
+  });
+  const detector = new WindowsFullscreenDetector({
+    onChange: (fullscreen) => update("fullscreen", fullscreen),
+    onError: (error) => {
+      if (debug) console.warn(`[DND] fullscreen detector: ${error.message}`);
+    },
+  });
+  detector.start();
+  return {
+    snapshot: () => state.snapshot(),
+    setManualDnd: (enabled) => update("manual", enabled),
+    dispose: () => {
+      detector.stop();
+      ipcMain.removeHandler("desktop:get-disturbance-state");
+    },
+  };
+}
+
 function installDesktopBehaviorTimeline(win: BrowserWindow): () => void {
   const onTimeline = (event: Electron.IpcMainEvent, entry: unknown): void => {
     if (event.sender !== win.webContents || typeof entry !== "string") return;
     if (!/^\[behavior-timeline\] \d{2}:\d{2} (Relax|Move|Interact|Sit|Sleep|Special)$/.test(entry)) return;
     console.log(entry);
   };
+  const onDisturbanceDebug = (event: Electron.IpcMainEvent, entry: unknown): void => {
+    if (process.env.SPINEPET_DEBUG_TIMING !== "1"
+      || event.sender !== win.webContents
+      || typeof entry !== "string"
+      || !entry.startsWith("[DND] ")) return;
+    console.log(entry);
+  };
   ipcMain.on("desktop:behavior-timeline", onTimeline);
-  return () => ipcMain.removeListener("desktop:behavior-timeline", onTimeline);
+  ipcMain.on("desktop:disturbance-debug", onDisturbanceDebug);
+  return () => {
+    ipcMain.removeListener("desktop:behavior-timeline", onTimeline);
+    ipcMain.removeListener("desktop:disturbance-debug", onDisturbanceDebug);
+  };
 }
 
 function isViewportOverflow(value: unknown): value is ViewportOverflow {
@@ -1100,6 +1168,7 @@ async function openSwitchableDesktopPreview(
 ): Promise<void> {
   const initial = await loadPreparedDesktopModel(name, skin, modelType);
   const scaleOwner = new CommittedUserScale();
+  const disturbanceState = new DisturbanceState();
   const catalogs = new Map<string, ResolvedCharacter>();
   const assetsRoot = join(projectRoot, "assets", "characters");
   const positionFile = join(app.getPath("userData"), "desktop-positions.json");
@@ -1268,6 +1337,9 @@ async function openSwitchableDesktopPreview(
       const scaleController = session.install(() => (
         installDesktopScale(win, specialWindow, scaleOwner)
       ));
+      const disturbance = session.install(() => (
+        installDesktopDisturbance(win, disturbanceState)
+      ));
       const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
       await win.loadFile(renderer, {
         query: {
@@ -1313,6 +1385,7 @@ async function openSwitchableDesktopPreview(
       session.installDisposer(() => installDesktopContextMenu(
         win,
         () => scaleController.userScale,
+        disturbance,
         {
           getSwitchAllowed: async () => {
             if (transaction?.switching || drag.dragging || win.isDestroyed()) return false;
@@ -1354,7 +1427,7 @@ async function openSwitchableDesktopPreview(
 
   const initialRuntime = await activate(initial);
   transaction = new DesktopModelSwitchTransaction(initialRuntime, prepareSwitch, activate);
-  console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 退出");
+  console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 请勿打扰 / 退出");
   if (verificationSequence) {
     scaleOwner.request({ userScale: 1.25 }, true);
     const targets = verificationSequence.split("|").map((target) => {
@@ -1419,6 +1492,7 @@ async function openDesktopPreview(
   );
   session.begin();
   try {
+  const disturbanceState = new DisturbanceState();
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
   const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
@@ -1458,8 +1532,9 @@ async function openDesktopPreview(
     installDesktopSpecialWindow(win, mousePassthrough.refresh)
   ));
   const scaleController = session.install(() => installDesktopScale(win, specialWindow));
+  const disturbance = session.install(() => installDesktopDisturbance(win, disturbanceState));
   session.installDisposer(
-    () => installDesktopContextMenu(win, () => scaleController.userScale),
+    () => installDesktopContextMenu(win, () => scaleController.userScale, disturbance),
   );
   session.installDisposer(() => installDesktopBehaviorTimeline(win));
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
@@ -1893,6 +1968,40 @@ async function openDesktopPreview(
       autoMovePostCompletionBounds,
     })}`);
   }
+  const dndMoveStartBounds = win.getContentBounds();
+  const dndMoveDirection: MoveDirection =
+    dndMoveStartBounds.x + dndMoveStartBounds.width / 2 < verifiedWorkArea.x + verifiedWorkArea.width / 2
+      ? 1
+      : -1;
+  await win.webContents.executeJavaScript(
+    `window.spineDesktop.startAutoMoveForVerification(${dndMoveDirection})`,
+    true,
+  );
+  await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  const dndMovingBounds = win.getContentBounds();
+  const dndCancellation = await win.webContents.executeJavaScript(
+    "window.spineDesktop.setDisturbanceModeForVerification('DND')",
+    true,
+  ) as BehaviorPlacementSnapshot;
+  const dndStoppedBounds = win.getContentBounds();
+  await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  const dndStableBounds = win.getContentBounds();
+  await win.webContents.executeJavaScript(
+    "window.spineDesktop.setDisturbanceModeForVerification('NORMAL')",
+    true,
+  );
+  if (dndMovingBounds.x === dndMoveStartBounds.x
+    || dndCancellation.state !== "IDLE"
+    || dndCancellation.placement !== "STATIONARY"
+    || !sameBounds(dndStoppedBounds, dndStableBounds, 1)) {
+    throw new Error(`DND Auto Move cancellation verification failed: ${JSON.stringify({
+      dndMoveStartBounds,
+      dndMovingBounds,
+      dndCancellation,
+      dndStoppedBounds,
+      dndStableBounds,
+    })}`);
+  }
 
   for (const dragScale of [0.75, 1.25, 1] as const) {
     await win.webContents.executeJavaScript(
@@ -2050,6 +2159,7 @@ async function openDesktopPreview(
   const screenshotPath = join(outputDir, "amiya-desktop-smoke.png");
   await writeFile(screenshotPath, image.toPNG());
   console.log(`[verify-desktop] Relax click -> Interact / Auto Move click cancellation / Sit+Sleep click -> Relax`);
+  console.log("[verify-desktop] DND cancels Auto Move in place and preserves committed Special");
   console.log(`[verify-desktop] Sit ground correction ${diagnostics.sitPoseOffsetY.toFixed(3)}px; endpoints ${behavior.relaxBeforeSitBottom.toFixed(3)} -> ${behavior.sitStartBottom.toFixed(3)} -> ${behavior.sitEndBottom.toFixed(3)} -> ${behavior.relaxAfterSitBottom.toFixed(3)}`);
   console.log(`[verify-desktop] ground transition ranges: Relax->Sit ${behavior.sitTransitionBottomMin.toFixed(3)}..${behavior.sitTransitionBottomMax.toFixed(3)}; Sit->Relax ${behavior.relaxTransitionBottomMin.toFixed(3)}..${behavior.relaxTransitionBottomMax.toFixed(3)}`);
   console.log(`[verify-desktop] mouse passthrough outside -> capture inside -> Interact -> Relax -> passthrough outside`);

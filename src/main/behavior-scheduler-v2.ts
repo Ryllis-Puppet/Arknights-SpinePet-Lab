@@ -1,5 +1,6 @@
 import type { PetEvent, PetState } from "./fsm.js";
 import type { PlacementState } from "./presentation-resolver.js";
+import type { DisturbanceMode } from "./disturbance-policy.js";
 
 export function behaviorSchedulerV2Query(
   environment: { SPINEPET_SCHEDULER_V2?: string },
@@ -141,6 +142,7 @@ export interface SchedulerContext {
   dragging: boolean;
   menuOpen: boolean;
   sessionRunning: boolean;
+  disturbanceMode: DisturbanceMode;
   scaleTransactionActive?: boolean;
 }
 

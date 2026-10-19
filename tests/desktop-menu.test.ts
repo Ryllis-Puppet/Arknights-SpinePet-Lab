@@ -8,10 +8,12 @@ describe("desktop context menu", () => {
   function menuOptions(currentScale: 0.75 | 1 | 1.25) {
     return {
       currentScale,
+      manualDnd: false,
       switchAllowed: true,
       skins: [{ id: "default", label: "默认", checked: true, onSelect: vi.fn() }],
       onChangeCharacter: vi.fn(),
       onSelectScale: vi.fn(),
+      onToggleManualDnd: vi.fn(),
       onExit: vi.fn(),
     };
   }
@@ -24,6 +26,7 @@ describe("desktop context menu", () => {
       "角色",
       "皮肤",
       "尺寸",
+      "请勿打扰",
       "退出",
     ]);
     expect(DESKTOP_SIZE_OPTIONS).toEqual([
@@ -36,6 +39,17 @@ describe("desktop context menu", () => {
       expect.objectContaining({ label: "中（100%）", type: "radio", checked: true }),
       expect.objectContaining({ label: "大（125%）", type: "radio", checked: false }),
     ]));
+  });
+
+  it("checks only the manual DND source and toggles it", () => {
+    const options = menuOptions(1);
+    options.manualDnd = true;
+    const template = desktopContextMenuTemplate(options);
+    const item = template.find((candidate) => candidate.label === "请勿打扰");
+
+    expect(item).toMatchObject({ type: "checkbox", checked: true });
+    item?.click?.({} as never, {} as never, {} as never);
+    expect(options.onToggleManualDnd).toHaveBeenCalledWith(false);
   });
 
   it("forwards the selected user scale", () => {

@@ -26,6 +26,7 @@ function context(overrides: Partial<SchedulerContext> = {}): SchedulerContext {
     dragging: false,
     menuOpen: false,
     sessionRunning: true,
+    disturbanceMode: "NORMAL",
     ...overrides,
   };
 }
@@ -61,6 +62,7 @@ describe("Behavior Scheduler v2.1 profiles", () => {
       postInteractionRestGraceMs: 10_000,
       specialPostInteractionGraceMs: 8_000,
       postSpecialRestGraceMs: 20_000,
+      postDndGraceMs: 15_000,
     });
   });
 
@@ -82,11 +84,140 @@ describe("Behavior Scheduler v2.1 profiles", () => {
       postInteractionRestGraceMs: 8_000,
       specialPostInteractionGraceMs: 8_000,
       postSpecialRestGraceMs: 10_000,
+      postDndGraceMs: 5_000,
     });
     expect(DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE.specialDelayMs.min)
       .not.toBe(PRODUCTION_BEHAVIOR_PROFILE.specialDelayMs.min * 0.1);
     expect(DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE.relaxDwellMs.max)
       .not.toBe(PRODUCTION_BEHAVIOR_PROFILE.relaxDwellMs.max * 0.1);
+  });
+});
+
+describe("Behavior Scheduler v2.1 Disturbance gate", () => {
+  const dndProfile = {
+    ...PRODUCTION_BEHAVIOR_PROFILE,
+    relaxDwellMs: { min: 100, max: 100 },
+    specialDelayMs: { min: 100, max: 100 },
+    postDndGraceMs: 500,
+    sitEligibleIdleMs: 1_000,
+    sitOpportunityDelayMs: { min: 100, max: 100 },
+    sitDurationMs: { min: 100, max: 100 },
+    sleepMinIdleMs: 2_000,
+    sleepChance: 1,
+  };
+
+  it("turns a due Move into a normal Relax dwell instead of retrying rapidly", () => {
+    let now = 0;
+    const scheduler = new BehaviorSchedulerV21({
+      clock: { now: () => now },
+      random: { next: () => 0.99 },
+      profile: dndProfile,
+      specialAvailable: false,
+    });
+    scheduler.onEnterBehavior("IDLE");
+
+    now = 100;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "DND",
+    }))).toBe("STAY");
+    expect(scheduler.nextDecisionAt).toBe(200);
+  });
+
+  it("keeps Sit opportunity and Sleep progression unchanged in DND", () => {
+    let now = 0;
+    const scheduler = new BehaviorSchedulerV21({
+      clock: { now: () => now },
+      random: { next: () => 0 },
+      profile: dndProfile,
+      specialAvailable: false,
+    });
+    scheduler.onEnterBehavior("IDLE");
+
+    now = 1_000;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      lastActivityAt: 0,
+      disturbanceMode: "DND",
+    }))).toBe("STAY");
+    now = 1_100;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      lastActivityAt: 0,
+      disturbanceMode: "DND",
+    }))).toBe("SIT");
+
+    scheduler.onEnterBehavior("SIT");
+    now = 2_100;
+    expect(scheduler.evaluate(context({
+      currentBehavior: "SIT",
+      currentTime: now,
+      lastActivityAt: 0,
+      disturbanceMode: "DND",
+    }))).toBe("SLEEP");
+  });
+
+  it("keeps a due Special pending through DND and starts it only after post-DND grace", () => {
+    let now = 0;
+    const scheduler = new BehaviorSchedulerV21({
+      clock: { now: () => now },
+      random: { next: () => 0 },
+      profile: dndProfile,
+      specialAvailable: true,
+    });
+    scheduler.onEnterBehavior("IDLE");
+
+    scheduler.onDisturbanceModeChanged("DND");
+    now = 100;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "DND",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("STAY");
+    expect(scheduler.specialPending).toBe(true);
+
+    now = 1_000;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "DND",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("STAY");
+    scheduler.onDisturbanceModeChanged("NORMAL");
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "NORMAL",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("STAY");
+
+    now = 1_499;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "NORMAL",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("STAY");
+    now = 1_500;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "NORMAL",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("SPECIAL");
+
+    scheduler.onEnterBehavior("SPECIAL");
+    now = 2_000;
+    scheduler.onEnterBehavior("IDLE");
+    expect(scheduler.specialPending).toBe(false);
+    now = 2_099;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "NORMAL",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("STAY");
+    now = 2_100;
+    expect(scheduler.evaluate(context({
+      currentTime: now,
+      disturbanceMode: "NORMAL",
+      capabilities: { move: true, sit: true, sleep: true, special: true },
+    }))).toBe("SPECIAL");
   });
 });
 

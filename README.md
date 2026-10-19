@@ -40,7 +40,11 @@ $env:SPINEPET_SCHEDULER='v2.1'; $env:SPINEPET_DEBUG_TIMING='1'; npm.cmd run spin
 
 v2.1 使用 Normal Activity / Special Clock / Rest Progression 三条独立 lane。`SPINEPET_DEBUG_TIMING=1` 为 v2.1 选择独立 `DebugAcceptanceBehaviorProfile`，不是 production 全局缩放；现有 Click/Drag/Special/scale/session 规则继续由原 runtime 负责。v2.1 状态切换会输出 `[behavior-timeline] mm:ss Behavior`，人工验收启动器可将其重定向到 `.cache/behavior-v2.1-timeline.log`。
 
-桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 退出”原生功能菜单。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
+Disturbance Policy v1 与 Behavior/Placement/Interaction/Session 正交，只提供 `NORMAL / DND`。DND 继续允许 Relax、Sit、Sleep 与全部用户主动 Click/Drag/Menu/Scale/Model Switch，只禁止发起新的 Auto Move 与 Special；进入 DND 时正在运行的 Auto Move 原地停止并回 Relax，已经开始的 Special 正常完成。DND 中到期的 Special 保持 pending，解除后按 production `15s`、Debug Acceptance `5s` grace 等待下一个安全 Relax 再播放。Sit/Sleep 的 opportunity、cooldown、probability、retry 与 wake protection 不读取 DND。
+
+Windows 自动 DND 每 `750ms` 读取一次前台窗口矩形、其主显示器 bounds/workArea 与窗口状态；窗口覆盖 monitor bounds 才视为 fullscreen，只有 workArea 的最大化窗口不触发。进入和退出都要求连续两次一致采样；SpinePet 自身窗口、非主显示器窗口、不可见或最小化窗口均排除。实现使用系统 PowerShell + User32 seam，不增加 npm/native dependency。
+
+桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 请勿打扰 / 退出”原生功能菜单。“请勿打扰”的 checked 状态只表示手动开关；effective DND 为 `manualDnd || autoFullscreenDnd`，所以手动开启后退出全屏仍保持 DND。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
 
 角色或皮肤切换不会在现有 renderer 内热替换 skeleton。新模型先复用既有 PRTS download/cache/SHA-256/atlas/runtime validation 管线完成准备；成功后才销毁旧 `DesktopSession` 并创建新 session。准备失败时旧桌宠继续运行；新 session 启动失败时使用已验证的旧包重建回滚。任意时刻仍只允许一个 active desktop session。Special、Interact 或拖拽期间拒绝切换；其他状态会暂停新的自动行为直至准备成功或失败恢复。
 

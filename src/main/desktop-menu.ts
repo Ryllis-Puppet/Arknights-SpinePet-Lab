@@ -16,10 +16,12 @@ export interface DesktopSkinMenuItem {
 
 export interface DesktopContextMenuOptions {
   currentScale: UserScale;
+  manualDnd: boolean;
   switchAllowed: boolean;
   skins: readonly DesktopSkinMenuItem[];
   onChangeCharacter(): void;
   onSelectScale(userScale: UserScale): void;
+  onToggleManualDnd(enabled: boolean): void;
   onExit(): void;
 }
 
@@ -54,6 +56,12 @@ export function desktopContextMenuTemplate(
         checked: option.userScale === options.currentScale,
         click: () => options.onSelectScale(option.userScale),
       })),
+    },
+    {
+      label: "请勿打扰",
+      type: "checkbox",
+      checked: options.manualDnd,
+      click: () => options.onToggleManualDnd(!options.manualDnd),
     },
     { type: "separator" },
     { label: "退出", click: options.onExit },

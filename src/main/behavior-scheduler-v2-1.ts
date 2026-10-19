@@ -1,4 +1,8 @@
 import type { PetState } from "./fsm.js";
+import {
+  evaluateDisturbancePolicy,
+  type DisturbanceMode,
+} from "./disturbance-policy.js";
 import type {
   DurationRange,
   SchedulerClock,
@@ -26,6 +30,7 @@ export interface BehaviorProfileV21 {
   postInteractionRestGraceMs: number;
   specialPostInteractionGraceMs: number;
   postSpecialRestGraceMs: number;
+  postDndGraceMs: number;
 }
 
 export const PRODUCTION_BEHAVIOR_PROFILE: BehaviorProfileV21 = {
@@ -47,6 +52,7 @@ export const PRODUCTION_BEHAVIOR_PROFILE: BehaviorProfileV21 = {
   postInteractionRestGraceMs: 10_000,
   specialPostInteractionGraceMs: 8_000,
   postSpecialRestGraceMs: 20_000,
+  postDndGraceMs: 15_000,
 };
 
 export const DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE: BehaviorProfileV21 = {
@@ -68,6 +74,7 @@ export const DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE: BehaviorProfileV21 = {
   postInteractionRestGraceMs: 8_000,
   specialPostInteractionGraceMs: 8_000,
   postSpecialRestGraceMs: 10_000,
+  postDndGraceMs: 5_000,
 };
 
 interface BehaviorSchedulerV21Options {
@@ -92,6 +99,9 @@ export class BehaviorSchedulerV21 {
   #sitCooldownUntil = 0;
   #sleepRetryCooldownUntil = 0;
   #postSpecialRestUntil = 0;
+  #disturbanceMode: DisturbanceMode = "NORMAL";
+  #specialPending = false;
+  #postDndGraceUntil = 0;
 
   constructor(options: BehaviorSchedulerV21Options) {
     this.#clock = options.clock;
@@ -106,13 +116,28 @@ export class BehaviorSchedulerV21 {
     if (this.#currentBehavior !== "IDLE") return null;
     return earliest(
       this.#nextRelaxDecisionAt,
-      this.#nextSpecialAt === null
-        ? null
-        : Math.max(this.#nextSpecialAt, this.#specialDeferredUntil ?? 0),
+      this.#specialDecisionAt(),
       this.#nextSitOpportunityAt === null
         ? null
         : Math.max(this.#nextSitOpportunityAt, this.#sitDeferredUntil ?? 0),
     );
+  }
+
+  get specialPending(): boolean {
+    return this.#specialPending;
+  }
+
+  onDisturbanceModeChanged(mode: DisturbanceMode): void {
+    if (mode === this.#disturbanceMode) return;
+    const previousMode = this.#disturbanceMode;
+    this.#disturbanceMode = mode;
+    if (previousMode === "DND" && mode === "NORMAL" && this.#specialPending) {
+      this.#postDndGraceUntil = this.#clock.now() + this.#profile.postDndGraceMs;
+      this.#specialDeferredUntil = Math.max(
+        this.#specialDeferredUntil ?? 0,
+        this.#postDndGraceUntil,
+      );
+    }
   }
 
   onEnterBehavior(behavior: PetState): void {
@@ -157,6 +182,7 @@ export class BehaviorSchedulerV21 {
 
   evaluate(context: SchedulerContext): SchedulerDecision {
     const now = this.#clock.now();
+    this.onDisturbanceModeChanged(context.disturbanceMode);
     if (schedulerBlocked(context)) return "STAY";
     if (context.currentBehavior === "SIT") {
       if (this.#sitDecisionAt === null || now < this.#sitDecisionAt) return "STAY";
@@ -180,23 +206,36 @@ export class BehaviorSchedulerV21 {
     this.#syncSitOpportunity(now, context);
 
     if (this.#specialDue(now, context)) {
-      const interactionReadyAt = context.lastInteractionAt === null
-        ? now
-        : context.lastInteractionAt + this.#profile.specialPostInteractionGraceMs;
-      const dragReadyAt = context.lastDragEndAt === null
-        ? now
-        : context.lastDragEndAt + this.#profile.postDragRestGraceMs;
-      const safeAt = Math.max(interactionReadyAt, dragReadyAt);
-      if (now < safeAt || context.scaleTransactionActive) {
-        this.#specialDeferredUntil = Math.max(safeAt, now);
-        return "STAY";
+      this.#specialPending = true;
+      const policy = evaluateDisturbancePolicy({
+        mode: context.disturbanceMode,
+        behavior: context.currentBehavior,
+        placement: context.currentPlacement,
+        specialPending: this.#specialPending,
+      });
+      if (!policy.canStartSpecial) {
+        this.#specialDeferredUntil = null;
+      } else {
+        const interactionReadyAt = context.lastInteractionAt === null
+          ? now
+          : context.lastInteractionAt + this.#profile.specialPostInteractionGraceMs;
+        const dragReadyAt = context.lastDragEndAt === null
+          ? now
+          : context.lastDragEndAt + this.#profile.postDragRestGraceMs;
+        const safeAt = Math.max(interactionReadyAt, dragReadyAt, this.#postDndGraceUntil);
+        if (now < safeAt || context.scaleTransactionActive) {
+          this.#specialDeferredUntil = Math.max(safeAt, now);
+          return "STAY";
+        }
+        this.#nextSpecialAt = null;
+        this.#specialPending = false;
+        this.#specialDeferredUntil = null;
+        this.#postDndGraceUntil = 0;
+        this.#nextSitOpportunityAt = null;
+        this.#sitDeferredUntil = null;
+        this.#nextRelaxDecisionAt = null;
+        return "SPECIAL";
       }
-      this.#nextSpecialAt = null;
-      this.#specialDeferredUntil = null;
-      this.#nextSitOpportunityAt = null;
-      this.#sitDeferredUntil = null;
-      this.#nextRelaxDecisionAt = null;
-      return "SPECIAL";
     }
 
     if (this.#sitOpportunityDue(now, context)) {
@@ -227,7 +266,15 @@ export class BehaviorSchedulerV21 {
 
     const moveOnCooldown = context.lastMoveAt !== null
       && now - context.lastMoveAt < this.#profile.moveCooldownMs;
-    const moveWeight = context.capabilities.move && !moveOnCooldown
+    const disturbance = evaluateDisturbancePolicy({
+      mode: context.disturbanceMode,
+      behavior: context.currentBehavior,
+      placement: context.currentPlacement,
+      specialPending: this.#specialPending,
+    });
+    const moveWeight = context.capabilities.move
+      && disturbance.canStartAutoMove
+      && !moveOnCooldown
       ? this.#profile.normalWeights.move
         * (context.previousAutonomousBehavior === "MOVE"
           ? this.#profile.recentMoveMultiplier
@@ -254,6 +301,18 @@ export class BehaviorSchedulerV21 {
     this.#nextSpecialAt = this.#clock.now()
       + randomDuration(this.#profile.specialDelayMs, this.#random.next());
     this.#specialDeferredUntil = null;
+    this.#specialPending = false;
+    this.#postDndGraceUntil = 0;
+  }
+
+  #specialDecisionAt(): number | null {
+    if (this.#nextSpecialAt === null) return null;
+    if (this.#specialPending && this.#disturbanceMode === "DND") return null;
+    return Math.max(
+      this.#nextSpecialAt,
+      this.#specialDeferredUntil ?? 0,
+      this.#specialPending ? this.#postDndGraceUntil : 0,
+    );
   }
 
   #syncSitOpportunity(now: number, context: SchedulerContext): void {

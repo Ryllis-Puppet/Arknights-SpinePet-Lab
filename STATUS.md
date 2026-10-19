@@ -1,5 +1,16 @@
 # Status
 
+## Disturbance Policy v1 — Awaiting Manual Acceptance
+
+- 新增与 Behavior FSM 正交的 `DisturbanceMode = NORMAL | DND`。纯 `disturbance-policy.ts` 统一决定 Auto Move/Special eligibility 与当前 Auto Move cancellation；没有 `DND_SLEEP` 等组合状态，也没有把 DND 条件散落到 Rest Progression。
+- DND 保留 Relax/Sit/Sleep、Interact、Manual Drag、菜单、尺寸与模型切换。进入 DND 时，当前 Auto Move 复用现有 `setMovement(0)`、FSM transition revision 与 position ownership 原地停止并回 Relax；已 committed 的 Interact/Special 不被打断，Special dynamic window 与 Special Drag 正常完成。
+- 手动源来自右键 checked item“请勿打扰”，自动源来自前台真正 fullscreen；effective mode 为 `manualDnd || autoFullscreenDnd`，菜单 checked 只显示 manual source。同一个 `DisturbanceState` 跨 DesktopSession model rebuild 保留。
+- Windows detector 独立在 `fullscreen-detector.ts`：系统 PowerShell helper 通过 User32 获取 foreground HWND、window rect、monitor bounds/workArea、primary/visibility/minimized/maximized 与 owner PID；`window≈monitor bounds` 才是 fullscreen，`window≈workArea` 为 maximized。轮询 750ms，进入/退出各需连续 2 次确认，8px tolerance，排除自身进程与非主显示器。
+- v2.1 Special 到期且 DND 时保留同一个 rare-event clock 并设置 `specialPending`，不重抽 `nextSpecialAt`。DND 解除后 production 等待 15s、Debug Acceptance 等待 5s，再在 Menu/Drag/Session/Scale/Interact grace 均安全的 Relax 开始；completion 后才清 pending 并重新 schedule。
+- Sit Opportunity、Sit cooldown、Sleep eligibility/chance/retry 与 Wake protection 没有加入 DND 判断，继续沿用 Scheduler v2.1 原参数与顺序。
+- 新增 19 个 Vitest：Disturbance behavior matrix/source merge 9 个、fullscreen geometry/debounce 6 个、v2.1 gate/pending/grace 3 个、菜单 manual checked 1 个。Electron desktop acceptance 另增加 Auto Move 原地取消和 committed Special 不被 DND 中断的真实窗口断言。
+- 未增加 npm dependency；使用 Node 内置 child process 与 Windows 自带 PowerShell/User32。完整 `npm run verify` 已通过：23 test files / 215 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；当前停在真实桌宠人工验收节点。
+
 ## Behavior Scheduler v2.1 — Three-Lane Experiment
 
 - v2 人工体验未通过：统一候选池让 inactivity 增长持续抬高 Sit，造成 Sit/Sleep 频繁并饿死 Special。失败版本保留在 checkpoint `2ef856f`，没有合入稳定 master，也没有删除。
