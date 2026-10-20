@@ -1,6 +1,6 @@
 # Status
 
-## Desktop Presence v1 — Awaiting Manual Acceptance
+## Desktop Presence v1 — Frozen
 
 - 新增独立 `DesktopPresenceController`，公开状态仅为 `VISIBLE / HIDDEN_FULLSCREEN`。它只操作当前 BrowserWindow 的 hide/show 生命周期、topmost 重申、background throttling 与 mouse passthrough 协调，不读取或重建 Spine/FSM/PRTS/identity/scale/position。
 - Presence 复用 Disturbance Policy v1 的唯一 Windows fullscreen detector 与 `autoFullscreenDnd`；`effectiveDnd = manualDnd || autoFullscreenDnd` 继续约束行为，但 `shouldAutoHide = autoFullscreenDnd`，所以 manual DND 单独开启时窗口保持显示。
@@ -8,7 +8,8 @@
 - hide/restore 幂等并带 revision/dispose/destroyed-window guard；快速重复通知、旧 session callback 与 restore 中重新进入 fullscreen 都不能留下错误可见窗口。隐藏不触发 close/destroy、位置保存、setBounds、renderer reload 或 Skeleton 重建。
 - 隐藏前强制透明窗口 mouse passthrough，恢复时清除旧 pointer 命中后再等待 forwarded movement。隐藏时开启 Chromium background throttling，恢复显示前关闭；Special transaction/revision、expanded window 与 renderer 状态不被重启，若帧被暂停会在恢复后沿原时间线继续。
 - 新增 Presence、启动稳定信号、manual/fullscreen source matrix 与 mouse suppression 回归；Behavior Scheduler v2.1、DND pending/post-grace 与既有 Electron/WebGL smoke 保持原断言。
-- 完整 `npm run verify` 已通过：24 test files / 231 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；阿米娅与塑心 Special 分别完成 21.567s / 22.100s，动态窗口各 10 次无漂移，150% DPI、mouse passthrough、非阿米娅模型与四次 session rebuild 切换均通过。当前停在真实桌宠人工验收节点。
+- 完整 `npm run verify` 已通过：24 test files / 231 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；阿米娅与塑心 Special 分别完成 21.567s / 22.100s，动态窗口各 10 次无漂移，150% DPI、mouse passthrough、非阿米娅模型与四次 session rebuild 切换均通过。
+- 人工验收已通过并正式冻结：真正 fullscreen 自动隐藏、退出后无焦点抢占恢复、普通最大化保持显示、manual DND 不隐藏、位置/尺寸/model identity/topmost 保持；隐藏期间 DesktopSession/Spine/Special transaction 不销毁或重播，恢复后的 Click、Drag、Interaction、Special、右键菜单与 Scheduler v2.1 行为均正常。验收还覆盖了角色及皮肤 session rebuild，未引入任何角色专用逻辑。
 
 ## Disturbance Policy v1 — Awaiting Manual Acceptance
 
