@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DisturbanceState,
   evaluateDisturbancePolicy,
+  shouldAutoHideDesktop,
   type DisturbanceMode,
 } from "../src/main/disturbance-policy.js";
 import type { PetState } from "../src/main/fsm.js";
@@ -89,4 +90,20 @@ describe("manual and fullscreen DND source merging", () => {
     state.setManualDnd(false);
     expect(state.snapshot().effectiveMode).toBe("NORMAL");
   });
+
+  it.each([
+    [false, false, false],
+    [true, false, false],
+    [false, true, true],
+    [true, true, true],
+  ] as const)(
+    "manual=%s fullscreen=%s -> autoHide=%s",
+    (manual, fullscreen, expected) => {
+      const state = new DisturbanceState();
+      state.setManualDnd(manual);
+      state.setAutoFullscreenDnd(fullscreen);
+
+      expect(shouldAutoHideDesktop(state.snapshot())).toBe(expected);
+    },
+  );
 });

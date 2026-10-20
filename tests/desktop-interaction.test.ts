@@ -95,4 +95,21 @@ describe("mouse passthrough controller", () => {
     expect(controller.ignoringMouse).toBe(true);
     expect(apply).toHaveBeenLastCalledWith(true, true);
   });
+
+  it("forces passthrough while fullscreen presence is hidden", () => {
+    const apply = vi.fn();
+    const controller = new MousePassthroughController(apply);
+    controller.setInteractive(true);
+
+    controller.setSuppressed(true);
+    controller.setDragging(true);
+
+    expect(controller.ignoringMouse).toBe(true);
+    expect(apply).toHaveBeenLastCalledWith(true, true);
+
+    controller.setInteractive(false);
+    controller.setDragging(false);
+    controller.setSuppressed(false);
+    expect(controller.ignoringMouse).toBe(true);
+  });
 });

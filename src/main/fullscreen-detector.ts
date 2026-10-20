@@ -43,7 +43,7 @@ export function classifyForegroundWindow(
 
 export class FullscreenDndDebouncer {
   readonly #confirmationSamples: number;
-  #current = false;
+  #current: boolean | null = null;
   #candidate: boolean | null = null;
   #candidateSamples = 0;
 
@@ -55,7 +55,7 @@ export class FullscreenDndDebouncer {
   }
 
   update(fullscreen: boolean): boolean | null {
-    if (fullscreen === this.#current) {
+    if (this.#current !== null && fullscreen === this.#current) {
       this.#candidate = null;
       this.#candidateSamples = 0;
       return null;
@@ -92,7 +92,11 @@ export class WindowsFullscreenDetector {
   }
 
   start(): void {
-    if (this.#helper || process.platform !== "win32") return;
+    if (this.#helper) return;
+    if (process.platform !== "win32") {
+      this.#options.onChange(false);
+      return;
+    }
     this.#stopping = false;
     const script = fullscreenProbeScript(
       this.#options.ownProcessId ?? process.pid,
@@ -113,9 +117,9 @@ export class WindowsFullscreenDetector {
     this.#helper.on("error", (error) => this.#options.onError?.(error));
     this.#helper.on("exit", (code, signal) => {
       this.#helper = undefined;
-      if (!this.#stopping && code && code !== 0) {
+      if (!this.#stopping) {
         this.#options.onError?.(new Error(
-          `Fullscreen detector exited with code ${code}${signal ? ` (${signal})` : ""}`,
+          `Fullscreen detector exited unexpectedly with code ${code}${signal ? ` (${signal})` : ""}`,
         ));
       }
     });
@@ -130,6 +134,7 @@ export class WindowsFullscreenDetector {
   }
 
   #consume(chunk: string): void {
+    if (this.#stopping) return;
     this.#stdoutBuffer += chunk;
     const lines = this.#stdoutBuffer.split(/\r?\n/);
     this.#stdoutBuffer = lines.pop() ?? "";

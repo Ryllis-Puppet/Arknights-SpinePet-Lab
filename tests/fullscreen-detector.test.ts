@@ -49,6 +49,14 @@ describe("foreground fullscreen geometry", () => {
 });
 
 describe("fullscreen DND debounce", () => {
+  it("reports the first stable non-fullscreen state so startup can present without flashing", () => {
+    const debounce = new FullscreenDndDebouncer(2);
+
+    expect(debounce.update(false)).toBeNull();
+    expect(debounce.update(false)).toBe(false);
+    expect(debounce.update(false)).toBeNull();
+  });
+
   it("requires two agreeing samples to enter and leave fullscreen", () => {
     const debounce = new FullscreenDndDebouncer(2);
 

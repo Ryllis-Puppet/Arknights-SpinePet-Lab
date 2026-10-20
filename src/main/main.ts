@@ -13,7 +13,6 @@ import {
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   expandedContentBounds,
-  showDesktopWindow,
   translateBoundsWithContentMove,
   type ViewportOverflow,
 } from "./desktop-window.js";
@@ -68,10 +67,12 @@ import {
 } from "./desktop-switch.js";
 import {
   DisturbanceState,
+  shouldAutoHideDesktop,
   type DisturbanceMode,
   type DisturbanceSnapshot,
 } from "./disturbance-policy.js";
 import { WindowsFullscreenDetector } from "./fullscreen-detector.js";
+import { DesktopPresenceController } from "./desktop-presence.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -463,6 +464,7 @@ interface DesktopMousePassthrough {
   readonly ignoringMouse: boolean;
   readonly interactionBounds: InteractionBounds | undefined;
   setDragging(dragging: boolean): void;
+  setPresenceHidden(hidden: boolean): void;
   refresh(): void;
   dispose(): void;
 }
@@ -491,6 +493,7 @@ interface DesktopScaleController {
 interface DesktopDisturbanceController {
   snapshot(): DisturbanceSnapshot;
   setManualDnd(enabled: boolean): void;
+  whenFullscreenSettled(): Promise<DisturbanceSnapshot>;
   dispose(): void;
 }
 
@@ -576,6 +579,14 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
       return interactionBounds ? { ...interactionBounds } : undefined;
     },
     setDragging: (dragging) => controller.setDragging(dragging),
+    setPresenceHidden: (hidden) => {
+      if (hidden) {
+        pointerScreenPosition = undefined;
+        controller.setInteractive(false);
+      }
+      controller.setSuppressed(hidden);
+      if (!hidden) refresh();
+    },
     refresh,
     dispose: () => {
       ipcMain.removeListener("desktop:set-interaction-bounds", onInteractionBounds);
@@ -583,6 +594,26 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
       ipcMain.removeListener("desktop:clear-pointer", onPointerCleared);
     },
   };
+}
+
+function installDesktopPresence(
+  win: BrowserWindow,
+  mousePassthrough: DesktopMousePassthrough,
+  initialFullscreen: boolean,
+): DesktopPresenceController {
+  return new DesktopPresenceController({
+    isDestroyed: () => win.isDestroyed(),
+    hide: () => win.hide(),
+    show: () => win.show(),
+    showInactive: () => win.showInactive(),
+    setAlwaysOnTop: (enabled) => win.setAlwaysOnTop(enabled),
+    setBackgroundThrottling: (allowed) => {
+      if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(allowed);
+    },
+  }, {
+    initialFullscreen,
+    onVisibilityChange: (visible) => mousePassthrough.setPresenceHidden(!visible),
+  });
 }
 
 function isPoint(value: unknown): value is Point {
@@ -809,8 +840,18 @@ function installDesktopContextMenu(
 function installDesktopDisturbance(
   win: BrowserWindow,
   state: DisturbanceState,
+  onAutoFullscreenChanged: (fullscreen: boolean) => void = () => undefined,
 ): DesktopDisturbanceController {
   const debug = process.env.SPINEPET_DEBUG_TIMING === "1";
+  let resolveFullscreenSettled: ((snapshot: DisturbanceSnapshot) => void) | undefined;
+  const fullscreenSettled = new Promise<DisturbanceSnapshot>((resolve) => {
+    resolveFullscreenSettled = resolve;
+  });
+  const settleFullscreen = (): void => {
+    if (!resolveFullscreenSettled) return;
+    resolveFullscreenSettled(state.snapshot());
+    resolveFullscreenSettled = undefined;
+  };
   const publish = (previousMode: DisturbanceMode): void => {
     const snapshot = state.snapshot();
     if (debug) {
@@ -820,27 +861,39 @@ function installDesktopDisturbance(
       win.webContents.send("desktop:disturbance-mode-changed", snapshot.effectiveMode);
     }
   };
-  const update = (source: "manual" | "fullscreen", enabled: boolean): void => {
+  const updateManual = (enabled: boolean): void => {
     const previous = state.snapshot();
-    const changed = source === "manual"
-      ? state.setManualDnd(enabled)
-      : state.setAutoFullscreenDnd(enabled);
+    const changed = state.setManualDnd(enabled);
     if (changed) publish(previous.effectiveMode);
+  };
+  const updateFullscreen = (enabled: boolean): void => {
+    const previous = state.snapshot();
+    const changed = state.setAutoFullscreenDnd(enabled);
+    if (enabled) {
+      if (changed) publish(previous.effectiveMode);
+      onAutoFullscreenChanged(shouldAutoHideDesktop(state.snapshot()));
+    } else {
+      onAutoFullscreenChanged(shouldAutoHideDesktop(state.snapshot()));
+      if (changed) publish(previous.effectiveMode);
+    }
+    settleFullscreen();
   };
   ipcMain.handle("desktop:get-disturbance-state", (event): DisturbanceSnapshot => {
     if (event.sender !== win.webContents) throw new Error("Invalid disturbance state request");
     return state.snapshot();
   });
   const detector = new WindowsFullscreenDetector({
-    onChange: (fullscreen) => update("fullscreen", fullscreen),
+    onChange: updateFullscreen,
     onError: (error) => {
       if (debug) console.warn(`[DND] fullscreen detector: ${error.message}`);
+      settleFullscreen();
     },
   });
   detector.start();
   return {
     snapshot: () => state.snapshot(),
-    setManualDnd: (enabled) => update("manual", enabled),
+    setManualDnd: updateManual,
+    whenFullscreenSettled: () => fullscreenSettled,
     dispose: () => {
       detector.stop();
       ipcMain.removeHandler("desktop:get-disturbance-state");
@@ -1306,6 +1359,11 @@ async function openSwitchableDesktopPreview(
       const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
       session.installDisposer(() => installDesktopBehaviorTimeline(win));
       const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
+      const presence = session.install(() => installDesktopPresence(
+        win,
+        mousePassthrough,
+        shouldAutoHideDesktop(disturbanceState.snapshot()),
+      ));
       const displayWorkArea = screen.getPrimaryDisplay().workArea;
       const placementArea = {
         x: displayWorkArea.x + 2,
@@ -1338,7 +1396,11 @@ async function openSwitchableDesktopPreview(
         installDesktopScale(win, specialWindow, scaleOwner)
       ));
       const disturbance = session.install(() => (
-        installDesktopDisturbance(win, disturbanceState)
+        installDesktopDisturbance(
+          win,
+          disturbanceState,
+          (fullscreen) => { void presence.setFullscreen(fullscreen); },
+        )
       ));
       const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
       await win.loadFile(renderer, {
@@ -1417,7 +1479,8 @@ async function openSwitchableDesktopPreview(
       console.log(`[desktop] ${desktopDiagnostics.characterName} / ${desktopDiagnostics.skin} / ${desktopDiagnostics.modelType}; ${desktopDiagnostics.animation}; Spine ${desktopDiagnostics.spineVersion}`);
       console.log(`[desktop] userScale=${scaleController.userScale}; identity=${JSON.stringify(prepared.request)}`);
       quitWhenWindowsClose = true;
-      showDesktopWindow(win);
+      await disturbance.whenFullscreenSettled();
+      presence.present();
       return runtime;
     } catch (error) {
       session.abort();
@@ -1497,6 +1560,11 @@ async function openDesktopPreview(
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
   const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
   const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
+  const presence = session.install(() => installDesktopPresence(
+    win,
+    mousePassthrough,
+    shouldAutoHideDesktop(disturbanceState.snapshot()),
+  ));
   const displayWorkArea = screen.getPrimaryDisplay().workArea;
   const placementArea = {
     x: displayWorkArea.x + 2,
@@ -1532,7 +1600,11 @@ async function openDesktopPreview(
     installDesktopSpecialWindow(win, mousePassthrough.refresh)
   ));
   const scaleController = session.install(() => installDesktopScale(win, specialWindow));
-  const disturbance = session.install(() => installDesktopDisturbance(win, disturbanceState));
+  const disturbance = session.install(() => installDesktopDisturbance(
+    win,
+    disturbanceState,
+    (fullscreen) => { void presence.setFullscreen(fullscreen); },
+  ));
   session.installDisposer(
     () => installDesktopContextMenu(win, () => scaleController.userScale, disturbance),
   );
@@ -1593,7 +1665,8 @@ async function openDesktopPreview(
   if (!verifyOnly) {
     console.log("[desktop] size control: right-click the character, then choose 小（75%）/ 中（100%）/ 大（125%）");
     quitWhenWindowsClose = true;
-    showDesktopWindow(win);
+    await disturbance.whenFullscreenSettled();
+    presence.present();
     return;
   }
 

@@ -25,6 +25,12 @@ export interface DisturbanceSnapshot {
   effectiveMode: DisturbanceMode;
 }
 
+export function shouldAutoHideDesktop(
+  snapshot: Pick<DisturbanceSnapshot, "autoFullscreenDnd">,
+): boolean {
+  return snapshot.autoFullscreenDnd;
+}
+
 export function evaluateDisturbancePolicy(
   context: DisturbanceContext,
 ): DisturbanceDecision {

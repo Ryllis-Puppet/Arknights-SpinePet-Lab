@@ -124,6 +124,8 @@ Manual Drag 的 renderer→main position update 使用 latest-wins coalescing，
 
 Windows 上的透明桌面窗口在隐藏状态设置 `alwaysOnTop` 后，`show()` 可能未保留可见层级。所有正式 desktop 启动路径因此统一先显示窗口，再立即重新声明 `setAlwaysOnTop(true)`；创建参数仍保留 `alwaysOnTop: true`。隐藏 acceptance 窗口的 `isAlwaysOnTop()` 返回值不能代表实际显示后的层级，不再作为验收条件；启动顺序由纯窗口 seam 回归覆盖，真实启动由桌面可见性检查确认。
 
+Desktop Presence v1 不新增 fullscreen detector。Disturbance Policy 的 `autoFullscreenDnd` 是唯一自动隐藏来源；manual DND 只参与 effective behavior DND，不参与窗口可见性。首次显示必须等待 detector 首个稳定双采样结果，session rebuild 从共享 DisturbanceState 继承当前 fullscreen 状态。正常启动保留 `show() -> setAlwaysOnTop(true)`，fullscreen 恢复固定为 `showInactive() -> setAlwaysOnTop(true)`，并以 revision、session dispose 与 destroyed-window guard 防止 stale restore。hide/show 不调用 close/destroy/setBounds，不触发位置保存或 renderer/Spine 重建。隐藏时 mouse passthrough 强制开启，Chromium background throttling 临时恢复为 allowed；恢复前再关闭 throttling，使既有 Special completion/revision transaction 在可见帧恢复后继续，而不是用固定 timer 伪造 completion 或重播动画。
+
 ## Stage Freeze — Interaction v1 + Drag latest-wins + Windows topmost lifecycle fix
 
 本阶段以 `c3b47e8` 为最终稳定代码基线并正式冻结。Behavior、Placement、Presentation 是三个正交语义层：Behavior 持有 committed 行为及其 completion/timer 语义；Placement 只描述候选手势与 Dragging；Presentation Resolver 无状态地选择 animation/facing。Drag 永远不是 Behavior state。只有 Relax/Move 可在横向 Drag 中借用 Move presentation；Interact/Sit/Sleep/Special 始终保留自己的 committed animation。
