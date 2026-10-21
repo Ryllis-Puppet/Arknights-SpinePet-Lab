@@ -1,5 +1,15 @@
 # Decisions
 
+## Fullscreen helper 使用 App 级恢复 owner
+
+Windows fullscreen probe 是 Electron App 级基础设施，不属于某个角色/皮肤 `DesktopSession`。`DesktopFullscreenOwner` 在桌宠 App 生命周期内只创建一个 `WindowsFullscreenDetector`；Session rebuild 只退订旧窗口并订阅新窗口，继续复用同一个 `DisturbanceState`、`DesktopVisibilityState` 与 helper。App exit 明确 stop owner，使 retry timer、generation 和旧 child callback 在窗口/Session 销毁前失效。
+
+detector 生命周期固定为 `STOPPED / RECOVERING / HEALTHY / DEGRADED`。start 或 helper 故障后先进入 RECOVERING；只有通过结构校验的 foreground-window sample 才进入 HEALTHY，且 fullscreen 结果继续使用既有两次连续样本确认。非主动 child `error/exit` 和同步 spawn failure 统一进入 capped exponential backoff：`1s / 2s / 4s / 8s / 15s / 30s`，之后保持 30s。每个 child 有独立 generation、stdout buffer 和 listener 集合；同一故障的 `error + exit` 只能消费一次，旧 generation 的迟到 stdout 不产生状态变化。
+
+故障后 10s recovery grace 内保留最后可信的自动 fullscreen 状态，避免瞬时 hide/show。10s 内仍无有效采样则 DEGRADED，并 fail-open 释放自动控制：只写 `autoFullscreenDnd=false` 与 `fullscreenHidden=false`，绝不写 `manualDnd/manualHidden`。后续有效采样会重置退避，但自动状态仍必须重新通过既有双采样防抖后才提交给 Disturbance/Presence。
+
+受控 Windows 人工故障注入不增加产品菜单。仅在既有 `SPINEPET_DEBUG_TIMING=1` 下输出 `helper pid` 和 Electron `ownerPid`；结束 helper 前必须核对 PID、父 PID、`powershell.exe` 名称及 `-EncodedCommand`，禁止按名称批量结束 PowerShell。
+
 ## Electron + PixiJS WebGL + @pixi-spine/runtime-3.8
 
 阿米娅(医疗)的真实 `3.8.99` 二进制已由 `@pixi-spine/runtime-3.8@4.0.6` 成功解析，并在 PixiJS 7.4.3 WebGL 中完整执行 6 个动画、1,227 个渲染帧。该模型实际包含 weighted mesh、deform、clipping、draw-order、IK 和 transform constraint，且没有 two-color tint 或非 normal blend；因此当前基线采用 Electron 普通调试窗口 + PixiJS WebGL + 固定 3.8 runtime，而不自行实现 Spine parser/renderer。

@@ -1,13 +1,23 @@
 # Status
 
-## Technical Debt Convergence v2 / Stage 1 — Automated Complete, Awaiting Manual Review
+## Technical Debt Convergence v2 / Stage 2 — Automated Complete, Awaiting Manual Review
+
+- P1-2 根因已修复：旧 `WindowsFullscreenDetector` 在非主动 `error/exit` 后只清空 helper 并上报，既不重启也不清理最后的自动全屏状态；owner 的错误回调只解除启动等待，因此 `autoFullscreenDnd/fullscreenHidden` 会永久停在故障前的值。
+- detector 现在具有 `STOPPED / HEALTHY / RECOVERING / DEGRADED` 生命周期。异常 `error/exit` 与同步 spawn failure 共用单一恢复入口；同一 generation 只安排一个 retry，旧 child 的 stdout/error/exit listener 与 buffer 会失效，退避固定为 `1s → 2s → 4s → 8s → 15s → 30s` 并以 30s 封顶。只有结构有效的真实采样才进入 HEALTHY 并重置连续失败计数，恢复后的 fullscreen true/false 仍须经过既有双采样稳定器。
+- 连续 10s 没有有效采样时进入 DEGRADED，并只释放自动来源：`autoFullscreenDnd=false`、`fullscreenHidden=false`。grace 内保留最后可信状态以避免闪烁；`manualDnd` 与 `manualHidden` 均不修改，因此手动隐藏仍保持隐藏。恢复后由现有 Disturbance/Presence 路径重新 hide/show，没有绕过 `DesktopPresenceController`。
+- fullscreen helper 已提升为 Electron App 级 `DesktopFullscreenOwner`，角色/皮肤 `DesktopSession` rebuild 只替换订阅，不重建 helper。stop/app exit 会先使 generation、retry timer 与旧 child callback 失效，再结束准确归属的 helper；晚到采样不能修改新 Session 或已销毁窗口。
+- 新增 13 个 deterministic Vitest，使用 fake child、fake clock 与受控 timer 覆盖启动采样、stop、runtime exit、child error、error+exit 去重、spawn failure、退避/上限/重置、无效与迟到采样、10s 降级、manual source 保留、恢复 hide/show、Session 订阅替换及 App stop 残留进程防护。既有 fullscreen geometry/maximized 与双采样防抖继续通过。
+- 完整非沙箱 Windows `npm run verify` 已通过：30 test files / 296 tests、strict TypeScript、production build、2 acceptance files / 3 runtime tests，以及全部 Electron/WebGL player、默认 desktop、Special、非阿米娅和四段 session-switch acceptance。
+- 真实 Windows 故障注入使用 `SPINEPET_DEBUG_TIMING=1` 启动；日志同时给出本程序的 `helper pid` 与 `ownerPid`。人工操作前须用 `Win32_Process` 核对该 PID 的 `ParentProcessId=ownerPid`、进程名为 `powershell.exe` 且 command line 含 `-EncodedCommand`，然后只对该 PID 执行 `Stop-Process`。Stage 2 尚未 Frozen，等待 A–F 人工验收。
+
+## Technical Debt Convergence v2 / Stage 1 — Frozen
 
 - 生产 Scheduler 配置已按代码与启动脚本复核：`npm run spinepet` 不注入 Scheduler 环境变量，缺省仍为 `legacy`；只有显式 `SPINEPET_SCHEDULER=v2.1` 才运行 v2.1。本阶段未修改默认模式、profile 或任何 Scheduler 行为参数。
 - P1-3 已定向修复：角色包 `manifest.json` 使用同目录唯一临时文件，完整写入并 `fsync` 文件内容后以 rename 原子提交。Windows replace 失败时不删除旧目标，只清理本事务临时文件，因此已有有效 manifest 保持不变。
 - 损坏或不可信 manifest 会记录诊断并失去 cache-hit 资格；已有资源不会在缺少可信 size/SHA-256 时直接标记 valid，而是重新下载并通过 runtime、SHA-256、atlas page 与 Spine version 校验后再提交新 manifest。
 - `DesktopModelSwitchTransaction.stop()` 现在取消在途 prepare；同一 `AbortSignal` 贯穿资源下载、runtime exercise、manifest validation 与最终提交。退出后的迟到 resolve/reject 统一归类为 `exiting`，不再 activate 新 Session、提交新角色或向已释放旧 Session 发送恢复请求。
 - 完整非沙箱 Windows `npm run verify` 已通过：29 test files / 283 tests、strict TypeScript、production build、2 acceptance files / 3 runtime tests，以及全部 Electron/WebGL player、desktop、Special、非阿米娅和四段 session-switch acceptance。ModelIdentity、Position Store 与 single-session invariant 均通过既有回归。
-- 本条只记录自动验证结果。Desktop Control v1、Disturbance Policy v1、Behavior Scheduler v2.1 的既有人工验收标签未擅自改写；Stage 1 尚未宣布冻结，等待人工审核。
+- Stage 1 人工审核已完成并正式冻结。Stage 2 未修改角色包事务、Scheduler、Desktop Presence、DND、Session rebuild、Position/Home Anchor 或 Pixi/Spine runtime 的既有产品规则。
 
 ## Desktop Activity Area v1 — Frozen
 

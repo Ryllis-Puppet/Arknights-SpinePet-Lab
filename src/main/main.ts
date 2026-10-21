@@ -88,11 +88,9 @@ import {
 } from "./desktop-switch.js";
 import {
   DisturbanceState,
-  shouldAutoHideDesktop,
-  type DisturbanceMode,
   type DisturbanceSnapshot,
 } from "./disturbance-policy.js";
-import { WindowsFullscreenDetector } from "./fullscreen-detector.js";
+import { DesktopFullscreenOwner } from "./desktop-fullscreen-owner.js";
 import {
   DesktopPresenceController,
   DesktopVisibilityState,
@@ -906,66 +904,52 @@ function installDesktopContextMenu(
 
 function installDesktopDisturbance(
   win: BrowserWindow,
-  state: DisturbanceState,
-  onAutoFullscreenChanged: (fullscreen: boolean) => void = () => undefined,
+  owner: DesktopFullscreenOwner,
 ): DesktopDisturbanceController {
   const debug = process.env.SPINEPET_DEBUG_TIMING === "1";
-  let resolveFullscreenSettled: ((snapshot: DisturbanceSnapshot) => void) | undefined;
-  const fullscreenSettled = new Promise<DisturbanceSnapshot>((resolve) => {
-    resolveFullscreenSettled = resolve;
-  });
-  const settleFullscreen = (): void => {
-    if (!resolveFullscreenSettled) return;
-    resolveFullscreenSettled(state.snapshot());
-    resolveFullscreenSettled = undefined;
-  };
-  const publish = (previousMode: DisturbanceMode): void => {
-    const snapshot = state.snapshot();
+  const unsubscribe = owner.subscribe((snapshot, previousMode) => {
     if (debug) {
       console.log(`[DND] manual=${snapshot.manualDnd ? "on" : "off"} fullscreen=${snapshot.autoFullscreenDnd ? "on" : "off"} effective=${snapshot.effectiveMode}`);
     }
     if (snapshot.effectiveMode !== previousMode && !win.isDestroyed()) {
       win.webContents.send("desktop:disturbance-mode-changed", snapshot.effectiveMode);
     }
-  };
-  const updateManual = (enabled: boolean): void => {
-    const previous = state.snapshot();
-    const changed = state.setManualDnd(enabled);
-    if (changed) publish(previous.effectiveMode);
-  };
-  const updateFullscreen = (enabled: boolean): void => {
-    const previous = state.snapshot();
-    const changed = state.setAutoFullscreenDnd(enabled);
-    if (enabled) {
-      if (changed) publish(previous.effectiveMode);
-      onAutoFullscreenChanged(shouldAutoHideDesktop(state.snapshot()));
-    } else {
-      onAutoFullscreenChanged(shouldAutoHideDesktop(state.snapshot()));
-      if (changed) publish(previous.effectiveMode);
-    }
-    settleFullscreen();
-  };
+  });
   ipcMain.handle("desktop:get-disturbance-state", (event): DisturbanceSnapshot => {
     if (event.sender !== win.webContents) throw new Error("Invalid disturbance state request");
-    return state.snapshot();
+    return owner.snapshot();
   });
-  const detector = new WindowsFullscreenDetector({
-    onChange: updateFullscreen,
-    onError: (error) => {
-      if (debug) console.warn(`[DND] fullscreen detector: ${error.message}`);
-      settleFullscreen();
-    },
-  });
-  detector.start();
   return {
-    snapshot: () => state.snapshot(),
-    setManualDnd: updateManual,
-    whenFullscreenSettled: () => fullscreenSettled,
+    snapshot: () => owner.snapshot(),
+    setManualDnd: (enabled) => owner.setManualDnd(enabled),
+    whenFullscreenSettled: () => owner.whenFullscreenSettled(),
     dispose: () => {
-      detector.stop();
+      unsubscribe();
       ipcMain.removeHandler("desktop:get-disturbance-state");
     },
   };
+}
+
+function createDesktopFullscreenOwner(
+  state: DisturbanceState,
+  visibility: DesktopVisibilityState,
+): DesktopFullscreenOwner {
+  const debug = process.env.SPINEPET_DEBUG_TIMING === "1";
+  return new DesktopFullscreenOwner(state, visibility, {
+    onError: (error) => {
+      if (debug) console.warn(`[DND] fullscreen detector: ${error.message}`);
+    },
+    onStateChange: (detectorState) => {
+      if (debug) console.log(`[DND] fullscreen detector state=${detectorState}`);
+    },
+    onHelperStarted: (pid) => {
+      if (debug) {
+        console.log(
+          `[DND] fullscreen helper started pid=${pid ?? "unknown"} ownerPid=${process.pid}`,
+        );
+      }
+    },
+  });
 }
 
 function installDesktopBehaviorTimeline(win: BrowserWindow): () => void {
@@ -1328,6 +1312,9 @@ async function openSwitchableDesktopPreview(
   const scaleOwner = new CommittedUserScale();
   const disturbanceState = new DisturbanceState();
   const visibilityState = new DesktopVisibilityState();
+  const fullscreenOwner = createDesktopFullscreenOwner(disturbanceState, visibilityState);
+  app.once("will-quit", () => fullscreenOwner.stop());
+  fullscreenOwner.start();
   const catalogs = new Map<string, ResolvedCharacter>();
   const assetsRoot = join(projectRoot, "assets", "characters");
   const positionFile = join(app.getPath("userData"), "desktop-positions.json");
@@ -1338,7 +1325,10 @@ async function openSwitchableDesktopPreview(
   let pendingExitSession: DesktopExitSession | undefined;
   let trayController: DesktopTrayController | undefined;
   const exitController = new DesktopExitController({
-    stopSessionRebuild: () => transaction?.stop(),
+    stopSessionRebuild: () => {
+      transaction?.stop();
+      fullscreenOwner.stop();
+    },
     stopListeners: () => { desktopExitInProgress = true; },
     getActiveSession: () => transaction?.current ?? pendingExitSession,
     getPendingSession: () => {
@@ -1574,8 +1564,7 @@ async function openSwitchableDesktopPreview(
       const disturbance = session.install(() => (
         installDesktopDisturbance(
           win,
-          disturbanceState,
-          (fullscreen) => visibilityState.setFullscreenHidden(fullscreen),
+          fullscreenOwner,
         )
       ));
       const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
@@ -1787,6 +1776,9 @@ async function openDesktopPreview(
   try {
   const disturbanceState = new DisturbanceState();
   const visibilityState = new DesktopVisibilityState();
+  const fullscreenOwner = createDesktopFullscreenOwner(disturbanceState, visibilityState);
+  app.once("will-quit", () => fullscreenOwner.stop());
+  fullscreenOwner.start();
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
   const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
@@ -1833,8 +1825,7 @@ async function openDesktopPreview(
   const scaleController = session.install(() => installDesktopScale(win, specialWindow));
   const disturbance = session.install(() => installDesktopDisturbance(
     win,
-    disturbanceState,
-    (fullscreen) => visibilityState.setFullscreenHidden(fullscreen),
+    fullscreenOwner,
   ));
   session.installDisposer(
     () => installDesktopContextMenu(
