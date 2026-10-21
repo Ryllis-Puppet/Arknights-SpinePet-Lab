@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { validateManifest } from "../src/main/validator.js";
+import { inspectAndExerciseRuntime } from "../src/main/runtime-validator.js";
 import type { CharacterManifest } from "../src/main/types.js";
 
 const created: string[] = [];
@@ -11,6 +12,58 @@ afterEach(async () => {
 });
 
 describe("validateManifest", () => {
+  it("does not begin resource validation after preparation is cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort(new DOMException("exit", "AbortError"));
+    const manifest = {
+      schemaVersion: 1,
+      characterName: "cancelled",
+      internalId: "char_cancelled",
+      source: "PRTS Wiki",
+      sourcePage: "https://prts.wiki/w/cancelled",
+      spineMetaUrl: "https://torappu.prts.wiki/assets/char_spine/cancelled/meta.json",
+      skin: "默认",
+      modelType: "基建",
+      resourcePrefix: "https://torappu.prts.wiki/assets/char_spine/cancelled/",
+      skeleton: "missing.skel",
+      atlas: "missing.atlas",
+      textures: [],
+      files: [],
+      spineVersion: null,
+      animations: [],
+      validation: { status: "invalid", checkedAt: new Date(0).toISOString(), errors: [] },
+    } satisfies CharacterManifest;
+
+    await expect(validateManifest(manifest, process.cwd(), controller.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("does not begin runtime validation after preparation is cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort(new DOMException("exit", "AbortError"));
+    const manifest = {
+      schemaVersion: 1,
+      characterName: "cancelled",
+      internalId: "char_cancelled",
+      source: "PRTS Wiki",
+      sourcePage: "https://prts.wiki/w/cancelled",
+      spineMetaUrl: "https://torappu.prts.wiki/assets/char_spine/cancelled/meta.json",
+      skin: "默认",
+      modelType: "基建",
+      resourcePrefix: "https://torappu.prts.wiki/assets/char_spine/cancelled/",
+      skeleton: "missing.skel",
+      atlas: "missing.atlas",
+      textures: [],
+      files: [],
+      spineVersion: null,
+      animations: [],
+      validation: { status: "invalid", checkedAt: new Date(0).toISOString(), errors: [] },
+    } satisfies CharacterManifest;
+
+    await expect(inspectAndExerciseRuntime(manifest, process.cwd(), controller.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("detects a corrupted cached file by its recorded SHA-256", async () => {
     await mkdir(join(process.cwd(), ".cache"), { recursive: true });
     const root = await mkdtemp(join(process.cwd(), ".cache", "validator-"));

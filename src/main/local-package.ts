@@ -18,11 +18,15 @@ export function localManifestPath(
   );
 }
 
-export async function loadLocalCharacterPackage(manifestPath: string): Promise<{
+export async function loadLocalCharacterPackage(
+  manifestPath: string,
+  signal?: AbortSignal,
+): Promise<{
   manifest: CharacterManifest;
   modelDir: string;
 }> {
-  const { manifest, errors } = await validateManifestFile(manifestPath);
+  const { manifest, errors } = await validateManifestFile(manifestPath, signal);
+  signal?.throwIfAborted();
   if (errors.length) {
     throw new Error(`本地角色包校验失败:\n${errors.map((error) => `- ${error}`).join("\n")}`);
   }

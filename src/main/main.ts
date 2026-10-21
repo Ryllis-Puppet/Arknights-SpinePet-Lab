@@ -1361,7 +1361,11 @@ async function openSwitchableDesktopPreview(
     app.once("will-quit", () => trayController?.dispose());
   }
 
-  const prepareSwitch = async (request: ModelSwitchRequest): Promise<PreparedDesktopModel> => {
+  const prepareSwitch = async (
+    request: ModelSwitchRequest,
+    signal: AbortSignal,
+  ): Promise<PreparedDesktopModel> => {
+    signal.throwIfAborted();
     const resolved = catalogs.get(request.characterId);
     if (!resolved) throw new Error(`缺少角色 ${request.characterName} 的已解析 PRTS metadata`);
     const result = await downloadCharacter(
@@ -1369,13 +1373,20 @@ async function openSwitchableDesktopPreview(
       assetsRoot,
       request.skinId,
       request.modelType,
+      { signal },
     );
+    signal.throwIfAborted();
     const identity = modelIdentityFromManifest(result.manifest);
     if (!sameModelIdentity(identity, request)) {
       throw new Error(`准备结果 identity 与切换请求不一致: ${JSON.stringify(identity)}`);
     }
-    const localPackage = await loadLocalCharacterPackage(result.manifestPath);
-    const diagnostics = await inspectAndExerciseRuntime(localPackage.manifest, localPackage.modelDir);
+    const localPackage = await loadLocalCharacterPackage(result.manifestPath, signal);
+    const diagnostics = await inspectAndExerciseRuntime(
+      localPackage.manifest,
+      localPackage.modelDir,
+      signal,
+    );
+    signal.throwIfAborted();
     if (diagnostics.warnings.length) {
       console.warn(`[switch] runtime warnings: ${diagnostics.warnings.join("; ")}`);
     }

@@ -205,3 +205,13 @@ DND 不是暂停、冻结或强制休息。纯 `Disturbance Policy` 允许 Relax
 Behavior Scheduler v2.1 只在 Normal Activity 的 Move eligibility 与 Special lane 查询 policy，Rest Progression 完全不读取 DND。Special rare-event clock 到期但被 DND 阻止时保留原到期事件为 `specialPending`，不重抽 `nextSpecialAt`；DND 解除后按 production 15s、Debug Acceptance 5s 的 post-DND grace 等待安全 Relax，播放 completion 后才清 pending 并生成下一次 rare-event schedule。
 
 Windows fullscreen detection 位于独立 adapter，不进入 Scheduler 或 `main.ts` 的几何规则。前台窗口必须覆盖其 primary monitor bounds；只覆盖 workArea 的 maximized window 明确不是 fullscreen。检测周期 750ms，进入/退出均要求连续 2 次一致样本，容忍 8px 系统边框，并排除本进程窗口、非主显示器、不可见和最小化窗口。第一版使用 Windows 自带 PowerShell 持久 helper 调用 User32，不引入 npm/native dependency、不按标题或进程名单分类，也不实现多显示器策略。
+
+## Technical Debt Convergence v2 / Stage 1
+
+角色包 manifest 采用单文件事务：在目标同目录创建带 PID 与随机 UUID 的唯一临时文件，写入完整 JSON、同步文件内容、关闭句柄后再 rename 到 `manifest.json`。不使用“先删除目标再 rename”的 Windows fallback；如果 replace 因文件锁或 I/O 错误失败，旧 manifest 原样保留，事务只清理自己的临时文件。目录 fsync 不作为 Windows 提交条件；持久性边界是临时文件内容完成 `fsync` 后的同卷原子 rename。
+
+只有结构可用且 `validation.status=valid` 的旧 manifest 能提供 cache size/SHA-256。缺失、损坏、结构异常或 invalid manifest 都不能让现有文件直接 cache hit；资源必须重新经过受限 PRTS 下载 adapter、runtime exercise、SHA-256、atlas pages 与 Spine 版本校验，最终状态按实际错误列表写为 valid 或 invalid，不允许跳过校验生成 valid。
+
+角色 prepare 的取消所有权属于 `DesktopModelSwitchTransaction`。每次 prepare 创建一个 `AbortController`，App exit 通过既有 `stopSessionRebuild()` 同步 abort；signal 传到限速等待、fetch、临时资源写入、runtime exercise、manifest validation 与 atomic commit。主动退出与真实 prepare failure 分开返回；停止后的 Promise 无论晚到 resolve 还是 reject 都只能收束为 `exiting`，不得 activate Session 或恢复已退出的旧任务。
+
+本阶段不改变 Scheduler。`npm run spinepet` 与未设置 `SPINEPET_SCHEDULER` 的生产入口继续选择 `legacy`，v2.1 仍只通过显式环境变量启用。Desktop Control、Disturbance Policy 与 Scheduler v2.1 的人工验收状态必须由项目 owner 单独确认，本自动收敛提交不构成 Stage 1 freeze。

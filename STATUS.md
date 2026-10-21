@@ -1,5 +1,14 @@
 # Status
 
+## Technical Debt Convergence v2 / Stage 1 — Automated Complete, Awaiting Manual Review
+
+- 生产 Scheduler 配置已按代码与启动脚本复核：`npm run spinepet` 不注入 Scheduler 环境变量，缺省仍为 `legacy`；只有显式 `SPINEPET_SCHEDULER=v2.1` 才运行 v2.1。本阶段未修改默认模式、profile 或任何 Scheduler 行为参数。
+- P1-3 已定向修复：角色包 `manifest.json` 使用同目录唯一临时文件，完整写入并 `fsync` 文件内容后以 rename 原子提交。Windows replace 失败时不删除旧目标，只清理本事务临时文件，因此已有有效 manifest 保持不变。
+- 损坏或不可信 manifest 会记录诊断并失去 cache-hit 资格；已有资源不会在缺少可信 size/SHA-256 时直接标记 valid，而是重新下载并通过 runtime、SHA-256、atlas page 与 Spine version 校验后再提交新 manifest。
+- `DesktopModelSwitchTransaction.stop()` 现在取消在途 prepare；同一 `AbortSignal` 贯穿资源下载、runtime exercise、manifest validation 与最终提交。退出后的迟到 resolve/reject 统一归类为 `exiting`，不再 activate 新 Session、提交新角色或向已释放旧 Session 发送恢复请求。
+- 完整非沙箱 Windows `npm run verify` 已通过：29 test files / 283 tests、strict TypeScript、production build、2 acceptance files / 3 runtime tests，以及全部 Electron/WebGL player、desktop、Special、非阿米娅和四段 session-switch acceptance。ModelIdentity、Position Store 与 single-session invariant 均通过既有回归。
+- 本条只记录自动验证结果。Desktop Control v1、Disturbance Policy v1、Behavior Scheduler v2.1 的既有人工验收标签未擅自改写；Stage 1 尚未宣布冻结，等待人工审核。
+
 ## Desktop Activity Area v1 — Frozen
 
 - 右键菜单新增“活动范围 / 自由活动 / 附近活动”两项 radio；默认 FREE，选择作为全局用户偏好写入既有 `desktop-positions.json` schema v2，可跨重启与 DesktopSession rebuild 恢复。未实现 STATIONARY、暂停或主动动作菜单。

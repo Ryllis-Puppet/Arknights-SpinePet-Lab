@@ -196,7 +196,59 @@ describe("desktop model switch transaction", () => {
     finishPrepare({ id: "cello" });
 
     await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
-    expect(events).toEqual(["pause:amiya", "save:amiya", "resume:amiya"]);
+    expect(events).toEqual(["pause:amiya", "save:amiya"]);
+    expect(transaction.current.prepared.id).toBe("amiya");
+  });
+
+  it("aborts in-flight preparation and never activates a new session after stop", async () => {
+    const events: string[] = [];
+    let observedSignal: AbortSignal | undefined;
+    let preparationStarted!: () => void;
+    const started = new Promise<void>((resolve) => { preparationStarted = resolve; });
+    const activate = vi.fn(async (prepared: Prepared) => fakeSession(prepared, events));
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      async (_request, signal) => {
+        observedSignal = signal;
+        preparationStarted();
+        if (!signal) throw new Error("prepare did not receive an AbortSignal");
+        return new Promise<Prepared>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+      activate,
+    );
+
+    const switching = transaction.switch(request);
+    await started;
+    transaction.stop();
+
+    expect(observedSignal?.aborted).toBe(true);
+    await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
+    expect(activate).not.toHaveBeenCalled();
+    expect(transaction.current.prepared.id).toBe("amiya");
+  });
+
+  it("classifies a late prepare rejection after stop as exit cancellation", async () => {
+    const events: string[] = [];
+    let rejectPrepare!: (error: unknown) => void;
+    let preparationStarted!: () => void;
+    const started = new Promise<void>((resolve) => { preparationStarted = resolve; });
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      () => new Promise<Prepared>((_resolve, reject) => {
+        rejectPrepare = reject;
+        preparationStarted();
+      }),
+      async (prepared) => fakeSession(prepared, events),
+    );
+
+    const switching = transaction.switch(request);
+    await started;
+    transaction.stop();
+    rejectPrepare(new Error("late network failure"));
+
+    await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
     expect(transaction.current.prepared.id).toBe("amiya");
   });
 

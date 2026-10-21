@@ -35,10 +35,14 @@ export class DesktopModelSwitchTransaction<TPrepared> {
   #current: SwitchableDesktopSession<TPrepared>;
   #switching = false;
   #stopped = false;
+  #prepareController: AbortController | undefined;
 
   constructor(
     initial: SwitchableDesktopSession<TPrepared>,
-    private readonly prepare: (request: ModelSwitchRequest) => Promise<TPrepared>,
+    private readonly prepare: (
+      request: ModelSwitchRequest,
+      signal: AbortSignal,
+    ) => Promise<TPrepared>,
     private readonly activate: (
       prepared: TPrepared,
     ) => Promise<SwitchableDesktopSession<TPrepared>>,
@@ -56,6 +60,10 @@ export class DesktopModelSwitchTransaction<TPrepared> {
 
   stop(): void {
     this.#stopped = true;
+    this.#prepareController?.abort(new DOMException(
+      "Desktop model preparation was cancelled because the application is exiting",
+      "AbortError",
+    ));
   }
 
   async switch(request: ModelSwitchRequest): Promise<ModelSwitchResult> {
@@ -73,12 +81,21 @@ export class DesktopModelSwitchTransaction<TPrepared> {
       if (this.#stopped) return { switched: false, reason: "exiting" };
 
       let prepared: TPrepared;
+      const prepareController = new AbortController();
+      this.#prepareController = prepareController;
       try {
-        prepared = await this.prepare(request);
+        prepared = await this.prepare(request, prepareController.signal);
       } catch (error) {
+        if (this.#stopped || prepareController.signal.aborted) {
+          return { switched: false, reason: "exiting" };
+        }
         await previous.cancelSwitch();
         paused = false;
         return { switched: false, reason: "prepare-failed", error };
+      } finally {
+        if (this.#prepareController === prepareController) {
+          this.#prepareController = undefined;
+        }
       }
 
       if (this.#stopped) return { switched: false, reason: "exiting" };
@@ -106,7 +123,7 @@ export class DesktopModelSwitchTransaction<TPrepared> {
         return { switched: false, reason: "activation-failed", error };
       }
     } finally {
-      if (paused) await previous.cancelSwitch();
+      if (paused && !this.#stopped) await previous.cancelSwitch();
       this.#switching = false;
     }
   }

@@ -3,6 +3,11 @@ import {
   DesktopExitController,
   type DesktopExitSession,
 } from "../src/main/desktop-exit.js";
+import {
+  DesktopModelSwitchTransaction,
+  type ModelSwitchRequest,
+  type SwitchableDesktopSession,
+} from "../src/main/desktop-switch.js";
 
 function session(events: string[], name = "active"): DesktopExitSession {
   return {
@@ -12,6 +17,59 @@ function session(events: string[], name = "active"): DesktopExitSession {
 }
 
 describe("safe desktop exit", () => {
+  it("cancels in-flight model preparation before disposing the active session", async () => {
+    const events: string[] = [];
+    const request: ModelSwitchRequest = {
+      characterId: "char_new",
+      skinId: "skin_new",
+      modelId: "model_new",
+      characterName: "new",
+      skinName: "new",
+      modelType: "基建",
+    };
+    const active: SwitchableDesktopSession<{ id: string }> & DesktopExitSession = {
+      prepared: { id: "old" },
+      beginSwitch: async () => ({ allowed: true }),
+      cancelSwitch: async () => { events.push("resume-old"); },
+      savePosition: async () => { events.push("save-old"); },
+      dispose: () => { events.push("dispose-old"); },
+    };
+    let preparationStarted!: () => void;
+    const started = new Promise<void>((resolve) => { preparationStarted = resolve; });
+    let observedSignal: AbortSignal | undefined;
+    const activate = vi.fn(async () => active);
+    const transaction = new DesktopModelSwitchTransaction(
+      active,
+      async (_request, signal) => {
+        observedSignal = signal;
+        preparationStarted();
+        return new Promise<{ id: string }>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+      activate,
+    );
+    const controller = new DesktopExitController({
+      stopSessionRebuild: () => transaction.stop(),
+      stopListeners: () => events.push("stop-listeners"),
+      getActiveSession: () => transaction.current,
+      getPendingSession: () => undefined,
+      destroyTray: () => events.push("destroy-tray"),
+      quit: () => events.push("quit"),
+    });
+
+    const switching = transaction.switch(request);
+    await started;
+    await controller.requestExit();
+
+    expect(observedSignal?.aborted).toBe(true);
+    await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
+    expect(activate).not.toHaveBeenCalled();
+    expect(events).toContain("dispose-old");
+    expect(events).not.toContain("resume-old");
+    expect(events.at(-1)).toBe("quit");
+  });
+
   it("marks exiting, blocks rebuilds, saves position, releases resources, then quits", async () => {
     const events: string[] = [];
     const active = session(events);

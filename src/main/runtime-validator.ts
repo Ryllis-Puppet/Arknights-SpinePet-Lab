@@ -40,10 +40,21 @@ export interface RuntimeDiagnostics {
 export async function inspectAndExerciseRuntime(
   manifest: CharacterManifest,
   modelDir: string,
+  signal?: AbortSignal,
 ): Promise<RuntimeDiagnostics> {
-  const atlasText = await readFile(join(modelDir, manifest.atlas), "utf8");
+  signal?.throwIfAborted();
+  const atlasText = await readFile(
+    join(modelDir, manifest.atlas),
+    signal ? { encoding: "utf8", signal } : "utf8",
+  );
+  signal?.throwIfAborted();
   const atlas = await makeMetadataAtlas(atlasText);
-  const skeletonBytes = new Uint8Array(await readFile(join(modelDir, manifest.skeleton)));
+  signal?.throwIfAborted();
+  const skeletonBytes = new Uint8Array(await readFile(
+    join(modelDir, manifest.skeleton),
+    signal ? { signal } : undefined,
+  ));
+  signal?.throwIfAborted();
   const attachmentLoader = new AtlasAttachmentLoader(atlas);
   const data = skeletonBytes[0] === 0x7b
     ? new SkeletonJson(attachmentLoader).readSkeletonData(new TextDecoder().decode(skeletonBytes))
@@ -57,10 +68,11 @@ export async function inspectAndExerciseRuntime(
   }
   if (!data.animations.length) throw new Error("runtime 解析后 animation list 为空");
 
-  exerciseAllAnimations(data);
+  exerciseAllAnimations(data, signal);
   const attachments: Record<string, number> = {};
   let weightedMeshes = 0;
   for (const skin of data.skins) {
+    signal?.throwIfAborted();
     for (const entry of skin.getAttachments()) {
       const kind = normalizedTypeName(entry.attachment.constructor.name);
       attachments[kind] = (attachments[kind] ?? 0) + 1;
@@ -72,6 +84,7 @@ export async function inspectAndExerciseRuntime(
   }
   const timelines: Record<string, number> = {};
   for (const animation of data.animations) {
+    signal?.throwIfAborted();
     for (const timeline of animation.timelines) {
       const kind = normalizedTypeName(timeline.constructor.name);
       timelines[kind] = (timelines[kind] ?? 0) + 1;
@@ -101,14 +114,16 @@ export async function inspectAndExerciseRuntime(
   };
 }
 
-function exerciseAllAnimations(data: SkeletonData): void {
+function exerciseAllAnimations(data: SkeletonData, signal?: AbortSignal): void {
   for (const animation of data.animations) {
+    signal?.throwIfAborted();
     const skeleton = new Skeleton(data);
     const state = new AnimationState(new AnimationStateData(data));
     state.setAnimation(0, animation.name, false);
     const duration = Math.max(animation.duration, 0);
     const steps = Math.max(1, Math.ceil(duration * 60));
     for (let index = 0; index <= steps; index++) {
+      signal?.throwIfAborted();
       const elapsed = Math.min(duration, index / 60);
       const previous = index === 0 ? 0 : Math.min(duration, (index - 1) / 60);
       state.update(elapsed - previous);

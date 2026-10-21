@@ -9,7 +9,9 @@ import type { CharacterManifest } from "./types.js";
 export async function validateManifest(
   manifest: CharacterManifest,
   modelDir: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  signal?.throwIfAborted();
   const errors: string[] = [];
   if (manifest.schemaVersion === 2) {
     for (const [field, value] of [
@@ -41,24 +43,37 @@ export async function validateManifest(
     if (!declared.has(required)) errors.push(`manifest.files 缺少 ${required}`);
   }
   for (const entry of manifest.files) {
+    signal?.throwIfAborted();
     try {
-      const actual = await digestFile(join(modelDir, entry.file));
+      const actual = await digestFile(join(modelDir, entry.file), signal);
       if (actual.bytes !== entry.bytes) errors.push(`${entry.file} 大小不符`);
       if (actual.sha256 !== entry.sha256) errors.push(`${entry.file} SHA-256 不符`);
     } catch (error) {
+      signal?.throwIfAborted();
       errors.push(`${entry.file} 无法读取: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   try {
-    const atlasPages = parseAtlasPages(await readFile(join(modelDir, manifest.atlas), "utf8"));
+    signal?.throwIfAborted();
+    const atlasPages = parseAtlasPages(await readFile(
+      join(modelDir, manifest.atlas),
+      { encoding: "utf8", signal },
+    ));
+    signal?.throwIfAborted();
     if (JSON.stringify(atlasPages) !== JSON.stringify(manifest.textures)) {
       errors.push("atlas texture pages 与 manifest 不符");
     }
   } catch (error) {
+    signal?.throwIfAborted();
     errors.push(`atlas 无法解析: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
-    const actualVersion = readSpineVersion(await readFile(join(modelDir, manifest.skeleton)));
+    signal?.throwIfAborted();
+    const actualVersion = readSpineVersion(await readFile(
+      join(modelDir, manifest.skeleton),
+      signal ? { signal } : undefined,
+    ));
+    signal?.throwIfAborted();
     if (!actualVersion) errors.push("无法识别 Spine 版本");
     else if (actualVersion !== manifest.spineVersion) {
       errors.push(`Spine 版本不符: manifest=${manifest.spineVersion ?? "null"}, actual=${actualVersion}`);
@@ -67,16 +82,25 @@ export async function validateManifest(
       errors.push(`当前资源层只验收 Spine 3.8，实际为 ${actualVersion}`);
     }
   } catch (error) {
+    signal?.throwIfAborted();
     errors.push(`skeleton 无法解析: ${error instanceof Error ? error.message : String(error)}`);
   }
   return errors;
 }
 
-export async function validateManifestFile(manifestPath: string): Promise<{
+export async function validateManifestFile(
+  manifestPath: string,
+  signal?: AbortSignal,
+): Promise<{
   manifest: CharacterManifest;
   errors: string[];
 }> {
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as CharacterManifest;
-  const errors = await validateManifest(manifest, dirname(manifestPath));
+  signal?.throwIfAborted();
+  const manifest = JSON.parse(await readFile(
+    manifestPath,
+    signal ? { encoding: "utf8", signal } : "utf8",
+  )) as CharacterManifest;
+  signal?.throwIfAborted();
+  const errors = await validateManifest(manifest, dirname(manifestPath), signal);
   return { manifest, errors };
 }
