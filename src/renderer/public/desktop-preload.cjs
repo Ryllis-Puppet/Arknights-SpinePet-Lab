@@ -4,6 +4,9 @@ contextBridge.exposeInMainWorld("desktopPet", {
   setInteractionBounds(bounds) {
     ipcRenderer.send("desktop:set-interaction-bounds", bounds);
   },
+  setRelaxInteractionBounds(bounds) {
+    ipcRenderer.send("desktop:set-relax-interaction-bounds", bounds);
+  },
   updatePointer(point) {
     ipcRenderer.send("desktop:update-pointer", point);
   },
@@ -12,6 +15,9 @@ contextBridge.exposeInMainWorld("desktopPet", {
   },
   setMovement(direction) {
     ipcRenderer.send("desktop:set-movement", direction);
+  },
+  requestAutoMove(direction) {
+    return ipcRenderer.invoke("desktop:request-auto-move", direction);
   },
   prepareDrag(point, interactionBounds) {
     return ipcRenderer.invoke("desktop:prepare-drag", { point, interactionBounds });
@@ -71,5 +77,10 @@ contextBridge.exposeInMainWorld("desktopPet", {
     const handler = (_event, mode) => listener(mode);
     ipcRenderer.on("desktop:disturbance-mode-changed", handler);
     return () => ipcRenderer.removeListener("desktop:disturbance-mode-changed", handler);
+  },
+  onActivityAreaModeChanged(listener) {
+    const handler = (_event, mode) => listener(mode);
+    ipcRenderer.on("desktop:activity-area-mode-changed", handler);
+    return () => ipcRenderer.removeListener("desktop:activity-area-mode-changed", handler);
   },
 });

@@ -27,13 +27,14 @@ export type ModelSwitchResult = {
   switched: true;
 } | {
   switched: false;
-  reason: SwitchBlockedReason | "prepare-failed" | "activation-failed";
+  reason: SwitchBlockedReason | "prepare-failed" | "activation-failed" | "exiting";
   error?: unknown;
 };
 
 export class DesktopModelSwitchTransaction<TPrepared> {
   #current: SwitchableDesktopSession<TPrepared>;
   #switching = false;
+  #stopped = false;
 
   constructor(
     initial: SwitchableDesktopSession<TPrepared>,
@@ -53,7 +54,12 @@ export class DesktopModelSwitchTransaction<TPrepared> {
     return this.#switching;
   }
 
+  stop(): void {
+    this.#stopped = true;
+  }
+
   async switch(request: ModelSwitchRequest): Promise<ModelSwitchResult> {
+    if (this.#stopped) return { switched: false, reason: "exiting" };
     if (this.#switching) return { switched: false, reason: "busy" };
     this.#switching = true;
     const previous = this.#current;
@@ -62,7 +68,9 @@ export class DesktopModelSwitchTransaction<TPrepared> {
       const readiness = await previous.beginSwitch();
       if (!readiness.allowed) return { switched: false, reason: readiness.reason };
       paused = true;
+      if (this.#stopped) return { switched: false, reason: "exiting" };
       await previous.savePosition();
+      if (this.#stopped) return { switched: false, reason: "exiting" };
 
       let prepared: TPrepared;
       try {
@@ -73,12 +81,20 @@ export class DesktopModelSwitchTransaction<TPrepared> {
         return { switched: false, reason: "prepare-failed", error };
       }
 
+      if (this.#stopped) return { switched: false, reason: "exiting" };
+
       previous.dispose();
       paused = false;
       try {
-        this.#current = await this.activate(prepared);
+        const activated = await this.activate(prepared);
+        if (this.#stopped) {
+          activated.dispose();
+          return { switched: false, reason: "exiting" };
+        }
+        this.#current = activated;
         return { switched: true };
       } catch (error) {
+        if (this.#stopped) return { switched: false, reason: "exiting" };
         try {
           this.#current = await this.activate(previous.prepared);
         } catch (rollbackError) {

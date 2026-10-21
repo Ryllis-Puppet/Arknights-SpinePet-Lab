@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { UserScale } from "./scale-model.js";
+import type { ActivityAreaMode } from "./desktop-activity-area.js";
 
 export const DESKTOP_SIZE_OPTIONS = [
   { label: "小（75%）", userScale: 0.75 },
@@ -16,11 +17,13 @@ export interface DesktopSkinMenuItem {
 
 export interface DesktopContextMenuOptions {
   currentScale: UserScale;
+  currentActivityAreaMode: ActivityAreaMode;
   manualDnd: boolean;
   switchAllowed: boolean;
   skins: readonly DesktopSkinMenuItem[];
   onChangeCharacter(): void;
   onSelectScale(userScale: UserScale): void;
+  onSelectActivityAreaMode(mode: ActivityAreaMode): void;
   onToggleManualDnd(enabled: boolean): void;
   onExit(): void;
 }
@@ -56,6 +59,23 @@ export function desktopContextMenuTemplate(
         checked: option.userScale === options.currentScale,
         click: () => options.onSelectScale(option.userScale),
       })),
+    },
+    {
+      label: "活动范围",
+      submenu: [
+        {
+          label: "自由活动",
+          type: "radio" as const,
+          checked: options.currentActivityAreaMode === "FREE",
+          click: () => options.onSelectActivityAreaMode("FREE"),
+        },
+        {
+          label: "附近活动",
+          type: "radio" as const,
+          checked: options.currentActivityAreaMode === "NEARBY",
+          click: () => options.onSelectActivityAreaMode("NEARBY"),
+        },
+      ],
     },
     {
       label: "请勿打扰",

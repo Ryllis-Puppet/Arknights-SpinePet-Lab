@@ -5,8 +5,12 @@ import { describe, expect, it } from "vitest";
 import {
   desktopPositionKey,
   legacyDesktopPositionKey,
+  loadActivityAreaMode,
+  loadDesktopHomeAnchor,
   loadDesktopPosition,
   restoreDesktopPosition,
+  saveActivityAreaMode,
+  saveDesktopPlacement,
   saveDesktopPosition,
 } from "../src/main/desktop-position-store.js";
 import type { ModelIdentity } from "../src/main/types.js";
@@ -24,6 +28,50 @@ const amiyaDisplay = {
 };
 
 describe("desktop position persistence", () => {
+  it("defaults activity area to FREE and restores the saved global preference", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
+    const file = join(directory, "desktop-positions.json");
+
+    expect(await loadActivityAreaMode(file)).toBe("FREE");
+    await saveDesktopPosition(file, amiyaDefault, { x: 420, y: 180 });
+    await saveActivityAreaMode(file, "NEARBY");
+
+    expect(await loadActivityAreaMode(file)).toBe("NEARBY");
+    expect(await loadDesktopPosition(file, amiyaDefault)).toEqual({ x: 420, y: 180 });
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ version: 2 });
+  });
+
+  it("stores Home Anchors independently by stable ModelIdentity", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
+    const file = join(directory, "desktop-positions.json");
+    const other = { ...amiyaDefault, skinId: "寰宇独奏", modelId: "寰宇独奏/基建" };
+
+    await saveDesktopPlacement(file, amiyaDefault, {
+      position: { x: 420, y: 180 },
+      homeAnchor: { x: 720, y: 687.5 },
+    });
+
+    expect(await loadDesktopHomeAnchor(file, amiyaDefault)).toEqual({ x: 720, y: 687.5 });
+    expect(await loadDesktopHomeAnchor(file, other)).toBeUndefined();
+    expect(await loadDesktopPosition(file, amiyaDefault)).toEqual({ x: 420, y: 180 });
+  });
+
+  it("serializes concurrent preference and placement saves without losing either", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
+    const file = join(directory, "desktop-positions.json");
+
+    await Promise.all([
+      saveActivityAreaMode(file, "NEARBY"),
+      saveDesktopPlacement(file, amiyaDefault, {
+        position: { x: 420, y: 180 },
+        homeAnchor: { x: 720, y: 687.5 },
+      }),
+    ]);
+
+    expect(await loadActivityAreaMode(file)).toBe("NEARBY");
+    expect(await loadDesktopHomeAnchor(file, amiyaDefault)).toEqual({ x: 720, y: 687.5 });
+  });
+
   it("writes schema v2 and reads by stable model identity", async () => {
     const directory = await mkdtemp(join(tmpdir(), "spinepet-position-"));
     const file = join(directory, "desktop-positions.json");

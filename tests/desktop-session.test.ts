@@ -3,6 +3,10 @@ import {
   DesktopSession,
   SingleDesktopSessionGuard,
 } from "../src/main/desktop-session.js";
+import {
+  DesktopPresenceController,
+  DesktopVisibilityState,
+} from "../src/main/desktop-presence.js";
 
 class FakeWindow {
   destroyed = false;
@@ -95,6 +99,24 @@ describe("desktop session lifecycle", () => {
     expect(events).toEqual(["drag", "scale", "mouse"]);
   });
 
+  it("can stop session listeners before saving and destroying the window", () => {
+    const events: string[] = [];
+    const guard = new SingleDesktopSessionGuard();
+    const session = new DesktopSession(guard);
+    const win = session.start(() => new FakeWindow());
+    session.install(() => ({ dispose: () => events.push("detector") }));
+    session.installDisposer(() => () => events.push("ipc"));
+
+    session.stopControllers();
+
+    expect(events).toEqual(["ipc", "detector"]);
+    expect(win.destroyed).toBe(false);
+    expect(guard.active).toBe(true);
+    session.abort();
+    expect(events).toEqual(["ipc", "detector"]);
+    expect(guard.active).toBe(false);
+  });
+
   it("rolls back the lease when window creation fails", () => {
     const guard = new SingleDesktopSessionGuard();
     const session = new DesktopSession(guard);
@@ -135,5 +157,29 @@ describe("desktop session lifecycle", () => {
     expect(events).toEqual(["oldest"]);
     expect(failures).toHaveLength(1);
     expect(failures[0]).toEqual(expect.objectContaining({ message: "cleanup failed" }));
+  });
+
+  it("keeps the desktop session alive when manual visibility hides its window", () => {
+    const guard = new SingleDesktopSessionGuard();
+    const session = new DesktopSession(guard);
+    const ownedWindow = session.start(() => new FakeWindow());
+    const events: string[] = [];
+    const visibility = new DesktopVisibilityState();
+    const presence = session.install(() => new DesktopPresenceController({
+      isDestroyed: () => ownedWindow.destroyed,
+      hide: () => events.push("hide"),
+      show: () => events.push("show"),
+      showInactive: () => events.push("show-inactive"),
+      setAlwaysOnTop: () => undefined,
+      setBackgroundThrottling: () => undefined,
+    }, visibility));
+    presence.present();
+
+    visibility.setManualHidden(true);
+
+    expect(events).toEqual(["show", "hide"]);
+    expect(ownedWindow.destroyed).toBe(false);
+    expect(guard.active).toBe(true);
+    session.abort();
   });
 });

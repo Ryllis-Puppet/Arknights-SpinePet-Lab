@@ -54,6 +54,10 @@ import {
   type DisturbanceSnapshot,
 } from "../main/disturbance-policy";
 import {
+  evaluateActivityAreaModeChange,
+  type ActivityAreaMode,
+} from "../main/desktop-activity-area";
+import {
   DragVelocityTracker,
   behaviorAfterManualDrag,
   resolvePresentation,
@@ -204,9 +208,11 @@ interface AnimationScaleCheck {
 
 interface DesktopPetBridge {
   setInteractionBounds(bounds: InteractionBounds): void;
+  setRelaxInteractionBounds(bounds: InteractionBounds): void;
   updatePointer(point: { x: number; y: number }): void;
   clearPointer(): void;
   setMovement(direction: MoveDirection | 0): void;
+  requestAutoMove(direction: MoveDirection): Promise<MoveDirection | 0>;
   prepareDrag(
     point: { x: number; y: number },
     interactionBounds: InteractionBounds,
@@ -227,6 +233,7 @@ interface DesktopPetBridge {
   onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
   onContextMenuVisibilityChanged(listener: (open: boolean) => void): () => void;
   onDisturbanceModeChanged(listener: (mode: DisturbanceMode) => void): () => void;
+  onActivityAreaModeChanged(listener: (mode: ActivityAreaMode) => void): () => void;
 }
 
 interface UserScaleSnapshot {
@@ -517,6 +524,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   let poseOffsetY = 0;
   let sitExitGroundLockSeconds = 0;
   let publishedInteractionBounds: InteractionBounds | undefined;
+  let publishedRelaxInteractionBounds: InteractionBounds | undefined;
   let viewportOffset = { x: 0, y: 0 };
   let specialStartPromise: Promise<void> = Promise.resolve();
   let specialCompletionPromise: Promise<void> = Promise.resolve();
@@ -535,9 +543,31 @@ async function boot(): Promise<DesktopDiagnostics> {
       scaleY: pet.scale.y,
     },
   );
+  const currentRelaxInteractionBounds = (): InteractionBounds => {
+    const bounds = transformInteractionBounds(interactionLocalBoundsByPose.IDLE, {
+      x: pet.position.x,
+      y: pet.position.y,
+      scaleX: pet.scale.x,
+      scaleY: pet.scale.y,
+    });
+    return {
+      ...bounds,
+      x: bounds.x - viewportOffset.x,
+      y: bounds.y - viewportOffset.y,
+    };
+  };
   const publishInteractionBounds = (): void => {
     const localBounds = currentInteractionLocalBounds();
     pet.hitArea = localBounds;
+    const relaxBounds = currentRelaxInteractionBounds();
+    if (!publishedRelaxInteractionBounds
+      || Math.abs(publishedRelaxInteractionBounds.x - relaxBounds.x) >= 0.01
+      || Math.abs(publishedRelaxInteractionBounds.y - relaxBounds.y) >= 0.01
+      || Math.abs(publishedRelaxInteractionBounds.width - relaxBounds.width) >= 0.01
+      || Math.abs(publishedRelaxInteractionBounds.height - relaxBounds.height) >= 0.01) {
+      publishedRelaxInteractionBounds = relaxBounds;
+      window.desktopPet.setRelaxInteractionBounds(relaxBounds);
+    }
     const bounds = currentInteractionBounds();
     if (publishedInteractionBounds
       && Math.abs(publishedInteractionBounds.x - bounds.x) < 0.01
@@ -680,6 +710,31 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
   };
 
+  const beginPlannedAutoMove = async (
+    event: PetEvent,
+    now: number,
+    recordDecision: boolean,
+  ): Promise<void> => {
+    const preferredDirection: MoveDirection = Math.random() < 0.5 ? -1 : 1;
+    const direction = await window.desktopPet.requestAutoMove(preferredDirection);
+    if (!direction) {
+      behaviorScheduler?.onEnterBehavior("IDLE");
+      scheduleAutomaticBehavior();
+      return;
+    }
+    if (state !== "IDLE"
+      || placement !== "STATIONARY"
+      || switchPreparing
+      || menuOpen
+      || isDragActive()
+      || disturbanceMode === "DND") {
+      scheduleAutomaticBehavior();
+      return;
+    }
+    if (recordDecision) recordAutonomousDecision("MOVE", now);
+    dispatch(event, direction);
+  };
+
   const runAutomaticBehavior = (): void => {
     stateTimer = undefined;
     if (behaviorScheduler) {
@@ -695,8 +750,15 @@ async function boot(): Promise<DesktopDiagnostics> {
         && behaviorSchedulerV21?.specialPending) {
         window.desktopPet.recordDisturbanceDebug("[DND] special pending");
       }
-      recordAutonomousDecision(decision, now);
       const event = schedulerDecisionToEvent(decision);
+      if (decision === "MOVE" && event === "IDLE_TIMEOUT") {
+        void beginPlannedAutoMove(event, now, true).catch((error) => {
+          recordRuntimeError(error);
+          scheduleAutomaticBehavior();
+        });
+        return;
+      }
+      recordAutonomousDecision(decision, now);
       if (event) dispatch(event);
       else scheduleAutomaticBehavior();
       return;
@@ -713,7 +775,12 @@ async function boot(): Promise<DesktopDiagnostics> {
       stateTimer = window.setTimeout(runAutomaticBehavior, 250);
       return;
     }
-    if (event) dispatch(event);
+    if (event === "IDLE_TIMEOUT") {
+      void beginPlannedAutoMove(event, performance.now(), false).catch((error) => {
+        recordRuntimeError(error);
+        scheduleAutomaticBehavior();
+      });
+    } else if (event) dispatch(event);
     else scheduleAutomaticBehavior();
   };
 
@@ -938,6 +1005,15 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (previousMode !== mode && (state === "IDLE" || state === "SIT")) {
       scheduleAutomaticBehavior();
     }
+  };
+
+  const applyActivityAreaMode = (mode: ActivityAreaMode): void => {
+    if (mode !== "FREE" && mode !== "NEARBY") return;
+    const decision = evaluateActivityAreaModeChange(state, placement);
+    if (!decision.shouldCancelAutoMove) return;
+    clearStateTimer();
+    window.desktopPet.setMovement(0);
+    dispatch("RELAX_REQUESTED");
   };
 
   const handleBodyClick = (): void => {
@@ -1233,6 +1309,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     scheduleAutomaticBehavior();
   });
   window.desktopPet.onDisturbanceModeChanged(applyDisturbanceMode);
+  window.desktopPet.onActivityAreaModeChanged(applyActivityAreaMode);
   window.desktopPet.onUserScaleSelected((nextScale) => {
     void selectUserScale(nextScale)
       .then(() => {

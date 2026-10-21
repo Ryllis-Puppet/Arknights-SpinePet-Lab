@@ -1,4 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  screen,
+  Tray,
+} from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -52,10 +63,20 @@ import {
   type DesktopDragSnapshot,
 } from "./desktop-drag.js";
 import {
+  loadActivityAreaMode,
+  loadDesktopHomeAnchor,
   loadDesktopPosition,
   restoreDesktopPosition,
+  saveActivityAreaMode,
+  saveDesktopPlacement,
   saveDesktopPosition,
 } from "./desktop-position-store.js";
+import {
+  advanceActivityAreaPosition,
+  ActivityAreaPreference,
+  DesktopActivityAreaSession,
+  type ActivityAreaMode,
+} from "./desktop-activity-area.js";
 import { modelIdentityFromManifest } from "./model-descriptor.js";
 import { DesktopSession, SingleDesktopSessionGuard } from "./desktop-session.js";
 import {
@@ -72,11 +93,23 @@ import {
   type DisturbanceSnapshot,
 } from "./disturbance-policy.js";
 import { WindowsFullscreenDetector } from "./fullscreen-detector.js";
-import { DesktopPresenceController } from "./desktop-presence.js";
+import {
+  DesktopPresenceController,
+  DesktopVisibilityState,
+} from "./desktop-presence.js";
+import {
+  DesktopTrayController,
+  type DesktopTrayHandle,
+} from "./desktop-tray.js";
+import {
+  DesktopExitController,
+  type DesktopExitSession,
+} from "./desktop-exit.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
 let desktopSwitchInProgress = false;
+let desktopExitInProgress = false;
 let activeAssetRoot = "";
 let assetProtocolInstalled = false;
 const desktopSessionGuard = new SingleDesktopSessionGuard();
@@ -463,6 +496,7 @@ interface ScaleTransitionSnapshot {
 interface DesktopMousePassthrough {
   readonly ignoringMouse: boolean;
   readonly interactionBounds: InteractionBounds | undefined;
+  readonly relaxInteractionBounds: InteractionBounds | undefined;
   setDragging(dragging: boolean): void;
   setPresenceHidden(hidden: boolean): void;
   refresh(): void;
@@ -535,6 +569,7 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
     else win.setIgnoreMouseEvents(false);
   });
   let interactionBounds: InteractionBounds | undefined;
+  let relaxInteractionBounds: InteractionBounds | undefined;
   let pointerScreenPosition: Point | undefined;
 
   const refresh = (): void => {
@@ -553,6 +588,10 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
     interactionBounds = value;
     refresh();
   };
+  const onRelaxInteractionBounds = (event: Electron.IpcMainEvent, value: unknown): void => {
+    if (event.sender !== win.webContents || !isInteractionBounds(value)) return;
+    relaxInteractionBounds = value;
+  };
   const onPointer = (event: Electron.IpcMainEvent, value: unknown): void => {
     if (event.sender !== win.webContents || !isPoint(value)) return;
     const contentBounds = win.getContentBounds();
@@ -568,6 +607,7 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
     refresh();
   };
   ipcMain.on("desktop:set-interaction-bounds", onInteractionBounds);
+  ipcMain.on("desktop:set-relax-interaction-bounds", onRelaxInteractionBounds);
   ipcMain.on("desktop:update-pointer", onPointer);
   ipcMain.on("desktop:clear-pointer", onPointerCleared);
 
@@ -577,6 +617,9 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
     },
     get interactionBounds() {
       return interactionBounds ? { ...interactionBounds } : undefined;
+    },
+    get relaxInteractionBounds() {
+      return relaxInteractionBounds ? { ...relaxInteractionBounds } : undefined;
     },
     setDragging: (dragging) => controller.setDragging(dragging),
     setPresenceHidden: (hidden) => {
@@ -590,6 +633,7 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
     refresh,
     dispose: () => {
       ipcMain.removeListener("desktop:set-interaction-bounds", onInteractionBounds);
+      ipcMain.removeListener("desktop:set-relax-interaction-bounds", onRelaxInteractionBounds);
       ipcMain.removeListener("desktop:update-pointer", onPointer);
       ipcMain.removeListener("desktop:clear-pointer", onPointerCleared);
     },
@@ -599,7 +643,7 @@ function installDesktopMousePassthrough(win: BrowserWindow): DesktopMousePassthr
 function installDesktopPresence(
   win: BrowserWindow,
   mousePassthrough: DesktopMousePassthrough,
-  initialFullscreen: boolean,
+  visibility: DesktopVisibilityState,
 ): DesktopPresenceController {
   return new DesktopPresenceController({
     isDestroyed: () => win.isDestroyed(),
@@ -610,10 +654,29 @@ function installDesktopPresence(
     setBackgroundThrottling: (allowed) => {
       if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(allowed);
     },
-  }, {
-    initialFullscreen,
+  }, visibility, {
     onVisibilityChange: (visible) => mousePassthrough.setPresenceHidden(!visible),
   });
+}
+
+function createDesktopTrayHandle(): DesktopTrayHandle {
+  const icon = nativeImage.createFromPath(
+    join(projectRoot, "assets", "app", "spinepet-tray.png"),
+  ).resize({ width: 32 });
+  if (icon.isEmpty()) throw new Error("Unable to create SpinePet tray icon");
+  const tray = new Tray(icon);
+  return {
+    setToolTip: (tooltip) => tray.setToolTip(tooltip),
+    setMenu: (items) => tray.setContextMenu(Menu.buildFromTemplate(items.map((item) => {
+      if (item.type === "separator") return { type: "separator" as const };
+      return {
+        ...(item.label === undefined ? {} : { label: item.label }),
+        ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
+        ...(item.click === undefined ? {} : { click: () => item.click?.() }),
+      };
+    }))),
+    destroy: () => tray.destroy(),
+  };
 }
 
 function isPoint(value: unknown): value is Point {
@@ -797,11 +860,13 @@ function installDesktopScale(
 function installDesktopContextMenu(
   win: BrowserWindow,
   getUserScale: () => UserScale,
+  getActivityAreaMode: () => ActivityAreaMode,
   disturbance: DesktopDisturbanceController,
   options: {
     getSwitchAllowed?: () => Promise<boolean>;
     getSkins?: () => DesktopSkinMenuItem[];
     onChangeCharacter?: () => void;
+    onSelectActivityAreaMode?: (mode: ActivityAreaMode) => void;
     onExit?: () => void;
   } = {},
 ): () => void {
@@ -812,6 +877,7 @@ function installDesktopContextMenu(
     const menu = Menu.buildFromTemplate(desktopContextMenuTemplate(
       {
         currentScale: getUserScale(),
+        currentActivityAreaMode: getActivityAreaMode(),
         manualDnd: disturbance.snapshot().manualDnd,
         switchAllowed,
         skins: options.getSkins?.() ?? [],
@@ -819,6 +885,7 @@ function installDesktopContextMenu(
         onSelectScale: (userScale) => {
         if (!win.isDestroyed()) win.webContents.send("desktop:user-scale-selected", userScale);
         },
+        onSelectActivityAreaMode: options.onSelectActivityAreaMode ?? (() => undefined),
         onToggleManualDnd: (enabled) => disturbance.setManualDnd(enabled),
         onExit: options.onExit ?? (() => app.quit()),
       },
@@ -933,6 +1000,8 @@ function installDesktopMovement(
   win: BrowserWindow,
   getUserScale: () => UserScale,
   getInteractionBounds: () => InteractionBounds | undefined,
+  activityArea?: DesktopActivityAreaSession,
+  getRelaxInteractionBounds?: () => InteractionBounds | undefined,
   onWindowMoved?: () => void,
 ): DesktopMovementController {
   let direction: MoveDirection | 0 = 0;
@@ -952,6 +1021,26 @@ function installDesktopMovement(
     lastTick = performance.now();
   };
   ipcMain.on("desktop:set-movement", onMovement);
+  ipcMain.handle("desktop:request-auto-move", (event, preferredDirection: unknown) => {
+    if (event.sender !== win.webContents || (preferredDirection !== -1 && preferredDirection !== 1)) {
+      throw new Error("Invalid autonomous movement request");
+    }
+    if (!activityArea || activityArea.mode === "FREE") return preferredDirection;
+    const relaxBounds = getRelaxInteractionBounds?.();
+    if (relaxBounds) activityArea.updateRelaxInteractionBounds(relaxBounds);
+    const contentBounds = win.getContentBounds();
+    const displayWorkArea = screen.getPrimaryDisplay().workArea;
+    return activityArea.planAutonomousMove({
+      currentX: contentBounds.x,
+      preferredDirection,
+      workArea: {
+        x: displayWorkArea.x + 2,
+        y: displayWorkArea.y + 2,
+        width: Math.max(0, displayWorkArea.width - 4),
+        height: Math.max(0, displayWorkArea.height - 4),
+      },
+    }).direction;
+  });
 
   const timer = setInterval(() => {
     const now = performance.now();
@@ -967,15 +1056,30 @@ function installDesktopMovement(
       width: Math.max(0, displayWorkArea.width - 4),
       height: Math.max(0, displayWorkArea.height - 4),
     };
-    const step = advanceHorizontalPosition(
-      exactX,
-      contentBounds.width,
-      workArea,
-      direction,
-      effectiveMoveSpeed(BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond, getUserScale()),
-      deltaSeconds,
-      getInteractionBounds(),
-    );
+    const speed = effectiveMoveSpeed(BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond, getUserScale());
+    const relaxBounds = getRelaxInteractionBounds?.();
+    if (activityArea && relaxBounds) activityArea.updateRelaxInteractionBounds(relaxBounds);
+    const step = activityArea && activityArea.mode === "NEARBY"
+      ? advanceActivityAreaPosition(
+        exactX,
+        activityArea.planAutonomousMove({
+          currentX: exactX,
+          preferredDirection: direction,
+          workArea,
+        }).range,
+        direction,
+        speed,
+        deltaSeconds,
+      )
+      : advanceHorizontalPosition(
+        exactX,
+        contentBounds.width,
+        workArea,
+        direction,
+        speed,
+        deltaSeconds,
+        getInteractionBounds(),
+      );
     exactX = step.x;
     const x = Math.round(exactX);
     const y = contentBounds.y;
@@ -996,6 +1100,7 @@ function installDesktopMovement(
     dispose: () => {
       clearInterval(timer);
       ipcMain.removeListener("desktop:set-movement", onMovement);
+      ipcMain.removeHandler("desktop:request-auto-move");
     },
   };
 }
@@ -1222,10 +1327,39 @@ async function openSwitchableDesktopPreview(
   const initial = await loadPreparedDesktopModel(name, skin, modelType);
   const scaleOwner = new CommittedUserScale();
   const disturbanceState = new DisturbanceState();
+  const visibilityState = new DesktopVisibilityState();
   const catalogs = new Map<string, ResolvedCharacter>();
   const assetsRoot = join(projectRoot, "assets", "characters");
   const positionFile = join(app.getPath("userData"), "desktop-positions.json");
+  const activityAreaPreference = new ActivityAreaPreference(
+    verificationSequence ? "FREE" : await loadActivityAreaMode(positionFile),
+  );
   let transaction: DesktopModelSwitchTransaction<PreparedDesktopModel>;
+  let pendingExitSession: DesktopExitSession | undefined;
+  let trayController: DesktopTrayController | undefined;
+  const exitController = new DesktopExitController({
+    stopSessionRebuild: () => transaction?.stop(),
+    stopListeners: () => { desktopExitInProgress = true; },
+    getActiveSession: () => transaction?.current ?? pendingExitSession,
+    getPendingSession: () => {
+      const active = transaction?.current;
+      return pendingExitSession && pendingExitSession !== active
+        ? pendingExitSession
+        : undefined;
+    },
+    destroyTray: () => trayController?.dispose(),
+    quit: () => app.quit(),
+    reportError: (error) => console.error("[desktop] exit cleanup failed", error),
+  });
+  if (!verificationSequence) {
+    trayController = new DesktopTrayController(
+      visibilityState,
+      createDesktopTrayHandle,
+      () => exitController.requestExit(),
+    );
+    trayController.start();
+    app.once("will-quit", () => trayController?.dispose());
+  }
 
   const prepareSwitch = async (request: ModelSwitchRequest): Promise<PreparedDesktopModel> => {
     const resolved = catalogs.get(request.characterId);
@@ -1256,6 +1390,7 @@ async function openSwitchableDesktopPreview(
       console.log(`[switch] committed ${current.characterName} / ${current.skinName} / ${current.modelType}`);
       return;
     }
+    if (result.reason === "exiting" || exitController.exiting) return;
     const activeWindow = (transaction.current as ActiveDesktopRuntime).win;
     const messages = {
       busy: "另一个角色切换仍在进行中。",
@@ -1270,11 +1405,13 @@ async function openSwitchableDesktopPreview(
   };
 
   const performSwitch = async (request: ModelSwitchRequest) => {
+    if (exitController.exiting) return { switched: false, reason: "exiting" } as const;
     desktopSwitchInProgress = true;
     try {
       return await transaction.switch(request);
     } finally {
       desktopSwitchInProgress = false;
+      if (pendingExitSession === transaction.current) pendingExitSession = undefined;
     }
   };
 
@@ -1282,9 +1419,11 @@ async function openSwitchableDesktopPreview(
     characterName: string,
     requestedSkin?: string,
   ): Promise<void> => {
+    if (exitController.exiting) return;
     let resolved: ResolvedCharacter;
     try {
       resolved = await discover(characterName);
+      if (exitController.exiting) return;
       catalogs.set(resolved.id, resolved);
     } catch (error) {
       await showSwitchMessage(
@@ -1315,6 +1454,7 @@ async function openSwitchableDesktopPreview(
       readonly session: DesktopSession,
       readonly win: BrowserWindow,
       private readonly drag: DesktopDragController,
+      private readonly activityArea: DesktopActivityAreaSession,
     ) {}
 
     async beginSwitch(): Promise<SwitchReadiness> {
@@ -1338,8 +1478,14 @@ async function openSwitchableDesktopPreview(
 
     async savePosition(): Promise<void> {
       if (this.win.isDestroyed()) return;
-      const bounds = this.win.getContentBounds();
-      await saveDesktopPosition(positionFile, this.prepared.request, { x: bounds.x, y: bounds.y });
+      await saveDesktopPlacement(positionFile, this.prepared.request, {
+        position: this.activityArea.homePlacement,
+        homeAnchor: this.activityArea.homeAnchor,
+      });
+    }
+
+    stopListeners(): void {
+      this.session.stopControllers();
     }
 
     dispose(): void {
@@ -1348,21 +1494,38 @@ async function openSwitchableDesktopPreview(
   }
 
   const activate = async (prepared: PreparedDesktopModel): Promise<ActiveDesktopRuntime> => {
+    if (exitController.exiting) throw new Error("Desktop application is exiting");
     installAssetProtocol(prepared.localPackage.modelDir);
     const session = new DesktopSession(
       desktopSessionGuard,
       (error) => console.error("[desktop] controller cleanup failed", error),
     );
     session.begin();
+    let activationExitSession: DesktopExitSession | undefined;
+    let runtime: ActiveDesktopRuntime | undefined;
     try {
       const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
       const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
+      activationExitSession = {
+        stopListeners: () => session.stopControllers(),
+        savePosition: async () => {
+          if (win.isDestroyed()) return;
+          const bounds = win.getContentBounds();
+          await saveDesktopPosition(
+            positionFile,
+            prepared.request,
+            { x: bounds.x, y: bounds.y },
+          );
+        },
+        dispose: () => session.abort(),
+      };
+      pendingExitSession = activationExitSession;
       session.installDisposer(() => installDesktopBehaviorTimeline(win));
       const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
       const presence = session.install(() => installDesktopPresence(
         win,
         mousePassthrough,
-        shouldAutoHideDesktop(disturbanceState.snapshot()),
+        visibilityState,
       ));
       const displayWorkArea = screen.getPrimaryDisplay().workArea;
       const placementArea = {
@@ -1380,6 +1543,8 @@ async function openSwitchableDesktopPreview(
           modelName: prepared.request.modelType,
         },
       );
+      const savedHomeAnchor = await loadDesktopHomeAnchor(positionFile, prepared.request);
+      if (exitController.exiting) throw new Error("Desktop application is exiting");
       const initialPosition = restoreDesktopPosition(
         savedPosition,
         DESKTOP_WINDOW_GEOMETRY,
@@ -1399,7 +1564,7 @@ async function openSwitchableDesktopPreview(
         installDesktopDisturbance(
           win,
           disturbanceState,
-          (fullscreen) => { void presence.setFullscreen(fullscreen); },
+          (fullscreen) => visibilityState.setFullscreenHidden(fullscreen),
         )
       ));
       const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
@@ -1410,10 +1575,12 @@ async function openSwitchableDesktopPreview(
           ...schedulerQueryFromEnvironment(process.env),
         },
       });
+      if (exitController.exiting) throw new Error("Desktop application is exiting");
       const desktopDiagnostics = await win.webContents.executeJavaScript(
         "window.spineDesktopReady",
         true,
       ) as DesktopDiagnostics;
+      if (exitController.exiting) throw new Error("Desktop application is exiting");
       if (desktopDiagnostics.runtimeErrors.length) {
         throw new Error(`desktop renderer runtime errors:\n${desktopDiagnostics.runtimeErrors.join("\n")}`);
       }
@@ -1430,10 +1597,21 @@ async function openSwitchableDesktopPreview(
           mousePassthrough.refresh();
         }
       }
+      const currentNormalBounds = win.getContentBounds();
+      const savedPositionWasClamped = savedPosition !== undefined
+        && (currentNormalBounds.x !== savedPosition.x || currentNormalBounds.y !== savedPosition.y);
+      const activityArea = new DesktopActivityAreaSession(
+        activityAreaPreference,
+        { x: currentNormalBounds.x, y: currentNormalBounds.y },
+        mousePassthrough.relaxInteractionBounds ?? desktopDiagnostics.interactionBounds,
+        savedPositionWasClamped ? undefined : savedHomeAnchor,
+      );
       const movement = session.install(() => installDesktopMovement(
         win,
         () => scaleController.userScale,
         () => mousePassthrough.interactionBounds,
+        activityArea,
+        () => mousePassthrough.relaxInteractionBounds,
         mousePassthrough.refresh,
       ));
       const drag = session.install(() => installDesktopDrag(
@@ -1441,16 +1619,29 @@ async function openSwitchableDesktopPreview(
         specialWindow,
         movement,
         mousePassthrough,
-        (position) => saveDesktopPosition(positionFile, prepared.request, position),
+        async (position) => {
+          const relaxBounds = mousePassthrough.relaxInteractionBounds;
+          if (relaxBounds) activityArea.updateRelaxInteractionBounds(relaxBounds);
+          activityArea.recordManualDragEnd(position);
+          await saveDesktopPlacement(positionFile, prepared.request, {
+            position: activityArea.homePlacement,
+            homeAnchor: activityArea.homeAnchor,
+          });
+        },
       ));
-      const runtime = new ActiveDesktopRuntime(prepared, session, win, drag);
+      runtime = new ActiveDesktopRuntime(prepared, session, win, drag, activityArea);
+      pendingExitSession = runtime;
       session.installDisposer(() => installDesktopContextMenu(
         win,
         () => scaleController.userScale,
+        () => activityAreaPreference.mode,
         disturbance,
         {
           getSwitchAllowed: async () => {
-            if (transaction?.switching || drag.dragging || win.isDestroyed()) return false;
+            if (exitController.exiting
+              || transaction?.switching
+              || drag.dragging
+              || win.isDestroyed()) return false;
             const snapshot = await win.webContents.executeJavaScript(
               "window.spineDesktop.getInteractionSnapshot()",
               true,
@@ -1468,29 +1659,56 @@ async function openSwitchableDesktopPreview(
             }));
           },
           onChangeCharacter: () => {
+            if (exitController.exiting) return;
             void promptForCharacterName(win).then((characterName) => {
-              if (characterName) return resolveAndSwitch(characterName);
+              if (characterName && !exitController.exiting) return resolveAndSwitch(characterName);
               return undefined;
             });
           },
-          onExit: () => app.quit(),
+          onSelectActivityAreaMode: (mode) => {
+            if (exitController.exiting || win.isDestroyed()) return;
+            movement.stop();
+            const relaxBounds = mousePassthrough.relaxInteractionBounds;
+            if (relaxBounds) activityArea.updateRelaxInteractionBounds(relaxBounds);
+            const changed = activityArea.changeMode(mode, specialWindow.normalPosition);
+            if (!changed.changed) return;
+            win.webContents.send("desktop:activity-area-mode-changed", mode);
+            void (async () => {
+              await saveActivityAreaMode(positionFile, mode);
+              if (changed.reanchored) {
+                await saveDesktopPlacement(positionFile, prepared.request, {
+                  position: activityArea.homePlacement,
+                  homeAnchor: activityArea.homeAnchor,
+                });
+              }
+            })().catch((error) => console.error(
+              `[desktop] failed to save activity area: ${String(error)}`,
+            ));
+          },
+          onExit: () => { void exitController.requestExit(); },
         },
       ));
       console.log(`[desktop] ${desktopDiagnostics.characterName} / ${desktopDiagnostics.skin} / ${desktopDiagnostics.modelType}; ${desktopDiagnostics.animation}; Spine ${desktopDiagnostics.spineVersion}`);
       console.log(`[desktop] userScale=${scaleController.userScale}; identity=${JSON.stringify(prepared.request)}`);
       quitWhenWindowsClose = true;
       await disturbance.whenFullscreenSettled();
+      if (exitController.exiting) throw new Error("Desktop application is exiting");
       presence.present();
       return runtime;
     } catch (error) {
       session.abort();
+      if (pendingExitSession === activationExitSession || pendingExitSession === runtime) {
+        pendingExitSession = undefined;
+      }
       throw error;
     }
   };
 
   const initialRuntime = await activate(initial);
   transaction = new DesktopModelSwitchTransaction(initialRuntime, prepareSwitch, activate);
-  console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 请勿打扰 / 退出");
+  if (pendingExitSession === initialRuntime) pendingExitSession = undefined;
+  console.log("[desktop] tray: 显示/隐藏桌宠 / 退出 SpinePet");
+  console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 活动范围 / 请勿打扰 / 退出");
   if (verificationSequence) {
     scaleOwner.request({ userScale: 1.25 }, true);
     const targets = verificationSequence.split("|").map((target) => {
@@ -1510,7 +1728,8 @@ async function openSwitchableDesktopPreview(
       const request = switchRequestFromResolved(resolved, skinName);
       const result = await performSwitch(request);
       if (!result.switched) {
-        throw new Error(`switch verification failed for ${characterName}/${skinName ?? "default"}: ${String(result.error ?? result.reason)}`);
+        const detail = "error" in result ? result.error ?? result.reason : result.reason;
+        throw new Error(`switch verification failed for ${characterName}/${skinName ?? "default"}: ${String(detail)}`);
       }
       if (!sameModelIdentity(transaction.current.prepared.request, request)) {
         throw new Error("active desktop model identity did not match committed switch request");
@@ -1556,6 +1775,7 @@ async function openDesktopPreview(
   session.begin();
   try {
   const disturbanceState = new DisturbanceState();
+  const visibilityState = new DesktopVisibilityState();
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
   const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
@@ -1563,7 +1783,7 @@ async function openDesktopPreview(
   const presence = session.install(() => installDesktopPresence(
     win,
     mousePassthrough,
-    shouldAutoHideDesktop(disturbanceState.snapshot()),
+    visibilityState,
   ));
   const displayWorkArea = screen.getPrimaryDisplay().workArea;
   const placementArea = {
@@ -1603,10 +1823,15 @@ async function openDesktopPreview(
   const disturbance = session.install(() => installDesktopDisturbance(
     win,
     disturbanceState,
-    (fullscreen) => { void presence.setFullscreen(fullscreen); },
+    (fullscreen) => visibilityState.setFullscreenHidden(fullscreen),
   ));
   session.installDisposer(
-    () => installDesktopContextMenu(win, () => scaleController.userScale, disturbance),
+    () => installDesktopContextMenu(
+      win,
+      () => scaleController.userScale,
+      () => "FREE",
+      disturbance,
+    ),
   );
   session.installDisposer(() => installDesktopBehaviorTimeline(win));
   const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
@@ -1650,6 +1875,8 @@ async function openDesktopPreview(
     win,
     () => scaleController.userScale,
     () => mousePassthrough.interactionBounds,
+    undefined,
+    undefined,
     mousePassthrough.refresh,
   ));
   session.install(() => installDesktopDrag(
@@ -2303,6 +2530,6 @@ app.whenReady().then(main).catch((error) => {
 });
 
 app.on("window-all-closed", () => {
-  if (quitWhenWindowsClose && !desktopSwitchInProgress) app.quit();
+  if (quitWhenWindowsClose && !desktopSwitchInProgress && !desktopExitInProgress) app.quit();
 });
 

@@ -42,11 +42,15 @@ v2.1 使用 Normal Activity / Special Clock / Rest Progression 三条独立 lane
 
 Disturbance Policy v1 与 Behavior/Placement/Interaction/Session 正交，只提供 `NORMAL / DND`。DND 继续允许 Relax、Sit、Sleep 与全部用户主动 Click/Drag/Menu/Scale/Model Switch，只禁止发起新的 Auto Move 与 Special；进入 DND 时正在运行的 Auto Move 原地停止并回 Relax，已经开始的 Special 正常完成。DND 中到期的 Special 保持 pending，解除后按 production `15s`、Debug Acceptance `5s` grace 等待下一个安全 Relax 再播放。Sit/Sleep 的 opportunity、cooldown、probability、retry 与 wake protection 不读取 DND。
 
+Desktop Activity Area v1 通过角色右键菜单提供“自由活动 / 附近活动”。FREE 完全沿用既有 workArea 与角色主体边界；NEARBY 只约束 Auto Move，以当前 ModelIdentity 的 Home Anchor 为中心，半径为 `2 × Relax Interaction Body Width`。Home Anchor 是 Relax 主体中心的桌面 world 坐标：Manual Drag End 与显式 FREE→NEARBY 会更新，Auto Move 不更新。活动模式全角色共享并跨重启保存；Home Anchor 按 `characterId + skinId + modelId` 隔离。DND 仍先决定能否发起 Move，Activity Area 不修改 Scheduler v2.1、Special、Sit/Sleep、Manual Drag 或 Presence。
+
 Windows 自动 DND 每 `750ms` 读取一次前台窗口矩形、其主显示器 bounds/workArea 与窗口状态；窗口覆盖 monitor bounds 才视为 fullscreen，只有 workArea 的最大化窗口不触发。进入和退出都要求连续两次一致采样；SpinePet 自身窗口、非主显示器窗口、不可见或最小化窗口均排除。实现使用系统 PowerShell + User32 seam，不增加 npm/native dependency。
 
 Desktop Presence v1 复用同一个 `autoFullscreenDnd` 稳定信号：真正 fullscreen 出现时只调用当前 `BrowserWindow.hide()`，退出后使用 `showInactive()` 恢复并重新声明置顶，不会抢走前台应用焦点。手动 DND 不隐藏窗口。隐藏不会销毁 DesktopSession、renderer、Spine、角色 identity、userScale、位置或 Special 事务；窗口隐藏期间恢复 mouse passthrough，并临时允许 Chromium background throttling，显示前再关闭，使未完成动画沿原事务安全继续而不重播。启动与 session rebuild 都先等待当前 fullscreen 状态确认，因此不会先显示再隐藏。
 
-桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 请勿打扰 / 退出”原生功能菜单。“请勿打扰”的 checked 状态只表示手动开关；effective DND 为 `manualDnd || autoFullscreenDnd`，所以手动开启后退出全屏仍保持 DND。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
+Desktop Control v1 在 Electron App 生命周期下常驻一个原生 Windows Tray；角色/皮肤切换只重建 `DesktopSession`，不会重建 Tray。托盘菜单只提供“显示/隐藏桌宠”和“退出 SpinePet”。窗口可见性由共享 `DesktopVisibilityState` 合并为 `effectiveHidden = manualHidden || fullscreenHidden`，最终 hide/show 仍只由当前 `DesktopPresenceController` 执行；手动恢复若仍在 fullscreen 会继续隐藏，退出 fullscreen 后自动恢复。手动隐藏仅在当前进程内有效，不修改 DND、Behavior Scheduler、位置、尺寸或模型状态。托盘退出会先阻止新的 session rebuild、停止监听器，再保存当前位置、释放 active/pending session、销毁 Tray，最后正常退出 Electron。
+
+桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 活动范围 / 请勿打扰 / 退出”原生功能菜单。“请勿打扰”的 checked 状态只表示手动开关；effective DND 为 `manualDnd || autoFullscreenDnd`，所以手动开启后退出全屏仍保持 DND。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
 
 角色或皮肤切换不会在现有 renderer 内热替换 skeleton。新模型先复用既有 PRTS download/cache/SHA-256/atlas/runtime validation 管线完成准备；成功后才销毁旧 `DesktopSession` 并创建新 session。准备失败时旧桌宠继续运行；新 session 启动失败时使用已验证的旧包重建回滚。任意时刻仍只允许一个 active desktop session。Special、Interact 或拖拽期间拒绝切换；其他状态会暂停新的自动行为直至准备成功或失败恢复。
 

@@ -1,5 +1,23 @@
 # Status
 
+## Desktop Activity Area v1 — Frozen
+
+- 右键菜单新增“活动范围 / 自由活动 / 附近活动”两项 radio；默认 FREE，选择作为全局用户偏好写入既有 `desktop-positions.json` schema v2，可跨重启与 DesktopSession rebuild 恢复。未实现 STATIONARY、暂停或主动动作菜单。
+- 新增纯 `desktop-activity-area.ts`：FREE 保留既有基于角色主体的完整 workArea 范围；NEARBY 以 ModelIdentity 专属 Home Anchor X 为中心，半径严格为 `2 × 已缩放 Relax Interaction Body Width`，再与主显示器的角色安全区间求交。计算只使用 Electron logical px，不重复乘 userScale。
+- Home Anchor 定义为正常窗口内 Relax 主体中心映射到桌面 world 坐标的点，而不是 BrowserWindow 左上角。成功 Manual Drag End 与显式 FREE→NEARBY 会更新；Auto Move、NEARBY→FREE、DND 与动画切换不会更新。位置与 Home Anchor 原子保存并按 `characterId + skinId + modelId` 隔离；旧 schema v1/v2 继续兼容。
+- Scheduler v2.1 的 lane、权重、冷却和 Special eligibility 未改。renderer 只在 Scheduler 与 Disturbance Policy 已允许 Move 后向 Activity Area 请求合法方向；合法距离不足时保持 Relax，不启动 Move 动画。模式切换只取消当前 Auto Move，Sit/Sleep/Interact/Special 与 Manual Drag 规则不变。
+- 新增 Activity Area、持久化并发与右键菜单回归；完整 `npm run verify` 已通过：27 test files / 267 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance。
+- 人工验收已通过并正式冻结：FREE 保持全工作区活动，NEARBY 限制在 Home Anchor 周围；拖拽与显式 FREE→NEARBY 正确更新 anchor，Auto Move 不产生 anchor 漂移；重启及角色/皮肤切换后按 ModelIdentity 恢复独立 anchor。DND、Drag、Sit/Sleep/Special、Desktop Presence、System Tray、尺寸与 150% DPI 行为均无回归。
+
+## Desktop Control v1 — Awaiting Manual Acceptance
+
+- 新增 Electron App 级单例 Tray，生命周期独立于 `DesktopSession`。菜单严格为 `SpinePet / 显示或隐藏桌宠 / 退出 SpinePet`；使用项目自制的中性透明 PNG 图标，不打包 PRTS 游戏素材。角色/皮肤 rebuild 不销毁、不重建 Tray。
+- `DesktopVisibilityState` 在进程内持有 `manualHidden` 与 `fullscreenHidden`，统一计算 `effectiveHidden = manualHidden || fullscreenHidden`。Tray 和 fullscreen detector 只更新来源；当前 `DesktopPresenceController` 是唯一执行 `BrowserWindow.hide/showInactive` 的组件。
+- 手动隐藏不 dispose Session、不重载 Spine、不改 ModelIdentity/userScale/Position，也不进入 DND；恢复继续使用 `showInactive() -> setAlwaysOnTop(true)`、mouse passthrough 和 background throttling 的冻结逻辑。共享状态跨 Session rebuild 保留，并在新窗口 present 前生效，避免先显示再隐藏。
+- 安全退出顺序固定为：标记 exiting、停止新 rebuild、quiesce active/pending Session 的 detector/IPC/controller、保存 active 角色位置、释放 pending/active Session、销毁 Tray、`app.quit()`。重复退出、退出期间异步 prepare/activate 回调和销毁窗口后的旧 Tray callback 均为幂等或失效。
+- 新增 Tray、manual/fullscreen OR、Session 继承、hide 不 dispose、无焦点恢复/topmost、快速切换、退出顺序/位置保存/残留回调与 rebuild-stop 回归。完整 `npm run verify` 已通过：26 test files / 249 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；既有 Scheduler v2.1、DND、mouse passthrough、Special 动态窗口、150% DPI 与四次 session rebuild 均通过。
+- 当前停在真实 Windows 人工验收节点；尚未宣告托盘图标、系统焦点和最终进程退出的视觉/系统验收通过。暂停/继续自主活动明确留到 Desktop Control v1.1。
+
 ## Desktop Presence v1 — Frozen
 
 - 新增独立 `DesktopPresenceController`，公开状态仅为 `VISIBLE / HIDDEN_FULLSCREEN`。它只操作当前 BrowserWindow 的 hide/show 生命周期、topmost 重申、background throttling 与 mouse passthrough 协调，不读取或重建 Spine/FSM/PRTS/identity/scale/position。

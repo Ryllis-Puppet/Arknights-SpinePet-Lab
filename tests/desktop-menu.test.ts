@@ -8,11 +8,13 @@ describe("desktop context menu", () => {
   function menuOptions(currentScale: 0.75 | 1 | 1.25) {
     return {
       currentScale,
+      currentActivityAreaMode: "FREE" as const,
       manualDnd: false,
       switchAllowed: true,
       skins: [{ id: "default", label: "默认", checked: true, onSelect: vi.fn() }],
       onChangeCharacter: vi.fn(),
       onSelectScale: vi.fn(),
+      onSelectActivityAreaMode: vi.fn(),
       onToggleManualDnd: vi.fn(),
       onExit: vi.fn(),
     };
@@ -26,6 +28,7 @@ describe("desktop context menu", () => {
       "角色",
       "皮肤",
       "尺寸",
+      "活动范围",
       "请勿打扰",
       "退出",
     ]);
@@ -50,6 +53,20 @@ describe("desktop context menu", () => {
     expect(item).toMatchObject({ type: "checkbox", checked: true });
     item?.click?.({} as never, {} as never, {} as never);
     expect(options.onToggleManualDnd).toHaveBeenCalledWith(false);
+  });
+
+  it("offers FREE and NEARBY as checked runtime activity-area choices", () => {
+    const options = menuOptions(1);
+    const template = desktopContextMenuTemplate(options);
+    const item = template.find((candidate) => candidate.label === "活动范围");
+    if (!Array.isArray(item?.submenu)) throw new Error("Expected an activity-area submenu");
+
+    expect(item.submenu).toEqual([
+      expect.objectContaining({ label: "自由活动", type: "radio", checked: true }),
+      expect.objectContaining({ label: "附近活动", type: "radio", checked: false }),
+    ]);
+    item.submenu[1]?.click?.({} as never, {} as never, {} as never);
+    expect(options.onSelectActivityAreaMode).toHaveBeenCalledWith("NEARBY");
   });
 
   it("forwards the selected user scale", () => {

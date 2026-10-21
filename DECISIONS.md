@@ -130,6 +130,30 @@ Desktop Presence v1 不新增 fullscreen detector。Disturbance Policy 的 `auto
 
 Desktop Presence v1 已通过完整自动验证与真实 Windows 人工验收并冻结。冻结规则为：只有主显示器上的真正 fullscreen 能自动隐藏；普通最大化和 manual DND 不隐藏；恢复必须使用 `showInactive()` 且在显示后重新声明 topmost；hide/restore 保留 DesktopSession、renderer、Spine asset、位置、userScale、ModelIdentity、Interaction Bounds 与当前 Special/Drag/Interaction transaction。Presence 不获得 Behavior Scheduler、FSM、PRTS 下载、位置持久化或角色专用逻辑的职责。后续托盘、设置、多显示器、屏幕共享检测、应用名单或 renderer hot swap 均不得混入本阶段。
 
+## Desktop Control v1 的 App/Session 生命周期与可见性所有权
+
+Tray 是 Electron App 级资源，不属于 `DesktopSession`。进程只创建一个 Tray；session rebuild 只替换窗口、renderer 和 session-scoped controller。Tray 菜单不缓存某个窗口引用，而是修改共享的 `DesktopVisibilityState`，因此窗口暂时不存在、已销毁或正在 rebuild 时的操作也不会调用 stale BrowserWindow。
+
+可见性来源只有 `manualHidden` 与 `fullscreenHidden`，最终值严格为二者 OR。Tray 只写 manual source，fullscreen detector 只写 fullscreen source，只有当前 Session 的 `DesktopPresenceController` 订阅合并状态并执行 hide/show。隐藏转移仍执行 mouse suppression 与 background throttling；恢复仍固定为 `showInactive() → setAlwaysOnTop(true)`。manual hidden 不进入 Disturbance Policy，不改变 `manualDnd`、`autoFullscreenDnd`、Scheduler、FSM 或动画时间线；它不持久化，进程重启恢复 false。
+
+安全退出是显式且幂等的 App transaction。第一步标记 exiting 并 stop model-switch transaction，之后不再接受 prepare/activate；第二步 quiesce active 与 pending Session 的 detector、IPC 和 controller，但保留窗口以完成位置状态读取；第三步原子保存 active ModelIdentity 的用户放置 normal origin（Activity Area v1 同时保存 Home Anchor，而非 Auto Move 瞬时位置）；随后 abort pending/active Session、销毁 Tray，最后调用 `app.quit()`。`window-all-closed` 在该 transaction 中不得抢先退出。异步 prepare/activate 若迟到，只能返回 exiting 或清理自己的 pending Session，不能创建第二窗口或恢复旧 UI。
+
+## Desktop Activity Area v1 的范围策略与 Home Anchor 所有权
+
+Activity Area 位于 Disturbance Policy 与 Auto Move Controller 之间，只解释已经获准的 Move 请求。Scheduler v2.1 继续决定是否希望 Move，Disturbance Policy 继续决定当前是否允许；Activity Area 只返回合法方向与水平原点区间，Auto Move Controller 沿既有速度、Facing 和逐帧 BrowserWindow writer 执行。FREE 不改变既有路径；NEARBY 使用 Relax Interaction Bounds 的已缩放 logical width，半径为其两倍，不接收 userScale 参数，避免二次缩放。
+
+Home Anchor 是 Relax 主体 bounds 中心映射到桌面 world 坐标后的点，不是 BrowserWindow origin。每个 DesktopSession 持有当前 ModelIdentity 的 anchor state，但全局 FREE/NEARBY preference 跨 session 共享。只有成功 Manual Drag End 与用户明确 FREE→NEARBY 能提交新的 Home Anchor；Auto Move planning/execution 是只读的。退出与切角保存 home placement/anchor，不保存 Auto Move 的瞬时窗口位置，因此连续自主移动不会让重启位置漂移。
+
+Position Schema 继续标记为 v2；`activityAreaMode` 与稳定 identity keyed `homeAnchors` 是向后兼容的可选数据。旧 v1/v2 文件缺字段时默认 FREE，并从恢复后的 Relax 主体中心建立 anchor。同一文件的 preference/position/anchor 更新按路径串行化并继续使用原子临时文件 rename，防止菜单切换、退出和 session rebuild 并发时互相覆盖。
+
+运行时模式切换不 rebuild DesktopSession。main process 先停旧 position writer，FREE→NEARBY 从当前 normal content position 建立中心，再通知 renderer；renderer 只在 `Behavior=MOVE && Placement=AUTO_MOVING` 时回 Relax，Sit/Sleep/Interact/Special 保持现有 transaction。Manual Drag 不受范围约束，DND 不读写 Activity Area preference，Activity Area 不改变 Special eligibility。
+
+## Stage Freeze — Desktop Activity Area v1
+
+Desktop Activity Area v1 已通过完整自动验证与真实 Windows 人工验收并正式冻结。冻结模式只有 FREE 与 NEARBY：FREE 使用现有主显示器 workArea 安全范围；NEARBY 以 ModelIdentity 专属 Home Anchor 为中心，半径固定为两倍已缩放 Relax Interaction Body Width，并与角色安全区间求交。活动范围只约束已被 Scheduler 与 Disturbance Policy 允许的 Auto Move，不获得行为调度、DND、Drag、Special、Presence 或 Tray 的控制权。
+
+Home Anchor 继续以 Relax 主体中心的 world X 表示，并按 `characterId + skinId + modelId` 隔离。只有成功 Manual Drag End 与显式 FREE→NEARBY 可以更新；Auto Move、DND、动画状态与 NEARBY→FREE 不得更新。全局模式与 identity anchor 作为 schema v2 的可选字段原子持久化，旧 v1/v2 数据保持兼容。本阶段验收确认 FREE/NEARBY、重启恢复、角色/皮肤切换隔离及 150% DPI 正常，且 DND、Drag、Sit/Sleep/Special、Desktop Presence、System Tray 与 Scheduler v2.1 无回归；STATIONARY、暂停/继续自主活动、多显示器和下一阶段功能不属于本冻结。
+
 ## Stage Freeze — Interaction v1 + Drag latest-wins + Windows topmost lifecycle fix
 
 本阶段以 `c3b47e8` 为最终稳定代码基线并正式冻结。Behavior、Placement、Presentation 是三个正交语义层：Behavior 持有 committed 行为及其 completion/timer 语义；Placement 只描述候选手势与 Dragging；Presentation Resolver 无状态地选择 animation/facing。Drag 永远不是 Behavior state。只有 Relax/Move 可在横向 Drag 中借用 Move presentation；Interact/Sit/Sleep/Special 始终保留自己的 committed animation。

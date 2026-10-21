@@ -83,17 +83,21 @@ export class DesktopSession {
     return dispose;
   }
 
-  dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    for (const dispose of this.#disposers.reverse()) {
+  stopControllers(): void {
+    const disposers = this.#disposers.splice(0).reverse();
+    for (const dispose of disposers) {
       try {
         dispose();
       } catch (error) {
         this.reportCleanupError(error);
       }
     }
-    this.#disposers = [];
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.stopControllers();
     this.#window = undefined;
     this.#lease?.release();
     this.#lease = undefined;

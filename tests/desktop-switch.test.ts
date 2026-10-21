@@ -163,6 +163,43 @@ describe("desktop model switch transaction", () => {
     await expect(first).resolves.toEqual({ switched: true });
   });
 
+  it("rejects new rebuilds after application exit begins", async () => {
+    const events: string[] = [];
+    const prepare = vi.fn(async () => ({ id: "cello" }));
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      prepare,
+      async (prepared) => fakeSession(prepared, events),
+    );
+
+    transaction.stop();
+
+    await expect(transaction.switch(request)).resolves.toEqual({ switched: false, reason: "exiting" });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it("does not dispose the current session when exit begins during preparation", async () => {
+    const events: string[] = [];
+    let finishPrepare!: (value: Prepared) => void;
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      () => new Promise((resolve) => { finishPrepare = resolve; }),
+      async (prepared) => fakeSession(prepared, events),
+    );
+    const switching = transaction.switch(request);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    transaction.stop();
+    finishPrepare({ id: "cello" });
+
+    await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
+    expect(events).toEqual(["pause:amiya", "save:amiya", "resume:amiya"]);
+    expect(transaction.current.prepared.id).toBe("amiya");
+  });
+
   it("keeps one committed userScale owner across rebuilt sessions", async () => {
     const events: string[] = [];
     const scale = new CommittedUserScale();

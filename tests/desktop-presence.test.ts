@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DesktopPresenceController } from "../src/main/desktop-presence.js";
+import {
+  DesktopPresenceController,
+  DesktopVisibilityState,
+} from "../src/main/desktop-presence.js";
 
 class FakePresenceWindow {
   readonly events: string[] = [];
@@ -44,11 +47,13 @@ describe("desktop fullscreen presence", () => {
 
   it("hides an already presented desktop window when fullscreen begins", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
     controller.present();
     win.events.length = 0;
 
-    await controller.setFullscreen(true);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
 
     expect(controller.state).toBe("HIDDEN_FULLSCREEN");
     expect(win.events).toEqual([
@@ -59,12 +64,15 @@ describe("desktop fullscreen presence", () => {
 
   it("restores with showInactive and reasserts topmost after fullscreen ends", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
     controller.present();
-    await controller.setFullscreen(true);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
     win.events.length = 0;
 
-    await controller.setFullscreen(false);
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
 
     expect(controller.state).toBe("VISIBLE");
     expect(win.events).toEqual([
@@ -76,9 +84,10 @@ describe("desktop fullscreen presence", () => {
 
   it("does not flash the first window when startup settles in fullscreen", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    visibility.setFullscreenHidden(true);
+    const controller = new DesktopPresenceController(win, visibility);
 
-    await controller.setFullscreen(true);
     controller.present();
 
     expect(controller.state).toBe("HIDDEN_FULLSCREEN");
@@ -87,26 +96,31 @@ describe("desktop fullscreen presence", () => {
 
   it("ignores stale fullscreen callbacks after its desktop session is disposed", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
     controller.present();
     win.events.length = 0;
     controller.dispose();
 
-    await controller.setFullscreen(true);
-    await controller.setFullscreen(false);
+    visibility.setFullscreenHidden(true);
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
 
     expect(win.events).toEqual([]);
   });
 
   it("does not let a stale restore leave the window visible when fullscreen returns", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
     controller.present();
-    await controller.setFullscreen(true);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
     win.events.length = 0;
-    win.onShowInactive = () => { void controller.setFullscreen(true); };
+    win.onShowInactive = () => { visibility.setFullscreenHidden(true); };
 
-    await controller.setFullscreen(false);
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
 
     expect(controller.state).toBe("HIDDEN_FULLSCREEN");
     expect(win.events.at(-1)).toBe("hide");
@@ -114,14 +128,17 @@ describe("desktop fullscreen presence", () => {
 
   it("suspends pointer capture before hide and restores passthrough before showing", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win, {
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility, {
       onVisibilityChange: (visible) => win.events.push(`pointer-visible:${visible}`),
     });
     controller.present();
     win.events.length = 0;
 
-    await controller.setFullscreen(true);
-    await controller.setFullscreen(false);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
 
     expect(win.events).toEqual([
       "pointer-visible:false",
@@ -136,14 +153,16 @@ describe("desktop fullscreen presence", () => {
 
   it("coalesces repeated fullscreen and non-fullscreen notifications", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
     controller.present();
     win.events.length = 0;
 
-    await controller.setFullscreen(true);
-    await controller.setFullscreen(true);
-    await controller.setFullscreen(false);
-    await controller.setFullscreen(false);
+    visibility.setFullscreenHidden(true);
+    visibility.setFullscreenHidden(true);
+    visibility.setFullscreenHidden(false);
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
 
     expect(win.events.filter((event) => event === "hide")).toHaveLength(1);
     expect(win.events.filter((event) => event === "show-inactive")).toHaveLength(1);
@@ -151,7 +170,9 @@ describe("desktop fullscreen presence", () => {
 
   it("lets a rebuilt desktop session inherit the current fullscreen-hidden state", () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win, { initialFullscreen: true });
+    const visibility = new DesktopVisibilityState();
+    visibility.setFullscreenHidden(true);
+    const controller = new DesktopPresenceController(win, visibility);
 
     controller.present();
 
@@ -161,14 +182,123 @@ describe("desktop fullscreen presence", () => {
 
   it("never restores a destroyed BrowserWindow", async () => {
     const win = new FakePresenceWindow();
-    const controller = new DesktopPresenceController(win);
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
     controller.present();
-    await controller.setFullscreen(true);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
     win.events.length = 0;
     win.destroyed = true;
 
-    await controller.setFullscreen(false);
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
 
     expect(win.events).toEqual([]);
+  });
+
+  it("merges manual and fullscreen sources with OR semantics", () => {
+    const visibility = new DesktopVisibilityState();
+
+    expect(visibility.snapshot()).toEqual({
+      manualHidden: false,
+      fullscreenHidden: false,
+      effectiveHidden: false,
+    });
+    visibility.setManualHidden(true);
+    visibility.setFullscreenHidden(true);
+    visibility.setManualHidden(false);
+
+    expect(visibility.snapshot()).toEqual({
+      manualHidden: false,
+      fullscreenHidden: true,
+      effectiveHidden: true,
+    });
+  });
+
+  it("manual hide does not dispose the session and manual restore does not steal focus", async () => {
+    const win = new FakePresenceWindow();
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
+    controller.present();
+    win.events.length = 0;
+
+    visibility.setManualHidden(true);
+    await Promise.resolve();
+    visibility.setManualHidden(false);
+    await Promise.resolve();
+
+    expect(win.events).toEqual([
+      "background-throttling:true",
+      "hide",
+      "background-throttling:false",
+      "show-inactive",
+      "always-on-top:true",
+    ]);
+    expect(controller.state).toBe("VISIBLE");
+  });
+
+  it("does not restore after fullscreen exits while manual hidden remains", async () => {
+    const win = new FakePresenceWindow();
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
+    controller.present();
+    visibility.setManualHidden(true);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
+    win.events.length = 0;
+
+    visibility.setFullscreenHidden(false);
+    await Promise.resolve();
+
+    expect(controller.state).toBe("HIDDEN_MANUAL");
+    expect(win.events).toEqual([]);
+  });
+
+  it("does not restore when manual hidden clears while fullscreen remains", async () => {
+    const win = new FakePresenceWindow();
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
+    controller.present();
+    visibility.setManualHidden(true);
+    visibility.setFullscreenHidden(true);
+    await Promise.resolve();
+    win.events.length = 0;
+
+    visibility.setManualHidden(false);
+    await Promise.resolve();
+
+    expect(controller.state).toBe("HIDDEN_FULLSCREEN");
+    expect(win.events).toEqual([]);
+  });
+
+  it("lets rebuilt sessions inherit manual hidden without flashing", () => {
+    const visibility = new DesktopVisibilityState();
+    visibility.setManualHidden(true);
+    const first = new DesktopPresenceController(new FakePresenceWindow(), visibility);
+    first.dispose();
+    const replacementWindow = new FakePresenceWindow();
+    const replacement = new DesktopPresenceController(replacementWindow, visibility);
+
+    replacement.present();
+
+    expect(replacement.state).toBe("HIDDEN_MANUAL");
+    expect(replacementWindow.events).toEqual(["background-throttling:true"]);
+  });
+
+  it("coalesces rapid manual visibility toggles", async () => {
+    const win = new FakePresenceWindow();
+    const visibility = new DesktopVisibilityState();
+    const controller = new DesktopPresenceController(win, visibility);
+    controller.present();
+    win.events.length = 0;
+
+    visibility.setManualHidden(true);
+    visibility.setManualHidden(true);
+    visibility.setManualHidden(false);
+    visibility.setManualHidden(false);
+    await Promise.resolve();
+
+    expect(win.events.filter((event) => event === "hide")).toHaveLength(1);
+    expect(win.events.filter((event) => event === "show-inactive")).toHaveLength(1);
   });
 });
