@@ -1,5 +1,18 @@
 # Status
 
+## Technical Debt Convergence v2 / Stage 3 — Awaiting Manual Acceptance
+
+- Scope：`P1-1`（Scale / Special 事务竞态）与 `P2-1`（Special expand/restore 异常回滚）。
+- Transaction seam commit：`6029c849c8dd69df90d7a20f59ab99a3c405af3b`
+- Fix commit：`5abda1fd91f1a5d0d5a17053be34c8abc78551b0`
+- Renderer 在调用 scale IPC 前同步建立 pending lease；pending 与 active transition 都阻止 Special。响应必须同时通过 renderer revision、当前 Session 和 Main transaction ID 校验，失败时重新读取 Main committed scale，Session dispose 会使迟到响应失效。
+- Main 的 `DesktopWindowTransactionGuard` 为 Scale 与 Special 提供单 Session 提交顺序。先取得所有权的事务保持有效：Scale 从 Main 接受请求一直持有到 renderer 明确完成视觉插值；Special 从 expand 持有到真实 normal bounds 恢复。Special 已有效开始时，后到 Scale 被安全拒绝；Scale 在途时 Special 保持待执行。
+- Special expand 只有在窗口扩展 IPC 成功且 behavior revision 仍有效后才启动动画。expand/restore 的部分窗口变更会基于事务保存的 normal bounds 尝试恢复；restore 最多尝试 2 次，仍失败则进入可诊断的 `recovery-required` 受控路径，不谎报恢复、不无限重试。Drag revision、Session dispose 与旧 completion 均有失效检查。
+- 完整 Windows `npm run verify` 已通过：33 test files / 317 tests、strict TypeScript、production build、2 acceptance files / 3 runtime tests，以及 player、默认 desktop、Special、非阿米娅与 session-switch Electron/WebGL acceptance。
+- 隔离的真实 Electron IPC 故障注入已通过 `scale-delay / expand-before / expand-after / restore-before / restore-after`；其中 after 模式会先实际改变 BrowserWindow 再拒绝 IPC。每项最终均回到 `600×650`、Behavior `IDLE`、transaction `idle`。该入口仅允许 `verify-desktop --stage3-fault`，未加入产品菜单。
+- 显式 `SPINEPET_SCHEDULER=v2.1` 的真实 Special acceptance 已通过；生产默认 Scheduler 仍为 `legacy`，Scheduler lane、时间参数、DND pending/grace 均未修改。
+- 自动验证与真实隐藏 Electron 验收已经完成；可见桌宠的缩放/Special/Drag/全屏/快速切换人工观察仍待项目 owner 确认。因此 Stage 3 不冻结、不创建冻结标签，也不进入 Stage 4。
+
 ## Technical Debt Convergence v2 / Stage 2 — Frozen
 
 - Scope：`P1-2`

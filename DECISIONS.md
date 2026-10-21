@@ -1,5 +1,15 @@
 # Decisions
 
+## Stage 3：Scale 与 Special 共享 Session 窗口事务
+
+Scale 与 Special 都会依据 committed scale 或 BrowserWindow normal bounds 作出跨进程提交，因此不能各自只在 Renderer 做局部防护。每个 `DesktopSession` 持有一个最小 `DesktopWindowTransactionGuard`，事务种类只有 `scale | special`，并以单调 transaction ID 校验完成者。先开始者拥有提交顺序：Scale 在 Main 接受新档位后一直持有到 Renderer 完成或取消视觉插值并发送 completion；Special 从 expand 开始一直持有到 normal bounds 真实恢复。Scale 活跃时 Special eligibility 为 false 并保持既有待执行语义；Special 已有效开始时后到 Scale 安全拒绝并由 Renderer 回读 committed scale。旧 ID 的 completion 不能释放新事务，Session dispose 统一释放 guard。
+
+Renderer 是视觉事务 owner：用户提交尺寸时必须先同步建立 pending lease，再等待 IPC；pending 与 transition 都阻止 Special。Main 接受后才更新视觉 target，插值结束才通知 Main 释放。每个异步响应必须通过 scale revision、当前页面/Session 与 transaction ID；reject、取消和 stale response 都清理自己的 lease，且失败后以 Main snapshot 重建视觉 target，避免 committed scale 与显示倍率永久分歧。Special 动画只在 expand 成功、behavior revision 仍有效且 Session 未销毁后开始，因此失败的 expand 不会注册不完整 completion。
+
+Main 是 committed scale 与真实窗口形态 owner。Special transaction 在第一次 mutation 前保存 normal content/window bounds；expand 抛错时立即尝试恢复，成功后释放事务，失败则保留 recovery ownership 供 Renderer 的受限恢复。restore 抛错时同样保留 normal bounds 和事务身份，不能宣称窗口已恢复。Renderer 对同一 transaction 最多执行 2 次 restore；每次都在调用前后核对 placement revision，Drag 与响应交叉时重新尝试以保护拖拽后的桌面锚点。两次均失败进入 `recovery-required` 并记录诊断，随后退出不可操作的 SPECIAL 行为，但保留窗口异常事实，不无限重试或静默卡住。dispose 后不再调用 BrowserWindow，旧 Session completion 不能影响新 Session。
+
+Stage 3 故障注入只存在于 acceptance CLI：`verify-desktop --stage3-fault <mode>`，可选 `scale-delay / expand-before / expand-after / restore-before / restore-after`。它驱动真实 Electron IPC 与 BrowserWindow；`*-after` 在真实窗口 mutation 后拒绝，用于验证部分成功回滚。该入口禁止用于 `desktop` 产品命令，也不出现在托盘或设置菜单。生产默认 Scheduler、Special Spine 动画/速度、动态 overflow、地面锚点、Drag 延迟恢复、DND pending/grace 与三档缩放体验保持原设计。
+
 ## Fullscreen helper 使用 App 级恢复 owner
 
 Windows fullscreen probe 是 Electron App 级基础设施，不属于某个角色/皮肤 `DesktopSession`。`DesktopFullscreenOwner` 在桌宠 App 生命周期内只创建一个 `WindowsFullscreenDetector`；Session rebuild 只退订旧窗口并订阅新窗口，继续复用同一个 `DisturbanceState`、`DesktopVisibilityState` 与 helper。App exit 明确 stop owner，使 retry timer、generation 和旧 child callback 在窗口/Session 销毁前失效。
