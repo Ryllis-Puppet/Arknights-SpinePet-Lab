@@ -216,6 +216,20 @@ Behavior Scheduler v2.1 只在 Normal Activity 的 Move eligibility 与 Special 
 
 Windows fullscreen detection 位于独立 adapter，不进入 Scheduler 或 `main.ts` 的几何规则。前台窗口必须覆盖其 primary monitor bounds；只覆盖 workArea 的 maximized window 明确不是 fullscreen。检测周期 750ms，进入/退出均要求连续 2 次一致样本，容忍 8px 系统边框，并排除本进程窗口、非主显示器、不可见和最小化窗口。第一版使用 Windows 自带 PowerShell 持久 helper 调用 User32，不引入 npm/native dependency、不按标题或进程名单分类，也不实现多显示器策略。
 
+## Technical Debt Convergence v2 / Stage 2 — Frozen
+
+Fullscreen Helper 归属 Electron App 生命周期，由 App 级 `DesktopFullscreenOwner` 单例持有。角色或皮肤的 `DesktopSession` rebuild 只替换订阅，不重建 Helper；App stop/exit 负责使 retry、listener 与 child callback 失效并结束当前 Helper。
+
+只有结构有效的真实窗口采样才能使 detector 进入 `HEALTHY`。Helper 进程启动、PID 变化或仅有日志输出都不足以证明恢复；无效、过期或旧 generation 的样本不能重置故障计数。
+
+恢复路径任何时候只允许一个 retry timer。同一 generation 的 `error/exit`、同步 spawn failure 与迟到 callback 共用幂等的失效机制；retry 使用有界退避 `1s → 2s → 4s → 8s → 15s → 30s`，有效采样后才重置。
+
+连续 10 秒没有有效采样时进入 `DEGRADED`，只释放自动全屏来源 `autoFullscreenDnd` 与 `fullscreenHidden`，不改动 `manualDnd` 或 `manualHidden`。该真实 Windows 持续故障场景本轮状态为 `INCONCLUSIVE / NOT ACHIEVED`，作为非阻断验证缺口保留，不记为 `PASS`。
+
+手动状态与自动全屏状态保持独立来源，最终状态通过既有 Disturbance/Presence 合并。全屏进入、退出或 Helper 降级不能覆盖用户显式选择的手动隐藏或手动 DND。
+
+Stage 2 范围为 `P1-2`，修复提交为 `eb8d6d2`。项目 owner 已审核真实 Windows A–F 验收 `6/6 PASS`，Manual Acceptance 为 `Passed`，因此 Stage 2 正式冻结。
+
 ## Technical Debt Convergence v2 / Stage 1
 
 角色包 manifest 采用单文件事务：在目标同目录创建带 PID 与随机 UUID 的唯一临时文件，写入完整 JSON、同步文件内容、关闭句柄后再 rename 到 `manifest.json`。不使用“先删除目标再 rename”的 Windows fallback；如果 replace 因文件锁或 I/O 错误失败，旧 manifest 原样保留，事务只清理自己的临时文件。目录 fsync 不作为 Windows 提交条件；持久性边界是临时文件内容完成 `fsync` 后的同卷原子 rename。
