@@ -137,6 +137,51 @@ describe("renderer Special window transaction", () => {
     expect(transaction.state).toBe("recovery-required");
   });
 
+  it("uses one explicit terminal recovery after bounded restore attempts are exhausted", async () => {
+    const calls: string[] = [];
+    const transaction = new RendererSpecialWindowTransaction({
+      expand: async () => ({ expanded: true }),
+      restore: async () => {
+        calls.push("restore");
+        throw new Error("restore rejected");
+      },
+      recover: async () => {
+        calls.push("recover");
+        return { expanded: false };
+      },
+    });
+    await transaction.begin(18, { left: 1 }, () => true);
+
+    const outcome = await transaction.finish(18);
+
+    expect(outcome.status).toBe("restored");
+    expect(outcome.errors).toHaveLength(2);
+    expect(calls).toEqual(["restore", "restore", "recover"]);
+    expect(transaction.state).toBe("idle");
+  });
+
+  it("reaches recovery-required once when both bounded restore and terminal recovery fail", async () => {
+    let recoverCalls = 0;
+    const transaction = new RendererSpecialWindowTransaction({
+      expand: async () => ({ expanded: true }),
+      restore: async () => {
+        throw new Error("restore rejected");
+      },
+      recover: async () => {
+        recoverCalls++;
+        throw new Error("terminal recovery rejected");
+      },
+    });
+    await transaction.begin(19, { left: 1 }, () => true);
+
+    const outcome = await transaction.finish(19);
+
+    expect(outcome.status).toBe("recovery-required");
+    expect(outcome.errors).toHaveLength(3);
+    expect(recoverCalls).toBe(1);
+    expect(transaction.state).toBe("recovery-required");
+  });
+
   it("does not issue recovery IPC after dispose while expand is pending", async () => {
     const expansion = deferred<{ expanded: boolean }>();
     let restoreCalls = 0;

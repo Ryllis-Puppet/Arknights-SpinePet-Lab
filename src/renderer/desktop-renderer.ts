@@ -238,6 +238,11 @@ interface DesktopPetBridge {
     overflow: ViewportOverflow,
   ): Promise<SpecialWindowSnapshot>;
   restoreSpecialWindow(transactionId: number): Promise<SpecialWindowSnapshot>;
+  recoverSpecialWindow(transactionId: number): Promise<SpecialWindowSnapshot>;
+  requestSpecialSessionRecovery(
+    transactionId: number,
+    errors: string[],
+  ): Promise<{ scheduled: boolean }>;
   onMovementEnded(listener: () => void): () => void;
   onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
   onContextMenuVisibilityChanged(listener: (open: boolean) => void): () => void;
@@ -557,6 +562,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     expand: (transactionId: number, overflow: ViewportOverflow) =>
       window.desktopPet.expandSpecialWindow(transactionId, overflow),
     restore: (transactionId: number) => window.desktopPet.restoreSpecialWindow(transactionId),
+    recover: (transactionId: number) => window.desktopPet.recoverSpecialWindow(transactionId),
   });
   let waitForDragIdle: () => Promise<void> = async () => undefined;
   let activeSpecialCycle: SpecialWindowCycle | undefined;
@@ -819,6 +825,27 @@ async function boot(): Promise<DesktopDiagnostics> {
     y: contentBounds.y + pet.position.y,
   });
 
+  const requestSpecialSessionRecovery = async (
+    revision: number,
+    errors: unknown[],
+  ): Promise<void> => {
+    try {
+      const response = await window.desktopPet.requestSpecialSessionRecovery(
+        revision,
+        errors.map((error) => error instanceof Error ? error.message : String(error)),
+      );
+      if (!response.scheduled) {
+        recordRuntimeError(new Error(
+          `Special Session recovery was already scheduled for transaction ${revision}`,
+        ));
+      }
+    } catch (error) {
+      recordRuntimeError(new Error(
+        `Special Session recovery request failed for transaction ${revision}: ${String(error)}`,
+      ));
+    }
+  };
+
   const beginSpecial = async (revision: number): Promise<void> => {
     if (!specialAnimation || !specialLocalBounds) {
       throw new Error("Special state entered without sampled Special bounds");
@@ -849,6 +876,9 @@ async function boot(): Promise<DesktopDiagnostics> {
         recordRuntimeError(new Error(
           `Special window expand rollback failed for transaction ${revision}; recovery required`,
         ));
+        transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
+        await requestSpecialSessionRecovery(revision, expansion.errors);
+        return;
       } else if (expansion.status === "blocked") {
         recordRuntimeError(new Error(
           `Special window transaction ${revision} was blocked by an active window transaction`,
@@ -929,6 +959,9 @@ async function boot(): Promise<DesktopDiagnostics> {
         recordRuntimeError(new Error(
           `Special window restore failed for transaction ${revision}; recovery required`,
         ));
+        transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
+        await requestSpecialSessionRecovery(revision, restoration.errors);
+        return;
       }
       if (restoration.status !== "disposed") {
         transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));

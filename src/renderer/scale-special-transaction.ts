@@ -73,6 +73,7 @@ export type RendererSpecialTransactionState =
 export interface RendererSpecialWindowPort<TSnapshot, TOverflow> {
   expand(transactionId: number, overflow: TOverflow): Promise<TSnapshot>;
   restore(transactionId: number): Promise<TSnapshot>;
+  recover?(transactionId: number): Promise<TSnapshot>;
 }
 
 export type RendererSpecialBeginOutcome<TSnapshot> = {
@@ -197,6 +198,17 @@ export class RendererSpecialWindowTransaction<TSnapshot, TOverflow> {
           errors.push(new Error("Special window restore overlapped a placement change"));
           continue;
         }
+        this.#state = "idle";
+        this.#transactionId = undefined;
+        return { status: "restored", snapshot, errors };
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (this.port.recover) {
+      try {
+        const snapshot = await this.port.recover(transactionId);
+        if (this.isDisposed()) return { status: "disposed", errors };
         this.#state = "idle";
         this.#transactionId = undefined;
         return { status: "restored", snapshot, errors };

@@ -127,4 +127,32 @@ describe("desktop Special window transaction", () => {
       .toEqual({ x: 600, y: 300, width: 600, height: 650 });
     expect(guard.beginScale(23)).toEqual({ accepted: true, transactionId: 23 });
   });
+
+  it("uses the trusted normal bounds for one explicit terminal recovery", () => {
+    const guard = new DesktopWindowTransactionGuard();
+    const win = new FakeWindow();
+    const special = new DesktopSpecialWindowTransaction(win, guard);
+    special.expand(31, { left: 20, right: 40, top: 10, bottom: 30 });
+    win.setFailures = ["before", "before"];
+
+    expect(() => special.restore(31)).toThrow("setContentBounds failed before mutation");
+    expect(() => special.restore(31)).toThrow("setContentBounds failed before mutation");
+    const recovered = special.recover(31);
+
+    expect(recovered.contentBounds).toEqual({ x: 600, y: 300, width: 600, height: 650 });
+    expect(special.expanded).toBe(false);
+    expect(guard.beginScale(32)).toEqual({ accepted: true, transactionId: 32 });
+  });
+
+  it("keeps ownership when explicit terminal recovery cannot restore the real window", () => {
+    const guard = new DesktopWindowTransactionGuard();
+    const win = new FakeWindow();
+    const special = new DesktopSpecialWindowTransaction(win, guard);
+    special.expand(33, { left: 20, right: 40, top: 10, bottom: 30 });
+    win.setFailure = "before";
+
+    expect(() => special.recover(33)).toThrow(/recovery failed/i);
+    expect(special.expanded).toBe(true);
+    expect(guard.beginScale(34)).toEqual({ accepted: false, reason: "special-active" });
+  });
 });

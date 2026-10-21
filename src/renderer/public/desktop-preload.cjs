@@ -61,6 +61,12 @@ contextBridge.exposeInMainWorld("desktopPet", {
   restoreSpecialWindow(transactionId) {
     return ipcRenderer.invoke("desktop:restore-special-window", { transactionId });
   },
+  recoverSpecialWindow(transactionId) {
+    return ipcRenderer.invoke("desktop:recover-special-window", { transactionId });
+  },
+  requestSpecialSessionRecovery(transactionId, errors) {
+    return ipcRenderer.invoke("desktop:request-special-session-recovery", { transactionId, errors });
+  },
   onMovementEnded(listener) {
     const handler = () => listener();
     ipcRenderer.on("desktop:movement-ended", handler);

@@ -105,6 +105,7 @@ import {
   type DesktopExitSession,
 } from "./desktop-exit.js";
 import { activateProductionDesktopSession } from "./desktop-production-activation.js";
+import { recoverSpecialSession as runSpecialSessionRecovery } from "./desktop-special-session-recovery.js";
 import {
   DesktopSpecialWindowTransaction,
   type SpecialWindowTransactionSnapshot as SpecialWindowSnapshot,
@@ -536,7 +537,8 @@ type Stage3AcceptanceFault =
   | "expand-before"
   | "expand-after"
   | "restore-before"
-  | "restore-after";
+  | "restore-after"
+  | "restore-fail-all";
 
 class Stage3AcceptanceFaultPlan {
   #consumed = false;
@@ -547,6 +549,10 @@ class Stage3AcceptanceFaultPlan {
     if (this.#consumed || this.fault !== fault) return false;
     this.#consumed = true;
     return true;
+  }
+
+  rejectRestoreBeforeMutation(): boolean {
+    return this.fault === "restore-fail-all" || this.consume("restore-before");
   }
 }
 
@@ -725,6 +731,7 @@ function installDesktopSpecialWindow(
   transactions: DesktopWindowTransactionGuard,
   onWindowChanged?: () => void,
   faultPlan?: Stage3AcceptanceFaultPlan,
+  onSessionRecoveryRequired?: (request: { transactionId: number; errors: string[] }) => void,
 ): DesktopSpecialWindowController {
   const transaction = new DesktopSpecialWindowTransaction(
     win,
@@ -759,14 +766,59 @@ function installDesktopSpecialWindow(
       || !Number.isSafeInteger(value.transactionId)) {
       throw new Error("Invalid Special window restore request");
     }
-    if (faultPlan?.consume("restore-before")) {
-      throw new Error("Stage 3 injected restore IPC failure before window mutation");
+    if (faultPlan?.rejectRestoreBeforeMutation()) {
+      throw new Error(faultPlan.fault === "restore-fail-all"
+        ? "Stage 3 injected continuous restore IPC failure before window mutation"
+        : "Stage 3 injected restore IPC failure before window mutation");
     }
     const result = transaction.restore(value.transactionId as number);
     if (faultPlan?.consume("restore-after")) {
       throw new Error("Stage 3 injected restore IPC failure after window mutation");
     }
     return result;
+  });
+  ipcMain.handle("desktop:recover-special-window", (event, value: unknown) => {
+    if (event.sender !== win.webContents
+      || !value
+      || typeof value !== "object"
+      || !("transactionId" in value)
+      || !Number.isSafeInteger(value.transactionId)) {
+      throw new Error("Invalid Special window terminal recovery request");
+    }
+    return transaction.recover(value.transactionId as number);
+  });
+  let recoveryScheduled = false;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  ipcMain.handle("desktop:request-special-session-recovery", (event, value: unknown) => {
+    if (event.sender !== win.webContents
+      || !value
+      || typeof value !== "object"
+      || !("transactionId" in value)
+      || !("errors" in value)
+      || !Number.isSafeInteger(value.transactionId)
+      || !Array.isArray(value.errors)
+      || !value.errors.every((error) => typeof error === "string")) {
+      throw new Error("Invalid Special Session recovery request");
+    }
+    const transactionId = value.transactionId as number;
+    if (!transaction.owns(transactionId)) {
+      throw new Error(`Special Session recovery rejected for stale transaction ${transactionId}`);
+    }
+    if (!onSessionRecoveryRequired) {
+      throw new Error("Special Session recovery is unavailable for this desktop session");
+    }
+    if (recoveryScheduled) return { scheduled: false };
+    recoveryScheduled = true;
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined;
+      if (!win.isDestroyed()) {
+        onSessionRecoveryRequired({
+          transactionId,
+          errors: [...value.errors as string[]],
+        });
+      }
+    }, 0);
+    return { scheduled: true };
   });
 
   return {
@@ -780,6 +832,9 @@ function installDesktopSpecialWindow(
     dispose: () => {
       ipcMain.removeHandler("desktop:expand-special-window");
       ipcMain.removeHandler("desktop:restore-special-window");
+      ipcMain.removeHandler("desktop:recover-special-window");
+      ipcMain.removeHandler("desktop:request-special-session-recovery");
+      if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
       transaction.dispose();
     },
   };
@@ -1461,6 +1516,35 @@ async function openSwitchableDesktopPreview(
     }
   };
 
+  const recoverSpecialSession = (request: { transactionId: number; errors: string[] }): void => {
+    void runSpecialSessionRecovery({
+      rebuild: async () => {
+        console.error(
+          `[special-recovery] transaction=${request.transactionId} rebuilding current Session`,
+          request.errors.join(" | "),
+        );
+        if (exitController.exiting || !transaction) {
+          return { switched: false, reason: "exiting" } as const;
+        }
+        const currentRequest = transaction.current.prepared.request;
+        return performSwitch(currentRequest);
+      },
+      report: reportResult,
+      controlledFailure: async (failure) => {
+        console.error("[special-recovery] controlled Session failure", failure);
+        const activeWindow = transaction
+          ? (transaction.current as ActiveDesktopRuntime).win
+          : undefined;
+        await showSwitchMessage(
+          activeWindow,
+          "桌宠恢复失败",
+          `Special 窗口与 Session 均无法恢复。应用将安全退出，请重新启动。\n\n${String(failure)}`,
+        );
+        await exitController.requestExit();
+      },
+    });
+  };
+
   const resolveAndSwitch = async (
     characterName: string,
     requestedSkin?: string,
@@ -1602,7 +1686,13 @@ async function openSwitchableDesktopPreview(
       win.setMenuBarVisibility(false);
       const windowTransactions = session.install(() => new DesktopWindowTransactionGuard());
       const specialWindow = session.install(() => (
-        installDesktopSpecialWindow(win, windowTransactions, mousePassthrough.refresh)
+        installDesktopSpecialWindow(
+          win,
+          windowTransactions,
+          mousePassthrough.refresh,
+          undefined,
+          recoverSpecialSession,
+        )
       ));
       const scaleController = session.install(() => (
         installDesktopScale(win, windowTransactions, scaleOwner)
@@ -1976,7 +2066,8 @@ async function openDesktopPreview(
     const finalBounds = win.getContentBounds();
     const expectsSpecialStart = stage3Fault === "scale-delay"
       || stage3Fault === "restore-before"
-      || stage3Fault === "restore-after";
+      || stage3Fault === "restore-after"
+      || stage3Fault === "restore-fail-all";
     if (verification.fault !== stage3Fault
       || verification.finalScaleBeforeSpecial !== 1.25
       || verification.specialStarted !== expectsSpecialStart
@@ -2621,6 +2712,7 @@ async function main(): Promise<void> {
         "expand-after",
         "restore-before",
         "restore-after",
+        "restore-fail-all",
       ];
       if (stage3Fault && command !== "verify-desktop") {
         throw new Error("--stage3-fault is restricted to verify-desktop");

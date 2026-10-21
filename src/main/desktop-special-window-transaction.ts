@@ -63,6 +63,12 @@ export class DesktopSpecialWindowTransaction {
     return { x: bounds.x, y: bounds.y };
   }
 
+  owns(transactionId: number): boolean {
+    return !this.#disposed
+      && this.#transactionId === transactionId
+      && this.#normalContentBounds !== undefined;
+  }
+
   expand(
     transactionId: number,
     overflow: ViewportOverflow,
@@ -119,6 +125,27 @@ export class DesktopSpecialWindowTransaction {
       this.onWindowChanged();
     } catch (error) {
       throw new SpecialWindowMutationError("restore", transactionId, false, error);
+    }
+    this.clear(transactionId);
+    return this.snapshot(transactionId, false, restoreBounds);
+  }
+
+  recover(transactionId: number): SpecialWindowTransactionSnapshot {
+    this.assertUsable();
+    if (this.#transactionId !== transactionId || !this.#normalContentBounds) {
+      throw new Error(
+        `Special window terminal recovery rejected for stale transaction ${transactionId}`,
+      );
+    }
+    const restoreBounds = { ...this.#normalContentBounds };
+    try {
+      this.win.setContentBounds(restoreBounds, false);
+      this.onWindowChanged();
+    } catch (error) {
+      throw new Error(
+        `Special window terminal recovery failed: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
     }
     this.clear(transactionId);
     return this.snapshot(transactionId, false, restoreBounds);
