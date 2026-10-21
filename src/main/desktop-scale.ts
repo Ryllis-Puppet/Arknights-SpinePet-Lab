@@ -21,10 +21,11 @@ export type ScaleDecision = {
   accepted: false;
   previousUserScale: UserScale;
   committedUserScale: UserScale;
-  reason: "special-active";
+  reason: "special-active" | "scale-active";
 };
 
 export interface ScaleChangeAccepted extends Extract<ScaleDecision, { accepted: true }> {
+  transactionId: number;
   previousContentBounds: InteractionBounds;
   contentBounds: InteractionBounds;
   desktopAnchor: Point;

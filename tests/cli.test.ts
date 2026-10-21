@@ -36,4 +36,17 @@ describe("skin/model CLI selection", () => {
       switchSequence: "second/skin-a|third/skin-b",
     });
   });
+
+  it("parses the isolated Stage 3 acceptance fault without changing production defaults", () => {
+    expect(parseCliOptions([
+      "verify-desktop",
+      "阿米娅(医疗)",
+      "--stage3-fault",
+      "restore-before",
+    ])).toMatchObject({
+      command: "verify-desktop",
+      stage3Fault: "restore-before",
+    });
+    expect(parseCliOptions(["desktop", "阿米娅(医疗)"]).stage3Fault).toBeUndefined();
+  });
 });

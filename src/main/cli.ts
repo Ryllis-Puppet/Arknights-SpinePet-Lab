@@ -6,6 +6,7 @@ export interface CliOptions {
   skin?: string;
   modelType?: ModelKind;
   switchSequence?: string;
+  stage3Fault?: string;
 }
 
 export function parseCliOptions(args: string[]): CliOptions {
@@ -19,6 +20,7 @@ export function parseCliOptions(args: string[]): CliOptions {
   let skin: string | undefined;
   let modelType: ModelKind | undefined;
   let switchSequence: string | undefined;
+  let stage3Fault: string | undefined;
   while (index < args.length) {
     const option = args[index++];
     const value = args[index++];
@@ -28,6 +30,7 @@ export function parseCliOptions(args: string[]): CliOptions {
     if (option === "--skin") skin = value;
     else if (option === "--model" || option === "--model-type") modelType = value;
     else if (option === "--sequence") switchSequence = value;
+    else if (option === "--stage3-fault") stage3Fault = value;
     else throw new Error(`未知选项 ${option}`);
   }
   return {
@@ -36,5 +39,6 @@ export function parseCliOptions(args: string[]): CliOptions {
     ...(skin ? { skin } : {}),
     ...(modelType ? { modelType } : {}),
     ...(switchSequence ? { switchSequence } : {}),
+    ...(stage3Fault ? { stage3Fault } : {}),
   };
 }

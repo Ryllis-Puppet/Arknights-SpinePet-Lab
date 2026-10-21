@@ -34,8 +34,11 @@ contextBridge.exposeInMainWorld("desktopPet", {
   cancelDrag() {
     return ipcRenderer.invoke("desktop:cancel-drag");
   },
-  setUserScale(userScale) {
-    return ipcRenderer.invoke("desktop:set-user-scale", { userScale });
+  setUserScale(userScale, transactionId) {
+    return ipcRenderer.invoke("desktop:set-user-scale", { userScale, transactionId });
+  },
+  completeUserScale(transactionId) {
+    return ipcRenderer.invoke("desktop:complete-user-scale", { transactionId });
   },
   getUserScale() {
     return ipcRenderer.invoke("desktop:get-user-scale");
@@ -52,11 +55,11 @@ contextBridge.exposeInMainWorld("desktopPet", {
   recordDisturbanceDebug(entry) {
     ipcRenderer.send("desktop:disturbance-debug", entry);
   },
-  expandSpecialWindow(overflow) {
-    return ipcRenderer.invoke("desktop:expand-special-window", overflow);
+  expandSpecialWindow(transactionId, overflow) {
+    return ipcRenderer.invoke("desktop:expand-special-window", { transactionId, overflow });
   },
-  restoreSpecialWindow() {
-    return ipcRenderer.invoke("desktop:restore-special-window");
+  restoreSpecialWindow(transactionId) {
+    return ipcRenderer.invoke("desktop:restore-special-window", { transactionId });
   },
   onMovementEnded(listener) {
     const handler = () => listener();

@@ -72,6 +72,11 @@ import type {
   ScaleChangeResult,
   ScaleStateSnapshot,
 } from "../main/desktop-scale";
+import {
+  RendererScaleTransactionGuard,
+  RendererSpecialWindowTransaction,
+  type RendererScaleTransactionLease,
+} from "./scale-special-transaction";
 import "./desktop-style.css";
 
 interface Manifest {
@@ -221,14 +226,18 @@ interface DesktopPetBridge {
   updateDrag(point: { x: number; y: number }): Promise<void>;
   endDrag(point: { x: number; y: number }): Promise<DesktopDragSnapshot>;
   cancelDrag(): Promise<DesktopDragSnapshot>;
-  setUserScale(userScale: UserScale): Promise<ScaleChangeResult>;
+  setUserScale(userScale: UserScale, transactionId: number): Promise<ScaleChangeResult>;
+  completeUserScale(transactionId: number): Promise<{ completed: boolean }>;
   getUserScale(): Promise<ScaleStateSnapshot>;
   getDisturbanceState(): Promise<DisturbanceSnapshot>;
   showContextMenu(): void;
   recordBehaviorTimeline(entry: string): void;
   recordDisturbanceDebug(entry: string): void;
-  expandSpecialWindow(overflow: ViewportOverflow): Promise<SpecialWindowSnapshot>;
-  restoreSpecialWindow(): Promise<SpecialWindowSnapshot>;
+  expandSpecialWindow(
+    transactionId: number,
+    overflow: ViewportOverflow,
+  ): Promise<SpecialWindowSnapshot>;
+  restoreSpecialWindow(transactionId: number): Promise<SpecialWindowSnapshot>;
   onMovementEnded(listener: () => void): () => void;
   onUserScaleSelected(listener: (userScale: UserScale) => void): () => void;
   onContextMenuVisibilityChanged(listener: (open: boolean) => void): () => void;
@@ -261,6 +270,7 @@ interface UserScaleVerification {
 }
 
 interface SpecialWindowSnapshot {
+  transactionId: number;
   expanded: boolean;
   normalContentBounds: InteractionBounds;
   contentBounds: InteractionBounds;
@@ -316,6 +326,16 @@ interface DesktopTestApi {
   setUserScale(userScale: number): Promise<UserScaleSnapshot>;
   selectUserScale(userScale: number): Promise<ScaleTransitionSnapshot>;
   verifyUserScale(): Promise<UserScaleVerification>;
+  verifyStage3Transactions(): Promise<{
+    fault: string;
+    specialBlockedWhileScalePending: boolean;
+    finalScaleBeforeSpecial: UserScale;
+    specialStarted: boolean;
+    specialScale: number | null;
+    completedState: PetState;
+    transactionState: string;
+    runtimeErrors: string[];
+  }>;
   getScaleSnapshot(): {
     userScale: UserScale;
     effectiveScale: number;
@@ -377,6 +397,7 @@ const POSE_MIX_SECONDS = 0.15;
 const DRAG_IDLE_COOLDOWN_MS = 1_500;
 const query = new URLSearchParams(location.search);
 const assetBaseValue = query.get("assetBase");
+const stage3Fault = query.get("stage3Fault") ?? "";
 const schedulerMode = query.get("scheduler") ?? "legacy";
 const behaviorConfig = query.get("behaviorTiming") === "debug"
   ? DEBUG_BEHAVIOR_CONFIG
@@ -476,6 +497,8 @@ async function boot(): Promise<DesktopDiagnostics> {
   let scaleTarget: UserScale = initialScaleState.committedUserScale;
   let scaleAnimation: Promise<void> | undefined;
   let scaleTransition: Promise<void> = Promise.resolve();
+  let scaleSelectionQueue: Promise<void> = Promise.resolve();
+  const scaleTransactions = new RendererScaleTransactionGuard();
   let lastScaleSamples = [displayUserScale];
   let sitGroundCorrection = calculateSitGroundCorrection(
     stableBounds,
@@ -487,6 +510,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   let animationRevision = 0;
   let facing: MoveDirection = 1;
   let placement: PlacementState = "STATIONARY";
+  let dragRevision = 0;
   let presentationMoving = false;
   const dragVelocity = new DragVelocityTracker();
   let isDragActive = (): boolean => false;
@@ -528,6 +552,12 @@ async function boot(): Promise<DesktopDiagnostics> {
   let viewportOffset = { x: 0, y: 0 };
   let specialStartPromise: Promise<void> = Promise.resolve();
   let specialCompletionPromise: Promise<void> = Promise.resolve();
+  let rendererSessionActive = true;
+  const specialTransactions = new RendererSpecialWindowTransaction({
+    expand: (transactionId: number, overflow: ViewportOverflow) =>
+      window.desktopPet.expandSpecialWindow(transactionId, overflow),
+    restore: (transactionId: number) => window.desktopPet.restoreSpecialWindow(transactionId),
+  });
   let waitForDragIdle: () => Promise<void> = async () => undefined;
   let activeSpecialCycle: SpecialWindowCycle | undefined;
   const specialWindowCycles: SpecialWindowCycle[] = [];
@@ -666,13 +696,13 @@ async function boot(): Promise<DesktopDiagnostics> {
       move: true,
       sit: true,
       sleep: true,
-      special: catalog.special !== undefined,
+      special: catalog.special !== undefined && specialTransactions.state === "idle",
     },
     dragging: isDragActive(),
     menuOpen,
     sessionRunning: !switchPreparing,
     disturbanceMode,
-    scaleTransactionActive: scaleAnimation !== undefined,
+    scaleTransactionActive: scaleTransactions.snapshot().blocksSpecial,
   });
 
   const recordAutonomousDecision = (decision: SchedulerDecision, now: number): void => {
@@ -738,7 +768,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const runAutomaticBehavior = (): void => {
     stateTimer = undefined;
     if (behaviorScheduler) {
-      if (scaleAnimation) {
+      if (scaleTransactions.snapshot().blocksSpecial) {
         stateTimer = window.setTimeout(runAutomaticBehavior, 250);
         return;
       }
@@ -767,11 +797,11 @@ async function boot(): Promise<DesktopDiagnostics> {
       state,
       inactivityMs(),
       Math.max(0, performance.now() - (lastSpecialAt ?? performance.now())),
-      catalog.special !== undefined,
+      catalog.special !== undefined && specialTransactions.state === "idle",
       Math.random,
       behaviorConfig,
     );
-    if (event === "SPECIAL_TRIGGER" && scaleAnimation) {
+    if (event === "SPECIAL_TRIGGER" && scaleTransactions.snapshot().blocksSpecial) {
       stateTimer = window.setTimeout(runAutomaticBehavior, 250);
       return;
     }
@@ -807,11 +837,29 @@ async function boot(): Promise<DesktopDiagnostics> {
     );
     const scaleBefore = pet.scale.y;
     const interactionBoundsBefore = currentInteractionBounds();
-    const expandedSnapshot = await window.desktopPet.expandSpecialWindow(overflow);
-    if (!transitionRevision.isCurrent(revision)) {
-      if (expandedSnapshot.expanded) await window.desktopPet.restoreSpecialWindow();
+    const expansion = await specialTransactions.begin(
+      revision,
+      overflow,
+      () => rendererSessionActive && transitionRevision.isCurrent(revision),
+    );
+    for (const error of expansion.errors) recordRuntimeError(error);
+    if (expansion.status !== "expanded") {
+      activeSpecialCycle = undefined;
+      if (expansion.status === "recovery-required") {
+        recordRuntimeError(new Error(
+          `Special window expand rollback failed for transaction ${revision}; recovery required`,
+        ));
+      } else if (expansion.status === "blocked") {
+        recordRuntimeError(new Error(
+          `Special window transaction ${revision} was blocked by an active window transaction`,
+        ));
+      }
+      if (expansion.status !== "disposed") {
+        transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
+      }
       return;
     }
+    const expandedSnapshot = expansion.snapshot;
     viewportOffset = { ...expandedSnapshot.offset };
     app.renderer.resize(
       expandedSnapshot.contentBounds.width,
@@ -866,8 +914,28 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const finishSpecial = async (revision: number): Promise<void> => {
-    await waitForDragIdle();
-    const restoredSnapshot = await window.desktopPet.restoreSpecialWindow();
+    const restoration = await specialTransactions.finish(
+      revision,
+      async () => {
+        await waitForDragIdle();
+        return dragRevision;
+      },
+      (marker) => marker === dragRevision && !isDragActive(),
+    );
+    for (const error of restoration.errors) recordRuntimeError(error);
+    if (restoration.status !== "restored") {
+      activeSpecialCycle = undefined;
+      if (restoration.status === "recovery-required") {
+        recordRuntimeError(new Error(
+          `Special window restore failed for transaction ${revision}; recovery required`,
+        ));
+      }
+      if (restoration.status !== "disposed") {
+        transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
+      }
+      return;
+    }
+    const restoredSnapshot = restoration.snapshot;
     viewportOffset = { x: 0, y: 0 };
     app.renderer.resize(
       restoredSnapshot.contentBounds.width,
@@ -968,6 +1036,11 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const dispatch = (event: PetEvent, moveDirection?: MoveDirection): boolean => {
+    if (event === "SPECIAL_TRIGGER"
+      && (scaleTransactions.snapshot().blocksSpecial
+        || specialTransactions.state !== "idle")) {
+      return false;
+    }
     const nextState = transitionPetState(state, event);
     if (nextState === state) return false;
     if (event === "MOVE_FINISHED" && autonomousMoveActive) lastMoveAt = performance.now();
@@ -1087,18 +1160,54 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
   };
 
-  const requestCommittedScale = async (nextScale: UserScale): Promise<ScaleChangeAccepted> => {
+  const synchronizeCommittedScale = async (
+    transaction: RendererScaleTransactionLease,
+  ): Promise<void> => {
+    const synchronized = await window.desktopPet.getUserScale();
+    if (!rendererSessionActive || !transaction.isCurrent()) return;
+    scaleTarget = synchronized.committedUserScale;
+    applyVisualUserScale(scaleTarget);
+  };
+
+  const releaseScaleTransaction = async (
+    transaction: RendererScaleTransactionLease,
+  ): Promise<void> => {
+    try {
+      await window.desktopPet.completeUserScale(transaction.revision);
+    } catch (error) {
+      if (rendererSessionActive) recordRuntimeError(error);
+    } finally {
+      transaction.finish();
+      if (rendererSessionActive && (state === "IDLE" || state === "SIT")) {
+        scheduleAutomaticBehavior();
+      }
+    }
+  };
+
+  const requestCommittedScale = async (
+    nextScale: UserScale,
+    transaction: RendererScaleTransactionLease,
+  ): Promise<ScaleChangeAccepted | undefined> => {
     let result: ScaleChangeResult;
     try {
-      result = await window.desktopPet.setUserScale(nextScale);
+      result = await window.desktopPet.setUserScale(nextScale, transaction.revision);
     } catch (error) {
-      const synchronized = await window.desktopPet.getUserScale();
-      scaleTarget = synchronized.committedUserScale;
-      applyVisualUserScale(scaleTarget);
+      try {
+        await synchronizeCommittedScale(transaction);
+      } catch (synchronizationError) {
+        recordRuntimeError(synchronizationError);
+      }
       throw error;
     }
+    if (!rendererSessionActive || !transaction.isCurrent()) return undefined;
     if (!result.accepted) {
+      await synchronizeCommittedScale(transaction);
       throw new Error(`userScale change rejected: ${result.reason}`);
+    }
+    if (result.transactionId !== transaction.revision) {
+      throw new Error(
+        `stale userScale response ${result.transactionId}; expected ${transaction.revision}`,
+      );
     }
     return result;
   };
@@ -1108,44 +1217,52 @@ async function boot(): Promise<DesktopDiagnostics> {
       throw new Error("userScale cannot change while Special or Drag is active");
     }
     const nextUserScale = requireUserScale(requestedScale);
+    const transaction = scaleTransactions.begin();
     const interactionBoundsBefore = currentInteractionBounds();
     const animationRevisionBefore = animationRevision;
-    const windowSnapshot = await requestCommittedScale(nextUserScale);
+    try {
+      const windowSnapshot = await requestCommittedScale(nextUserScale, transaction);
+      if (!windowSnapshot || !transaction.activateTransition()) {
+        throw new Error(`stale userScale request ${transaction.revision}`);
+      }
 
-    displayUserScale = windowSnapshot.committedUserScale;
-    scaleTarget = windowSnapshot.committedUserScale;
-    sitGroundCorrection = calculateSitGroundCorrection(
-      stableBounds,
-      sitBounds,
-      displayUserScale,
-    );
-    viewportOffset = { x: 0, y: 0 };
-    updatePoseGroundLock(0);
-    app.render();
-    const desktopAnchorAfter = {
-      x: windowSnapshot.contentBounds.x + windowSnapshot.contentBounds.width / 2,
-      y: windowSnapshot.contentBounds.y
-        + windowSnapshot.contentBounds.height
-        - groundInset(),
-    };
-    return {
-      previousUserScale: windowSnapshot.previousUserScale,
-      userScale: windowSnapshot.committedUserScale,
-      effectiveScale: calculateEffectiveScale(windowSnapshot.committedUserScale),
-      displayScale: pet.scale.y,
-      state,
-      animation: pet.state.getCurrent(0)?.animation.name ?? "",
-      animationRevisionBefore,
-      animationRevisionAfter: animationRevision,
-      normalContentBounds: { ...windowSnapshot.contentBounds },
-      logicalSize: { width: app.screen.width, height: app.screen.height },
-      pixelSize: { width: canvas.width, height: canvas.height },
-      desktopAnchorBefore: { ...windowSnapshot.desktopAnchor },
-      desktopAnchorAfter,
-      interactionBoundsBefore,
-      interactionBoundsAfter: currentInteractionBounds(),
-      sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
-    };
+      displayUserScale = windowSnapshot.committedUserScale;
+      scaleTarget = windowSnapshot.committedUserScale;
+      sitGroundCorrection = calculateSitGroundCorrection(
+        stableBounds,
+        sitBounds,
+        displayUserScale,
+      );
+      viewportOffset = { x: 0, y: 0 };
+      updatePoseGroundLock(0);
+      app.render();
+      const desktopAnchorAfter = {
+        x: windowSnapshot.contentBounds.x + windowSnapshot.contentBounds.width / 2,
+        y: windowSnapshot.contentBounds.y
+          + windowSnapshot.contentBounds.height
+          - groundInset(),
+      };
+      return {
+        previousUserScale: windowSnapshot.previousUserScale,
+        userScale: windowSnapshot.committedUserScale,
+        effectiveScale: calculateEffectiveScale(windowSnapshot.committedUserScale),
+        displayScale: pet.scale.y,
+        state,
+        animation: pet.state.getCurrent(0)?.animation.name ?? "",
+        animationRevisionBefore,
+        animationRevisionAfter: animationRevision,
+        normalContentBounds: { ...windowSnapshot.contentBounds },
+        logicalSize: { width: app.screen.width, height: app.screen.height },
+        pixelSize: { width: canvas.width, height: canvas.height },
+        desktopAnchorBefore: { ...windowSnapshot.desktopAnchor },
+        desktopAnchorAfter,
+        interactionBoundsBefore,
+        interactionBoundsAfter: currentInteractionBounds(),
+        sitPoseOffsetY: sitGroundCorrection.poseOffsetY,
+      };
+    } finally {
+      await releaseScaleTransaction(transaction);
+    }
   };
 
   const scaleTransitionSnapshot = (): ScaleTransitionSnapshot => ({
@@ -1158,24 +1275,43 @@ async function boot(): Promise<DesktopDiagnostics> {
     logicalSize: { width: app.screen.width, height: app.screen.height },
   });
 
+  const acquireScaleSelectionTurn = async (): Promise<() => void> => {
+    const previous = scaleSelectionQueue;
+    let release!: () => void;
+    scaleSelectionQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    return release;
+  };
+
   const selectUserScale = async (requestedScale: number): Promise<ScaleTransitionSnapshot> => {
     if (state === "SPECIAL" || isDragActive()) {
       throw new Error("userScale cannot change while Special or Drag is active");
     }
     const nextScale = requireUserScale(requestedScale);
     if (nextScale === scaleTarget && !scaleAnimation) return scaleTransitionSnapshot();
-    const result = await requestCommittedScale(nextScale);
-    scaleTarget = result.committedUserScale;
-    if (!scaleAnimation) {
-      lastScaleSamples = [displayUserScale];
-      scaleAnimation = animateScale()
-        .finally(() => {
-          scaleAnimation = undefined;
-        });
-      scaleTransition = scaleAnimation;
+    const transaction = scaleTransactions.begin();
+    const releaseSelectionTurn = await acquireScaleSelectionTurn();
+    try {
+      if (!transaction.isCurrent()) return scaleTransitionSnapshot();
+      const result = await requestCommittedScale(nextScale, transaction);
+      if (!result || !transaction.activateTransition()) return scaleTransitionSnapshot();
+      scaleTarget = result.committedUserScale;
+      if (!scaleAnimation) {
+        lastScaleSamples = [displayUserScale];
+        scaleAnimation = animateScale()
+          .finally(() => {
+            scaleAnimation = undefined;
+          });
+        scaleTransition = scaleAnimation;
+      }
+      await scaleTransition;
+      return scaleTransitionSnapshot();
+    } finally {
+      await releaseScaleTransaction(transaction);
+      releaseSelectionTurn();
     }
-    await scaleTransition;
-    return scaleTransitionSnapshot();
   };
 
   const clientPoint = (event: MouseEvent): { x: number; y: number } => ({
@@ -1187,6 +1323,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     y: event.screenY,
   });
   const resumeAfterDrag = (reason: string): void => {
+    dragRevision++;
     const completedManualDrag = placement === "DRAGGING";
     dragVelocity.reset();
     if (!completedManualDrag) {
@@ -1227,6 +1364,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     prepare: (point, bounds) => window.desktopPet.prepareDrag(point, bounds),
     start: async (point) => {
       const snapshot = await window.desktopPet.startDrag(point);
+      dragRevision++;
       placement = "DRAGGING";
       presentationMoving = state === "MOVE";
       applyResolvedPresentation(performance.now());
@@ -1293,7 +1431,13 @@ async function boot(): Promise<DesktopDiagnostics> {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) cancelGesture("visibilitychange");
   });
-  window.addEventListener("pagehide", () => cancelGesture("teardown"));
+  window.addEventListener("pagehide", () => {
+    rendererSessionActive = false;
+    transitionRevision.advance();
+    scaleTransactions.dispose();
+    specialTransactions.dispose();
+    cancelGesture("teardown");
+  });
   window.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     if (isDragActive()) return;
@@ -1358,6 +1502,42 @@ async function boot(): Promise<DesktopDiagnostics> {
         sequence.push(await setUserScale(scale));
       }
       return { sequence, runtimeErrors: [...runtimeErrors] };
+    },
+    verifyStage3Transactions: async () => {
+      if (!specialAnimation || !specialLocalBounds) {
+        throw new Error("Stage 3 transaction acceptance requires a Special-capable model");
+      }
+      const errorsBefore = runtimeErrors.length;
+      let specialBlockedWhileScalePending = false;
+      if (stage3Fault === "scale-delay") {
+        const scale = selectUserScale(1.25);
+        specialBlockedWhileScalePending = !dispatch("SPECIAL_TRIGGER") && state === "IDLE";
+        await scale;
+      } else {
+        await setUserScale(1.25);
+      }
+      const finalScaleBeforeSpecial = scaleTarget;
+      const specialDispatched = dispatch("SPECIAL_TRIGGER");
+      await specialStartPromise;
+      const specialStarted = specialDispatched && state === "SPECIAL";
+      const specialScale = specialStarted ? pet.scale.y : null;
+      if (specialStarted) {
+        advancePet(specialAnimation.duration + 0.01);
+        await specialCompletionPromise;
+      }
+      const completedState = state;
+      const transactionState = specialTransactions.state;
+      await setUserScale(1);
+      return {
+        fault: stage3Fault,
+        specialBlockedWhileScalePending,
+        finalScaleBeforeSpecial,
+        specialStarted,
+        specialScale,
+        completedState,
+        transactionState,
+        runtimeErrors: runtimeErrors.slice(errorsBefore),
+      };
     },
     verifyBehavior: async () => {
       const animationScaleChecks: AnimationScaleCheck[] = [];

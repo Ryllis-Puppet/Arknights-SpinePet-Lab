@@ -32,6 +32,7 @@ import { schedulerQueryFromEnvironment } from "./scheduler-mode.js";
 import { parseCliOptions } from "./cli.js";
 import { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./pose-ground.js";
 import {
+  calculateEffectiveScale,
   effectiveMoveSpeed,
   groundInset,
   normalWindowGeometry,
@@ -103,6 +104,11 @@ import {
   DesktopExitController,
   type DesktopExitSession,
 } from "./desktop-exit.js";
+import {
+  DesktopSpecialWindowTransaction,
+  type SpecialWindowTransactionSnapshot as SpecialWindowSnapshot,
+} from "./desktop-special-window-transaction.js";
+import { DesktopWindowTransactionGuard } from "./desktop-window-transaction.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -491,6 +497,17 @@ interface ScaleTransitionSnapshot {
   logicalSize: { width: number; height: number };
 }
 
+interface Stage3TransactionVerification {
+  fault: string;
+  specialBlockedWhileScalePending: boolean;
+  finalScaleBeforeSpecial: UserScale;
+  specialStarted: boolean;
+  specialScale: number | null;
+  completedState: string;
+  transactionState: string;
+  runtimeErrors: string[];
+}
+
 interface DesktopMousePassthrough {
   readonly ignoringMouse: boolean;
   readonly interactionBounds: InteractionBounds | undefined;
@@ -499,15 +516,6 @@ interface DesktopMousePassthrough {
   setPresenceHidden(hidden: boolean): void;
   refresh(): void;
   dispose(): void;
-}
-
-interface SpecialWindowSnapshot {
-  expanded: boolean;
-  normalContentBounds: Electron.Rectangle;
-  contentBounds: Electron.Rectangle;
-  normalWindowBounds: Electron.Rectangle;
-  windowBounds: Electron.Rectangle;
-  offset: Point;
 }
 
 interface DesktopSpecialWindowController {
@@ -520,6 +528,25 @@ interface DesktopSpecialWindowController {
 interface DesktopScaleController {
   readonly userScale: UserScale;
   dispose(): void;
+}
+
+type Stage3AcceptanceFault =
+  | "scale-delay"
+  | "expand-before"
+  | "expand-after"
+  | "restore-before"
+  | "restore-after";
+
+class Stage3AcceptanceFaultPlan {
+  #consumed = false;
+
+  constructor(readonly fault: Stage3AcceptanceFault) {}
+
+  consume(fault: Stage3AcceptanceFault): boolean {
+    if (this.#consumed || this.fault !== fault) return false;
+    this.#consumed = true;
+    return true;
+  }
 }
 
 interface DesktopDisturbanceController {
@@ -694,125 +721,108 @@ function isInteractionBounds(value: unknown): value is InteractionBounds {
 
 function installDesktopSpecialWindow(
   win: BrowserWindow,
+  transactions: DesktopWindowTransactionGuard,
   onWindowChanged?: () => void,
+  faultPlan?: Stage3AcceptanceFaultPlan,
 ): DesktopSpecialWindowController {
-  let normalContentBounds: Electron.Rectangle | undefined;
-  let normalWindowBounds: Electron.Rectangle | undefined;
-
-  const snapshot = (expanded: boolean): SpecialWindowSnapshot => {
-    const contentBounds = win.getContentBounds();
-    const windowBounds = win.getBounds();
-    const normalContent = normalContentBounds ?? contentBounds;
-    return {
-      expanded,
-      normalContentBounds: { ...normalContent },
-      contentBounds: { ...contentBounds },
-      normalWindowBounds: { ...(normalWindowBounds ?? windowBounds) },
-      windowBounds: { ...windowBounds },
-      offset: {
-        x: normalContent.x - contentBounds.x,
-        y: normalContent.y - contentBounds.y,
-      },
-    };
-  };
-
+  const transaction = new DesktopSpecialWindowTransaction(
+    win,
+    transactions,
+    onWindowChanged,
+  );
   ipcMain.handle("desktop:expand-special-window", (event, value: unknown) => {
-    if (event.sender !== win.webContents || !isViewportOverflow(value)) {
+    if (event.sender !== win.webContents
+      || !value
+      || typeof value !== "object"
+      || !("transactionId" in value)
+      || !("overflow" in value)
+      || !Number.isSafeInteger(value.transactionId)
+      || !isViewportOverflow(value.overflow)) {
       throw new Error("Invalid Special window expansion request");
     }
-    if (normalContentBounds) return snapshot(true);
-    normalContentBounds = { ...win.getContentBounds() };
-    normalWindowBounds = { ...win.getBounds() };
-    const target = expandedContentBounds(normalContentBounds, value);
-    const expanded = target.x !== normalContentBounds.x
-      || target.y !== normalContentBounds.y
-      || target.width !== normalContentBounds.width
-      || target.height !== normalContentBounds.height;
-    if (expanded) {
-      win.setContentBounds(target, false);
-      onWindowChanged?.();
+    if (faultPlan?.consume("expand-before")) {
+      throw new Error("Stage 3 injected expand IPC failure before window mutation");
     }
-    const result = snapshot(expanded);
-    if (!expanded) {
-      normalContentBounds = undefined;
-      normalWindowBounds = undefined;
+    const result = transaction.expand(value.transactionId as number, value.overflow);
+    if (faultPlan?.consume("expand-after")) {
+      throw new Error("Stage 3 injected expand IPC failure after window mutation");
     }
     return result;
   });
 
-  ipcMain.handle("desktop:restore-special-window", (event) => {
-    if (event.sender !== win.webContents) {
+  ipcMain.handle("desktop:restore-special-window", (event, value: unknown) => {
+    if (event.sender !== win.webContents
+      || !value
+      || typeof value !== "object"
+      || !("transactionId" in value)
+      || !Number.isSafeInteger(value.transactionId)) {
       throw new Error("Invalid Special window restore request");
     }
-    if (!normalContentBounds) return snapshot(false);
-    const restoreBounds = normalContentBounds;
-    win.setContentBounds(restoreBounds, false);
-    normalContentBounds = undefined;
-    normalWindowBounds = undefined;
-    onWindowChanged?.();
-    const contentBounds = win.getContentBounds();
-    const windowBounds = win.getBounds();
-    return {
-      expanded: false,
-      normalContentBounds: { ...restoreBounds },
-      contentBounds: { ...contentBounds },
-      normalWindowBounds: { ...windowBounds },
-      windowBounds: { ...windowBounds },
-      offset: { x: 0, y: 0 },
-    } satisfies SpecialWindowSnapshot;
+    if (faultPlan?.consume("restore-before")) {
+      throw new Error("Stage 3 injected restore IPC failure before window mutation");
+    }
+    const result = transaction.restore(value.transactionId as number);
+    if (faultPlan?.consume("restore-after")) {
+      throw new Error("Stage 3 injected restore IPC failure after window mutation");
+    }
+    return result;
   });
 
   return {
     get expanded() {
-      return normalContentBounds !== undefined;
+      return transaction.expanded;
     },
     get normalPosition() {
-      const bounds = normalContentBounds ?? win.getContentBounds();
-      return { x: bounds.x, y: bounds.y };
+      return transaction.normalPosition;
     },
-    trackContentMove: (previous, current) => {
-      if (!normalContentBounds) return;
-      normalContentBounds = translateBoundsWithContentMove(
-        normalContentBounds,
-        previous,
-        current,
-      );
-      if (normalWindowBounds) {
-        normalWindowBounds = translateBoundsWithContentMove(
-          normalWindowBounds,
-          previous,
-          current,
-        );
-      }
-    },
+    trackContentMove: (previous, current) => transaction.trackContentMove(previous, current),
     dispose: () => {
       ipcMain.removeHandler("desktop:expand-special-window");
       ipcMain.removeHandler("desktop:restore-special-window");
+      transaction.dispose();
     },
   };
 }
 
 function installDesktopScale(
   win: BrowserWindow,
-  specialWindow: DesktopSpecialWindowController,
+  transactions: DesktopWindowTransactionGuard,
   owner = new CommittedUserScale(),
+  faultPlan?: Stage3AcceptanceFaultPlan,
 ): DesktopScaleController {
-  ipcMain.handle("desktop:set-user-scale", (event, value: unknown) => {
+  ipcMain.handle("desktop:set-user-scale", async (event, value: unknown) => {
     if (event.sender !== win.webContents) throw new Error("Invalid desktop scale request");
-    if (!value || typeof value !== "object" || !("userScale" in value)) {
+    if (!value
+      || typeof value !== "object"
+      || !("userScale" in value)
+      || !("transactionId" in value)
+      || !Number.isSafeInteger(value.transactionId)) {
       throw new Error("Invalid desktop scale request payload");
     }
-    const decision = owner.request(
-      value as ScaleChangeRequest,
-      !specialWindow.expanded,
-    );
-    if (!decision.accepted) return decision satisfies ScaleChangeResult;
+    const transactionId = value.transactionId as number;
+    const transaction = transactions.beginScale(transactionId);
+    if (!transaction.accepted) {
+      return {
+        accepted: false,
+        previousUserScale: owner.current,
+        committedUserScale: owner.current,
+        reason: transaction.reason,
+      } satisfies ScaleChangeResult;
+    }
+    let decision;
+    try {
+      decision = owner.request(value as ScaleChangeRequest, true);
+    } catch (error) {
+      transactions.completeScale(transactionId);
+      throw error;
+    }
     const nextUserScale = decision.committedUserScale;
     const previousUserScale = decision.previousUserScale;
     const previousContentBounds = win.getContentBounds();
     if (nextUserScale === previousUserScale) {
-      return {
+      const result = {
         accepted: true,
+        transactionId,
         previousUserScale,
         committedUserScale: owner.current,
         previousContentBounds: { ...previousContentBounds },
@@ -822,6 +832,10 @@ function installDesktopScale(
           y: previousContentBounds.y + previousContentBounds.height - groundInset(owner.current),
         },
       } satisfies ScaleChangeAccepted;
+      if (faultPlan?.consume("scale-delay")) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      }
+      return result;
     }
 
     const desktopAnchor = {
@@ -830,14 +844,29 @@ function installDesktopScale(
         + previousContentBounds.height
         - groundInset(previousUserScale),
     };
-    return {
+    const result = {
       accepted: true,
+      transactionId,
       previousUserScale,
       committedUserScale: owner.current,
       previousContentBounds: { ...previousContentBounds },
       contentBounds: { ...previousContentBounds },
       desktopAnchor,
     } satisfies ScaleChangeAccepted;
+    if (faultPlan?.consume("scale-delay")) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 150));
+    }
+    return result;
+  });
+  ipcMain.handle("desktop:complete-user-scale", (event, value: unknown) => {
+    if (event.sender !== win.webContents
+      || !value
+      || typeof value !== "object"
+      || !("transactionId" in value)
+      || !Number.isSafeInteger(value.transactionId)) {
+      throw new Error("Invalid desktop scale completion request");
+    }
+    return { completed: transactions.completeScale(value.transactionId as number) };
   });
   ipcMain.handle("desktop:get-user-scale", (event): ScaleStateSnapshot => {
     if (event.sender !== win.webContents) throw new Error("Invalid desktop scale state request");
@@ -850,6 +879,7 @@ function installDesktopScale(
     },
     dispose: () => {
       ipcMain.removeHandler("desktop:set-user-scale");
+      ipcMain.removeHandler("desktop:complete-user-scale");
       ipcMain.removeHandler("desktop:get-user-scale");
     },
   };
@@ -1555,11 +1585,12 @@ async function openSwitchableDesktopPreview(
       win.setAlwaysOnTop(true);
       win.setSkipTaskbar(true);
       win.setMenuBarVisibility(false);
+      const windowTransactions = session.install(() => new DesktopWindowTransactionGuard());
       const specialWindow = session.install(() => (
-        installDesktopSpecialWindow(win, mousePassthrough.refresh)
+        installDesktopSpecialWindow(win, windowTransactions, mousePassthrough.refresh)
       ));
       const scaleController = session.install(() => (
-        installDesktopScale(win, specialWindow, scaleOwner)
+        installDesktopScale(win, windowTransactions, scaleOwner)
       ));
       const disturbance = session.install(() => (
         installDesktopDisturbance(
@@ -1763,6 +1794,7 @@ async function openDesktopPreview(
   verifyOnly: boolean,
   skin?: string,
   modelType?: ModelKind,
+  stage3Fault?: Stage3AcceptanceFault,
 ): Promise<void> {
   if (!verifyOnly) {
     await openSwitchableDesktopPreview(name, skin, modelType);
@@ -1774,6 +1806,7 @@ async function openDesktopPreview(
   );
   session.begin();
   try {
+  const faultPlan = stage3Fault ? new Stage3AcceptanceFaultPlan(stage3Fault) : undefined;
   const disturbanceState = new DisturbanceState();
   const visibilityState = new DesktopVisibilityState();
   const fullscreenOwner = createDesktopFullscreenOwner(disturbanceState, visibilityState);
@@ -1819,10 +1852,16 @@ async function openDesktopPreview(
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
+  const windowTransactions = session.install(() => new DesktopWindowTransactionGuard());
   const specialWindow = session.install(() => (
-    installDesktopSpecialWindow(win, mousePassthrough.refresh)
+    installDesktopSpecialWindow(win, windowTransactions, mousePassthrough.refresh, faultPlan)
   ));
-  const scaleController = session.install(() => installDesktopScale(win, specialWindow));
+  const scaleController = session.install(() => installDesktopScale(
+    win,
+    windowTransactions,
+    new CommittedUserScale(),
+    faultPlan,
+  ));
   const disturbance = session.install(() => installDesktopDisturbance(
     win,
     fullscreenOwner,
@@ -1841,6 +1880,7 @@ async function openDesktopPreview(
     query: {
       assetBase: "spine-asset://model/",
       ...(process.env.SPINEPET_DEBUG_TIMING === "1" ? { behaviorTiming: "debug" } : {}),
+       ...(stage3Fault ? { stage3Fault } : {}),
       ...schedulerQueryFromEnvironment(process.env),
     },
   });
@@ -1896,6 +1936,41 @@ async function openDesktopPreview(
     quitWhenWindowsClose = true;
     await disturbance.whenFullscreenSettled();
     presence.present();
+    return;
+  }
+
+  if (stage3Fault) {
+    const verification = await win.webContents.executeJavaScript(
+      "window.spineDesktop.verifyStage3Transactions()",
+      true,
+    ) as Stage3TransactionVerification;
+    const finalBounds = win.getContentBounds();
+    const expectsSpecialStart = stage3Fault === "scale-delay"
+      || stage3Fault === "restore-before"
+      || stage3Fault === "restore-after";
+    if (verification.fault !== stage3Fault
+      || verification.finalScaleBeforeSpecial !== 1.25
+      || verification.specialStarted !== expectsSpecialStart
+      || verification.completedState !== "IDLE"
+      || verification.transactionState !== "idle"
+      || scaleController.userScale !== 1
+      || finalBounds.width !== DESKTOP_WINDOW_GEOMETRY.width
+      || finalBounds.height !== DESKTOP_WINDOW_GEOMETRY.height) {
+      throw new Error(`Stage 3 transaction fault verification failed: ${JSON.stringify({ verification, finalBounds })}`);
+    }
+    if (stage3Fault === "scale-delay") {
+      if (!verification.specialBlockedWhileScalePending
+        || verification.specialScale === null
+        || Math.abs(verification.specialScale - calculateEffectiveScale(1.25)) > 1e-6
+        || verification.runtimeErrors.length) {
+        throw new Error(`Stage 3 Scale/Special ordering failed: ${JSON.stringify(verification)}`);
+      }
+    } else if (!verification.runtimeErrors.some((error) => error.includes("Stage 3 injected"))) {
+      throw new Error(`Stage 3 injected IPC failure was not observed: ${JSON.stringify(verification)}`);
+    }
+    console.log(`[verify-stage3] ${stage3Fault}: real IPC ordering/recovery passed; final ${finalBounds.width}x${finalBounds.height}; state=${verification.completedState}; transaction=${verification.transactionState}`);
+    win.destroy();
+    app.quit();
     return;
   }
 
@@ -2484,7 +2559,14 @@ async function openDesktopPreview(
 }
 
 async function main(): Promise<void> {
-  const { command, characterName: name, skin, modelType, switchSequence } = parseCliOptions(cliArgs());
+  const {
+    command,
+    characterName: name,
+    skin,
+    modelType,
+    switchSequence,
+    stage3Fault,
+  } = parseCliOptions(cliArgs());
   if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop", "verify-switch"].includes(command)) {
     if (command === "validate") {
       const manifestPath = localManifestPath(
@@ -2504,7 +2586,26 @@ async function main(): Promise<void> {
       return;
     }
     if (command === "run" || command === "desktop" || command === "verify-desktop") {
-      await openDesktopPreview(name, command === "verify-desktop", skin, modelType);
+      const acceptedStage3Faults: Stage3AcceptanceFault[] = [
+        "scale-delay",
+        "expand-before",
+        "expand-after",
+        "restore-before",
+        "restore-after",
+      ];
+      if (stage3Fault && command !== "verify-desktop") {
+        throw new Error("--stage3-fault is restricted to verify-desktop");
+      }
+      if (stage3Fault && !acceptedStage3Faults.includes(stage3Fault as Stage3AcceptanceFault)) {
+        throw new Error(`Unknown Stage 3 acceptance fault ${stage3Fault}`);
+      }
+      await openDesktopPreview(
+        name,
+        command === "verify-desktop",
+        skin,
+        modelType,
+        stage3Fault as Stage3AcceptanceFault | undefined,
+      );
       return;
     }
     if (command === "verify-switch") {
