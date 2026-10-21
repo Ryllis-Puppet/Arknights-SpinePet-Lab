@@ -5,6 +5,7 @@ import {
   type SwitchableDesktopSession,
 } from "../src/main/desktop-switch.js";
 import { CommittedUserScale } from "../src/main/desktop-scale.js";
+import { activateProductionDesktopSession } from "../src/main/desktop-production-activation.js";
 
 interface Prepared {
   id: string;
@@ -145,6 +146,50 @@ describe("desktop model switch transaction", () => {
     expect(transaction.current.prepared.id).toBe("amiya");
     expect(maxActiveSessions).toBe(1);
     expect(activeSessions).toBe(1);
+  });
+
+  it("does not claim rollback success until the previous pet is visibly presented", async () => {
+    const events: string[] = [];
+    type VisibleSession = SwitchableDesktopSession<Prepared> & { visible: boolean };
+    const initial = Object.assign(fakeSession({ id: "amiya" }, events), { visible: true });
+    const transaction = new DesktopModelSwitchTransaction<Prepared>(
+      initial,
+      async () => ({ id: "cello" }),
+      async (prepared): Promise<VisibleSession> => {
+        await activateProductionDesktopSession({
+          installRequiredHandlers: () => events.push(`handlers:${prepared.id}`),
+          bootRenderer: async () => prepared,
+        });
+        const session = Object.assign(fakeSession(prepared, events), { visible: false });
+        if (prepared.id === "cello") throw new Error("new pet presentation failed");
+        session.visible = true;
+        events.push(`present:${prepared.id}`);
+        return session;
+      },
+    );
+
+    await expect(transaction.switch(request)).resolves.toMatchObject({
+      switched: false,
+      reason: "activation-failed",
+    });
+    expect((transaction.current as VisibleSession).visible).toBe(true);
+    expect(events).toContain("present:amiya");
+  });
+
+  it("returns a controlled rollback-failed result when both activations fail", async () => {
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, []),
+      async () => ({ id: "cello" }),
+      async () => {
+        throw new Error("renderer presentation failed");
+      },
+    );
+
+    await expect(transaction.switch(request)).resolves.toMatchObject({
+      switched: false,
+      reason: "rollback-failed",
+      error: expect.any(AggregateError),
+    });
   });
 
   it("serializes concurrent requests", async () => {

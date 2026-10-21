@@ -1,4 +1,5 @@
 export interface DesktopSessionLease {
+  readonly revision: number;
   release(): void;
 }
 
@@ -14,6 +15,7 @@ export interface DesktopSessionController {
 
 export class SingleDesktopSessionGuard {
   #activeToken: symbol | undefined;
+  #revision = 0;
 
   get active(): boolean {
     return this.#activeToken !== undefined;
@@ -24,9 +26,11 @@ export class SingleDesktopSessionGuard {
       throw new Error("A desktop pet session is already active in this Electron process");
     }
     const token = Symbol("desktop-session");
+    const revision = ++this.#revision;
     this.#activeToken = token;
     let released = false;
     return {
+      revision,
       release: () => {
         if (released) return;
         released = true;
@@ -46,6 +50,11 @@ export class DesktopSession {
     private readonly guard: SingleDesktopSessionGuard,
     private readonly reportCleanupError: (error: unknown) => void = () => undefined,
   ) {}
+
+  get revision(): number {
+    if (!this.#lease) throw new Error("Desktop session is not active");
+    return this.#lease.revision;
+  }
 
   begin(): void {
     if (this.#lease) throw new Error("Desktop session has already started");

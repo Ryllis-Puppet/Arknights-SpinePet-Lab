@@ -27,7 +27,7 @@ export type ModelSwitchResult = {
   switched: true;
 } | {
   switched: false;
-  reason: SwitchBlockedReason | "prepare-failed" | "activation-failed" | "exiting";
+  reason: SwitchBlockedReason | "prepare-failed" | "activation-failed" | "rollback-failed" | "exiting";
   error?: unknown;
 };
 
@@ -115,10 +115,14 @@ export class DesktopModelSwitchTransaction<TPrepared> {
         try {
           this.#current = await this.activate(previous.prepared);
         } catch (rollbackError) {
-          throw new AggregateError(
-            [error, rollbackError],
-            "Desktop session activation and rollback both failed",
-          );
+          return {
+            switched: false,
+            reason: "rollback-failed",
+            error: new AggregateError(
+              [error, rollbackError],
+              "Desktop session activation and rollback both failed",
+            ),
+          };
         }
         return { switched: false, reason: "activation-failed", error };
       }
