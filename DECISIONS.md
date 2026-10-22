@@ -1,6 +1,6 @@
 # Decisions
 
-## Stage 3：Scale 与 Special 共享 Session 窗口事务
+## Stage 3（Frozen）：Scale 与 Special 共享 Session 窗口事务
 
 Scale 与 Special 都会依据 committed scale 或 BrowserWindow normal bounds 作出跨进程提交，因此不能各自只在 Renderer 做局部防护。每个 `DesktopSession` 持有一个最小 `DesktopWindowTransactionGuard`，事务种类只有 `scale | special`，并以单调 transaction ID 校验完成者。先开始者拥有提交顺序：Scale 在 Main 接受新档位后一直持有到 Renderer 完成或取消视觉插值并发送 completion；Special 从 expand 开始一直持有到 normal bounds 真实恢复。Scale 活跃时 Special eligibility 为 false 并保持既有待执行语义；Special 已有效开始时后到 Scale 安全拒绝并由 Renderer 回读 committed scale。旧 ID 的 completion 不能释放新事务，Session dispose 统一释放 guard。
 
@@ -11,6 +11,8 @@ Main 是 committed scale 与真实窗口形态 owner。Special transaction 在�
 生产 `DesktopSession` 激活顺序固定为：创建窗口与基础 controller → 注册 Renderer 启动阶段必需的 Main IPC → `loadFile` / Renderer boot → 安装依赖 Renderer diagnostics 的 controller → Presence presentation。首次自主 Move 不能早于 `desktop:request-auto-move` handler；handler 生命周期日志使用单调 Session revision 与 BrowserWindow ID。切换事务只有在新角色完成 presentation 后才 commit；激活失败必须重新创建并呈现旧角色后才可报告“已恢复”。若新旧 presentation 都失败，返回显式 `rollback-failed`，向用户报告并安全退出，不能保留无角色空白窗口。single-session invariant 保持不变，失效 Session 的清理不能删除新 Session 资源。
 
 Stage 3 故障注入只存在于 acceptance CLI：`verify-desktop --stage3-fault <mode>`，可选 `scale-delay / expand-before / expand-after / restore-before / restore-after / restore-fail-all`。它驱动真实 Electron IPC 与 BrowserWindow；`*-after` 在真实窗口 mutation 后拒绝，`restore-fail-all` 连续拒绝所有普通 restore 并验证 terminal recovery。该入口禁止用于 `desktop` 产品命令，也不出现在托盘或设置菜单。生产默认 Scheduler、Special Spine 动画/速度、动态 overflow、地面锚点、Drag 延迟恢复、DND pending/grace 与三档缩放体验保持原设计。
+
+上述事务互斥、expand/restore 异常回滚、terminal recovery、受控 Session rebuild 与旧 Session 隔离规则已通过最终 Windows 人工验收。冻结后保持四项边界：未真实恢复窗口时不得报告 idle；旧事务或旧 Session 的 completion/listener/timer 不得影响新 Session；人工 Drag 后的锚点不得被旧 normal bounds 覆盖；无法恢复时必须明确提示并安全退出。Stage 3 冻结不改变生产 Scheduler 的 `legacy` 默认值。
 
 ## Fullscreen helper 使用 App 级恢复 owner
 

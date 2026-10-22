@@ -1,12 +1,13 @@
 # Status
 
-## Technical Debt Convergence v2 / Stage 3 — Awaiting Manual Acceptance
+## Technical Debt Convergence v2 / Stage 3 — Frozen
 
 - Scope：`P1-1`（Scale / Special 事务竞态）与 `P2-1`（Special expand/restore 异常回滚）。
+- Manual Acceptance：`Passed`
 - Transaction seam commit：`6029c849c8dd69df90d7a20f59ab99a3c405af3b`
 - Fix commit：`5abda1fd91f1a5d0d5a17053be34c8abc78551b0`
-- Production Session rebuild remediation：`ece271d`
-- Special terminal recovery remediation：`b624b36`
+- Production Session rebuild remediation：`ece271d1bb58dbebd76951f447f68464b99ddd3e`
+- Special terminal recovery remediation：`b624b36dafac7d098c9e44d5334f23569a5b532f`
 - Renderer 在调用 scale IPC 前同步建立 pending lease；pending 与 active transition 都阻止 Special。响应必须同时通过 renderer revision、当前 Session 和 Main transaction ID 校验，失败时重新读取 Main committed scale，Session dispose 会使迟到响应失效。
 - Main 的 `DesktopWindowTransactionGuard` 为 Scale 与 Special 提供单 Session 提交顺序。先取得所有权的事务保持有效：Scale 从 Main 接受请求一直持有到 renderer 明确完成视觉插值；Special 从 expand 持有到真实 normal bounds 恢复。Special 已有效开始时，后到 Scale 被安全拒绝；Scale 在途时 Special 保持待执行。
 - 生产 Session 激活现在固定为先注册必要 Main IPC，再启动 Renderer；`desktop:request-auto-move` 的 register/request/remove 日志包含 Session revision 与 BrowserWindow ID。生产入口已真实完成“寰宇独奏 → 默认 → 寰宇独奏”双向 rebuild；新 Session 的首次 Auto Move 均发生在 handler register 之后。激活失败只有在旧角色重新完成 presentation 后才报告恢复；新旧两次激活都失败会明确提示并安全退出。
@@ -14,7 +15,7 @@
 - 完整 Windows `npm run verify` 已通过：35 test files / 329 tests、strict TypeScript、production build、2 acceptance files / 3 runtime tests，以及 player、默认 desktop、Special、非阿米娅与 session-switch Electron/WebGL acceptance。
 - 隔离的真实 Electron IPC 故障注入已通过 `scale-delay / expand-before / expand-after / restore-before / restore-after / restore-fail-all`；新模式连续拒绝两次普通 restore，随后 terminal recovery 将真实 BrowserWindow 恢复为 `600×650`，Behavior `IDLE`、Renderer transaction `idle`，并允许后续 Scale。该入口仅允许 `verify-desktop --stage3-fault`，未加入产品菜单。
 - 显式 `SPINEPET_SCHEDULER=v2.1` 的真实 Special acceptance 已通过；生产默认 Scheduler 仍为 `legacy`，Scheduler lane、时间参数、DND pending/grace 均未修改。
-- 自动验证、生产角色/皮肤 rebuild 与真实隐藏 Electron 故障注入已经完成；生产透明窗口的真实 Drag 与真正 Windows F11 仍沿用先前 `BLOCKED`，等待项目 owner 最少人工验收。因此 Stage 3 继续 Awaiting Manual Acceptance，不冻结、不创建冻结标签，也不进入 Stage 4。
+- 项目 owner 已完成最终 Windows 人工验收：Special 期间真实 Drag、普通状态 F11 隐藏/恢复且不抢焦点、Special 期间 F11 隐藏/恢复、生产角色/皮肤切换、连续 Restore 失败后的最终恢复全部通过。原 Windows 报告中的阶段性 `FAIL/BLOCKED` 作为问题发现历史保留，不覆盖或删除。Stage 3 正式冻结；生产默认 Scheduler 仍为 `legacy`，不进入 Stage 4。
 
 ## Technical Debt Convergence v2 / Stage 2 — Frozen
 

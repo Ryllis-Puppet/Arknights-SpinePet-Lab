@@ -198,3 +198,24 @@ Session 3: remove on menu Exit
 其余先前已通过项目继续保留：三档尺寸与插值、10 次 Special 扩窗、acceptance Drag、DND / Presence、Activity Area、single-session、Stage 1 与 Stage 2 修复。
 
 Stage 3 继续等待项目 owner 最终人工验收；不创建冻结 tag，不进入 Stage 4。
+
+## 9. 最终 Windows 人工验收与冻结
+
+2026-10-22，项目 owner 完成并批准 Stage 3 最终 Windows 人工验收：
+
+1. Special 期间真实 Drag 正常，松开后桌面锚点保留。
+2. 普通状态下真正 F11 全屏会隐藏桌宠，退出全屏后正常恢复且不抢焦点。
+3. Special 播放期间真正 F11 全屏隐藏、恢复正常。
+4. 生产角色/皮肤切换通过。
+5. 连续 Restore 失败后的最终恢复通过。
+
+因此上一节及 `TECH_DEBT_STAGE3_WINDOWS_ACCEPTANCE.md` 中的 `FAIL/BLOCKED` 是修复与人工复验前的历史现场，不予覆盖或删除；它们不再代表冻结时的最终结论。
+
+冻结前再次执行完整 `npm run verify`，结果为 35 files / 329 tests PASS，strict TypeScript、production build 与全部 Electron/WebGL acceptance 均通过。Stage 3 的关联修复提交为：
+
+- `6029c849c8dd69df90d7a20f59ab99a3c405af3b`
+- `5abda1fd91f1a5d0d5a17053be34c8abc78551b0`
+- `ece271d1bb58dbebd76951f447f68464b99ddd3e`
+- `b624b36dafac7d098c9e44d5334f23569a5b532f`
+
+最终状态：**Stage 3: Frozen / Manual Acceptance: Passed**。冻结标签为 `debt-convergence-v2-stage3`。生产 Scheduler 默认值保持 `legacy`，不进入 Stage 4。
