@@ -5,6 +5,10 @@ coverage/
 *.log
 *.tmp
 
+# Local Stage 4 performance captures and same-volume archives.
+/artifacts/stage4a-*/
+/artifacts/stage4a1-*/
+
 # Downloaded third-party/game assets must remain local.
 assets/characters/**
 !assets/characters/.gitkeep
