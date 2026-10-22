@@ -262,4 +262,51 @@ describe("renderer Special window transaction", () => {
     ]);
     expect(restoreCalls).toBe(2);
   });
+
+  it("waits for Drag End before restore when the Special animation finishes first", async () => {
+    let releaseDrag!: () => void;
+    const dragIdle = new Promise<void>((resolve) => {
+      releaseDrag = resolve;
+    });
+    let restoreCalls = 0;
+    const transaction = new RendererSpecialWindowTransaction({
+      expand: async () => ({ expanded: true }),
+      restore: async () => {
+        restoreCalls++;
+        return { expanded: false };
+      },
+    });
+    await transaction.begin(24, { left: 1 }, () => true);
+
+    const finishing = transaction.finish(24, async () => {
+      await dragIdle;
+      return "drag-idle";
+    });
+    await Promise.resolve();
+    expect(restoreCalls).toBe(0);
+
+    releaseDrag();
+    expect(await finishing).toMatchObject({ status: "restored" });
+    expect(restoreCalls).toBe(1);
+  });
+
+  it("restores immediately when Drag ends before the Special animation", async () => {
+    const events: string[] = [];
+    const transaction = new RendererSpecialWindowTransaction({
+      expand: async () => ({ expanded: true }),
+      restore: async () => {
+        events.push("restore");
+        return { expanded: false };
+      },
+    });
+    await transaction.begin(25, { left: 1 }, () => true);
+
+    const outcome = await transaction.finish(25, async () => {
+      events.push("drag-idle");
+      return "drag-idle";
+    });
+
+    expect(outcome).toMatchObject({ status: "restored" });
+    expect(events).toEqual(["drag-idle", "restore"]);
+  });
 });

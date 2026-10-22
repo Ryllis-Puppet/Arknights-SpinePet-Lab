@@ -33,13 +33,6 @@ describe("desktop drag gesture", () => {
     expect(gesture.release()).toBe("NONE");
   });
 
-  it("does not arm a gesture while Special is playing", () => {
-    const gesture = new DesktopDragGesture();
-    gesture.press({ x: 100, y: 200 }, false);
-
-    expect(gesture.move({ x: 200, y: 300 })).toBe("NONE");
-    expect(gesture.release()).toBe("NONE");
-  });
 });
 
 describe("desktop drag geometry", () => {
@@ -169,10 +162,43 @@ describe("desktop drag lifecycle cancellation", () => {
 
   const interactionBounds = { x: 200, y: 300, width: 100, height: 200 };
 
+  it("allows a valid Drag during Special while a short Click does not start Interact", async () => {
+    const actions: ClickAction[] = [];
+    const { lifecycle, events } = createHarness({
+      click: () => actions.push(resolveClickPolicy({
+        behavior: "SPECIAL",
+        placement: "STATIONARY",
+        capabilities: { interact: true },
+      }).action),
+    });
+
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    lifecycle.move(
+      { x: 230 + DESKTOP_DRAG_THRESHOLD - 1, y: 350 },
+      { x: 630 + DESKTOP_DRAG_THRESHOLD - 1, y: 550 },
+    );
+    await lifecycle.release({ x: 630 + DESKTOP_DRAG_THRESHOLD - 1, y: 550 });
+
+    expect(actions).toEqual(["IGNORE"]);
+    expect(events).not.toContain("start");
+
+    lifecycle.press({ x: 230, y: 350 }, { x: 630, y: 550 }, interactionBounds);
+    lifecycle.move(
+      { x: 230 + DESKTOP_DRAG_THRESHOLD, y: 350 },
+      { x: 630 + DESKTOP_DRAG_THRESHOLD, y: 550 },
+    );
+    await lifecycle.settled;
+    expect(lifecycle.dragging).toBe(true);
+    await lifecycle.release({ x: 650, y: 550 });
+
+    expect(actions).toEqual(["IGNORE"]);
+    expect(events).toContain("start");
+    expect(events).toContain("end");
+  });
+
   it.each([
     ["SIT", "WAKE_TO_RELAX"],
     ["SLEEP", "WAKE_TO_RELAX"],
-    ["SPECIAL", "IGNORE"],
     ["INTERACT", "IGNORE"],
   ] as const)(
     "%s resolves a below-threshold gesture once but never resolves a threshold-crossing drag",

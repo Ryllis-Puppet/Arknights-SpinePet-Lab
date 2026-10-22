@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DisturbanceState } from "../src/main/disturbance-policy.js";
+import { AutonomousMoveRequestGate } from "../src/renderer/autonomous-move-request.js";
 import {
   advanceActivityAreaPosition,
   ActivityAreaPreference,
@@ -11,6 +12,29 @@ import {
 } from "../src/main/desktop-activity-area.js";
 
 describe("desktop activity area", () => {
+  it.each([
+    "Activity Area mode change",
+    "DND",
+    "Drag",
+    "Session dispose",
+  ])("invalidates a pending Auto Move response on %s", async () => {
+    let resolveDirection!: (direction: 1) => void;
+    const direction = new Promise<1>((resolve) => {
+      resolveDirection = resolve;
+    });
+    const requests = new AutonomousMoveRequestGate();
+    let startedDirection: 1 | undefined;
+    const pendingMove = requests.resolve(direction).then((resolved) => {
+      if (resolved) startedDirection = resolved;
+    });
+
+    requests.invalidate();
+    resolveDirection(1);
+    await pendingMove;
+
+    expect(startedDirection).toBeUndefined();
+  });
+
   it("keeps the existing full character-safe range in FREE mode", () => {
     expect(calculateActivityAreaRange({
       mode: "FREE",

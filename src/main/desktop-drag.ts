@@ -17,8 +17,8 @@ export class DesktopDragGesture {
     return this.#dragging;
   }
 
-  press(point: Point, enabled = true): void {
-    this.#origin = enabled ? { ...point } : undefined;
+  press(point: Point): void {
+    this.#origin = { ...point };
     this.#dragging = false;
   }
 
@@ -132,14 +132,12 @@ export class DesktopDragLifecycle {
     clientPoint: Point,
     screenPoint: Point,
     interactionBounds: Rectangle,
-    enabled = true,
   ): void {
     if (this.active) {
       void this.cancelGesture("replaced");
       return;
     }
-    this.#gesture.press(clientPoint, enabled);
-    if (!this.#gesture.active) return;
+    this.#gesture.press(clientPoint);
 
     const generation = ++this.#generation;
     this.#paused = true;

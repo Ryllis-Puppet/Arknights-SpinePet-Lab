@@ -77,6 +77,7 @@ import {
   RendererSpecialWindowTransaction,
   type RendererScaleTransactionLease,
 } from "./scale-special-transaction";
+import { AutonomousMoveRequestGate } from "./autonomous-move-request";
 import "./desktop-style.css";
 
 interface Manifest {
@@ -512,6 +513,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   );
   let state: PetState = "IDLE";
   const transitionRevision = new TransitionRevision();
+  const autonomousMoveRequests = new AutonomousMoveRequestGate();
   let animationRevision = 0;
   let facing: MoveDirection = 1;
   let placement: PlacementState = "STATIONARY";
@@ -722,6 +724,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const scheduleAutomaticBehavior = (): void => {
     clearStateTimer();
+    if (!rendererSessionActive) return;
     if (behaviorScheduler) {
       if (switchPreparing || menuOpen || isDragActive() || placement === "DRAGGING") return;
       const nextDecisionAt = behaviorScheduler.nextDecisionAt;
@@ -752,7 +755,13 @@ async function boot(): Promise<DesktopDiagnostics> {
     recordDecision: boolean,
   ): Promise<void> => {
     const preferredDirection: MoveDirection = Math.random() < 0.5 ? -1 : 1;
-    const direction = await window.desktopPet.requestAutoMove(preferredDirection);
+    const direction = await autonomousMoveRequests.resolve(
+      window.desktopPet.requestAutoMove(preferredDirection),
+    );
+    if (direction === undefined) {
+      scheduleAutomaticBehavior();
+      return;
+    }
     if (!direction) {
       behaviorScheduler?.onEnterBehavior("IDLE");
       scheduleAutomaticBehavior();
@@ -999,6 +1008,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const enterState = (nextState: PetState, moveDirection?: MoveDirection): void => {
     const previousState = state;
+    autonomousMoveRequests.invalidate();
     state = nextState;
     if (schedulerMode === "v2.1") {
       const timelineBehavior = state === "IDLE" ? "Relax" : state[0] + state.slice(1).toLowerCase();
@@ -1085,6 +1095,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const applyDisturbanceMode = (mode: DisturbanceMode): void => {
     if (mode !== "NORMAL" && mode !== "DND") return;
     const previousMode = disturbanceMode;
+    if (previousMode !== mode) autonomousMoveRequests.invalidate();
     disturbanceMode = mode;
     behaviorSchedulerV21?.onDisturbanceModeChanged(mode);
     if (disturbanceDebug
@@ -1115,6 +1126,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const applyActivityAreaMode = (mode: ActivityAreaMode): void => {
     if (mode !== "FREE" && mode !== "NEARBY") return;
+    autonomousMoveRequests.invalidate();
     const decision = evaluateActivityAreaModeChange(state, placement);
     if (!decision.shouldCancelAutoMove) return;
     clearStateTimer();
@@ -1410,6 +1422,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     end: (point) => window.desktopPet.endDrag(point),
     cancel: () => window.desktopPet.cancelDrag(),
     pauseAutomatic: () => {
+      autonomousMoveRequests.invalidate();
       if (state === "IDLE" || state === "MOVE") clearStateTimer();
       if (state === "MOVE") window.desktopPet.setMovement(0);
     },
@@ -1466,6 +1479,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   });
   window.addEventListener("pagehide", () => {
     rendererSessionActive = false;
+    autonomousMoveRequests.invalidate();
     transitionRevision.advance();
     scaleTransactions.dispose();
     specialTransactions.dispose();
@@ -1478,6 +1492,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   });
   window.desktopPet.onContextMenuVisibilityChanged((open) => {
     menuOpen = open;
+    if (open) autonomousMoveRequests.invalidate();
     if (!behaviorScheduler) return;
     if (open) {
       if (state === "IDLE" || state === "SIT") clearStateTimer();
@@ -1510,6 +1525,7 @@ async function boot(): Promise<DesktopDiagnostics> {
         if (state === "INTERACT") {
           return { accepted: false, reason: "interact-active", state, dragging };
         }
+        autonomousMoveRequests.invalidate();
         switchPreparing = true;
         clearStateTimer();
         window.desktopPet.setMovement(0);
