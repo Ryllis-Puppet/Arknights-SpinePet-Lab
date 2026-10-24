@@ -5,6 +5,7 @@ import { TextureAtlas } from "@pixi-spine/base";
 import type { SkeletonData } from "@pixi-spine/runtime-3.8";
 import {
   animationForState,
+  animationLoopsForState,
   BEHAVIOR_CONFIG,
   DEBUG_BEHAVIOR_CONFIG,
   mapAnimations,
@@ -141,7 +142,12 @@ interface DesktopBehaviorVerification {
   sitState: PetState;
   sitAnimation: string;
   sitLoop: boolean;
-  sitCompletedState: PetState;
+  sitLoopedState: PetState;
+  sitTrackEntryPreserved: boolean;
+  sitCompletionListenerAttached: boolean;
+  sitDecisionDeadlinePreserved: boolean;
+  sitScheduledExitState: PetState;
+  sitScheduledExitAnimation: string;
   relaxBeforeSitBottom: number;
   sitStartBottom: number;
   sitEndBottom: number;
@@ -739,13 +745,19 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (placement === "DRAGGING" && state !== "SIT") return;
     if (state === "IDLE") {
       const ordinaryDelay = randomDuration(behaviorConfig.idleMinMs, behaviorConfig.idleMaxMs);
-      const untilSit = Math.max(0, behaviorConfig.sitAfterMs - inactivityMs());
+      const sitAlreadyTakenForCurrentInactivity = lastSitAt !== null && lastSitAt >= lastActivityAt;
+      const untilSit = sitAlreadyTakenForCurrentInactivity
+        ? Infinity
+        : Math.max(0, behaviorConfig.sitAfterMs - inactivityMs());
       stateTimer = window.setTimeout(runAutomaticBehavior, Math.min(ordinaryDelay, untilSit));
       return;
     }
     if (state === "SIT") {
-      const untilSleep = Math.max(0, behaviorConfig.sleepAfterMs - inactivityMs());
-      stateTimer = window.setTimeout(runAutomaticBehavior, untilSleep);
+      const untilMinimumDuration = Math.max(
+        0,
+        behaviorConfig.sitMinimumDurationMs - (performance.now() - behaviorEnteredAt),
+      );
+      stateTimer = window.setTimeout(runAutomaticBehavior, untilMinimumDuration);
     }
   };
 
@@ -815,6 +827,8 @@ async function boot(): Promise<DesktopDiagnostics> {
       catalog.special !== undefined && specialTransactions.state === "idle",
       Math.random,
       behaviorConfig,
+      Math.max(0, performance.now() - behaviorEnteredAt),
+      lastSitAt !== null && lastSitAt >= lastActivityAt,
     );
     if (event === "SPECIAL_TRIGGER" && scaleTransactions.snapshot().blocksSpecial) {
       stateTimer = window.setTimeout(runAutomaticBehavior, 250);
@@ -1019,6 +1033,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (previousState === "MOVE" && state !== "MOVE") autonomousMoveActive = false;
     previousBehavior = previousState;
     behaviorEnteredAt = performance.now();
+    if (!behaviorScheduler && state === "SIT") lastSitAt = behaviorEnteredAt;
     behaviorScheduler?.onEnterBehavior(state);
     const revision = transitionRevision.advance();
     animationRevision++;
@@ -1061,21 +1076,8 @@ async function boot(): Promise<DesktopDiagnostics> {
       return;
     }
 
-    if (state === "SIT") {
-      const entry = pet.state.setAnimation(0, animation, false);
-      entry.listener = {
-        complete: () => {
-          transitionRevision.runIfCurrent(revision, () => {
-            dispatch("SIT_COMPLETE");
-            if (state === "SIT") scheduleAutomaticBehavior();
-          });
-        },
-      };
-      return;
-    }
-
-    pet.state.setAnimation(0, animation, true);
-    if (state === "IDLE") scheduleAutomaticBehavior();
+    pet.state.setAnimation(0, animation, animationLoopsForState(state));
+    if (state === "IDLE" || state === "SIT") scheduleAutomaticBehavior();
   };
 
   const dispatch = (event: PetEvent, moveDirection?: MoveDirection): boolean => {
@@ -1666,6 +1668,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       advancePet(POSE_MIX_SECONDS);
       app.render();
       const relaxBeforeSitBottom = pet.getBounds().bottom;
+      lastActivityAt = performance.now() - behaviorConfig.sitAfterMs;
       dispatch("SIT_TIMEOUT");
       advancePet(0);
       app.render();
@@ -1680,14 +1683,27 @@ async function boot(): Promise<DesktopDiagnostics> {
       const sitEntry = pet.state.getCurrent(0);
       const sitAnimation = sitEntry?.animation.name ?? "";
       const sitLoop = sitEntry?.loop ?? true;
+      const sitCompletionListenerAttached = sitEntry?.listener != null;
+      const sitDecisionAtBeforeLoop = behaviorScheduler?.nextDecisionAt ?? null;
       const sitScaleY = pet.scale.y;
       const sitDuration = animations.find((animation) => animation.name === catalog.sit)?.duration ?? 0;
       advancePet(Math.max(0, sitDuration - POSE_MIX_SECONDS) + 0.01);
       app.render();
       const sitEndBottom = pet.getBounds().bottom;
       const sitInteractionBounds = currentInteractionBounds();
-      const sitCompletedState = state;
+      const sitLoopedState = state;
+      const sitTrackEntryPreserved = pet.state.getCurrent(0) === sitEntry;
+      const sitDecisionDeadlinePreserved = (behaviorScheduler?.nextDecisionAt ?? null)
+        === sitDecisionAtBeforeLoop;
       await verifyCurrentAnimationScale();
+      const sitScheduledExitAt = behaviorScheduler?.nextDecisionAt ?? null;
+      const sitScheduledExitDelayMs = sitScheduledExitAt === null
+        ? Math.max(0, behaviorConfig.sitMinimumDurationMs - (performance.now() - behaviorEnteredAt))
+        : Math.max(0, sitScheduledExitAt - performance.now());
+      await new Promise<void>((resolve) => window.setTimeout(resolve, sitScheduledExitDelayMs + 100));
+      const sitScheduledExitState = state;
+      const sitScheduledExitAnimation = pet.state.getCurrent(0)?.animation.name ?? "";
+      enterState("SIT");
       handleBodyClick();
       const sitWakeState = state;
       const sitInactivityAfterClickMs = inactivityMs();
@@ -1857,7 +1873,12 @@ async function boot(): Promise<DesktopDiagnostics> {
         sitState,
         sitAnimation,
         sitLoop,
-        sitCompletedState,
+        sitLoopedState,
+        sitTrackEntryPreserved,
+        sitCompletionListenerAttached,
+        sitDecisionDeadlinePreserved,
+        sitScheduledExitState,
+        sitScheduledExitAnimation,
         relaxBeforeSitBottom,
         sitStartBottom,
         sitEndBottom,

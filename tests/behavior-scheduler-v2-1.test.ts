@@ -51,9 +51,10 @@ describe("Behavior Scheduler v2.1 profiles", () => {
       specialDelayMs: { min: 150_000, max: 300_000 },
       sitEligibleIdleMs: 180_000,
       sitOpportunityDelayMs: { min: 30_000, max: 90_000 },
+      sitMinimumDurationMs: 10_000,
       sitDurationMs: { min: 30_000, max: 60_000 },
       sitCooldownMs: { min: 90_000, max: 180_000 },
-      sleepMinIdleMs: 900_000,
+      sleepMinIdleMs: 300_000,
       sleepChance: 0.35,
       sleepRetryCooldownMs: 300_000,
       wakeSitProtectionMs: 120_000,
@@ -64,6 +65,33 @@ describe("Behavior Scheduler v2.1 profiles", () => {
       postSpecialRestGraceMs: 20_000,
       postDndGraceMs: 15_000,
     });
+  });
+
+  it("keeps Sit for at least 10s even when the configured decision duration is shorter", () => {
+    let now = 0;
+    const scheduler = new BehaviorSchedulerV21({
+      clock: { now: () => now },
+      random: { next: () => 0.99 },
+      profile: {
+        ...PRODUCTION_BEHAVIOR_PROFILE,
+        sitDurationMs: { min: 100, max: 100 },
+      },
+      specialAvailable: false,
+    });
+    scheduler.onEnterBehavior("SIT");
+
+    now = 9_999;
+    expect(scheduler.evaluate(context({
+      currentBehavior: "SIT",
+      currentTime: now,
+      lastActivityAt: 0,
+    }))).toBe("STAY");
+    now = 10_000;
+    expect(scheduler.evaluate(context({
+      currentBehavior: "SIT",
+      currentTime: now,
+      lastActivityAt: 0,
+    }))).toBe("RETURN_TO_RELAX");
   });
 
   it("defines debug acceptance values independently instead of applying a global scale", () => {
@@ -101,6 +129,7 @@ describe("Behavior Scheduler v2.1 Disturbance gate", () => {
     postDndGraceMs: 500,
     sitEligibleIdleMs: 1_000,
     sitOpportunityDelayMs: { min: 100, max: 100 },
+    sitMinimumDurationMs: 100,
     sitDurationMs: { min: 100, max: 100 },
     sleepMinIdleMs: 2_000,
     sleepChance: 1,
@@ -356,6 +385,7 @@ describe("Behavior Scheduler v2.1 Rest opportunity lane", () => {
     relaxDwellMs: { min: 100, max: 100 },
     sitEligibleIdleMs: 1_000,
     sitOpportunityDelayMs: { min: 200, max: 200 },
+    sitMinimumDurationMs: 300,
     sitDurationMs: { min: 300, max: 300 },
     sitCooldownMs: { min: 500, max: 500 },
     sleepMinIdleMs: 10_000,
@@ -425,6 +455,7 @@ describe("Behavior Scheduler v2.1 Rest opportunity lane", () => {
 describe("Behavior Scheduler v2.1 Sleep lane", () => {
   const sleepProfile = {
     ...PRODUCTION_BEHAVIOR_PROFILE,
+    sitMinimumDurationMs: 300,
     sitDurationMs: { min: 300, max: 300 },
     sitCooldownMs: { min: 100, max: 100 },
     sleepMinIdleMs: 1_000,
@@ -446,7 +477,7 @@ describe("Behavior Scheduler v2.1 Sleep lane", () => {
       .not.toBe("SLEEP");
   });
 
-  it("attempts Sleep once at Sit completion with a deterministic 35% chance", () => {
+  it("attempts Sleep once at the scheduled Sit decision with a deterministic 35% chance", () => {
     let now = 0;
     const scheduler = new BehaviorSchedulerV21({
       clock: { now: () => now },

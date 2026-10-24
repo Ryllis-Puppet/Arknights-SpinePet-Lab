@@ -9,7 +9,7 @@ export type PetEvent =
   | "RELAX_REQUESTED"
   | "INTERACT_COMPLETE"
   | "SIT_TIMEOUT"
-  | "SIT_COMPLETE"
+  | "SIT_DWELL_TIMEOUT"
   | "SLEEP_TIMEOUT"
   | "SPECIAL_TRIGGER"
   | "SPECIAL_COMPLETE";
@@ -54,6 +54,7 @@ export interface BehaviorConfig {
   moveMinMs: number;
   moveMaxMs: number;
   moveSpeedPixelsPerSecond: number;
+  sitMinimumDurationMs: number;
   sitAfterMs: number;
   sleepAfterMs: number;
   specialCooldownMs: number;
@@ -66,8 +67,9 @@ export const BEHAVIOR_CONFIG: BehaviorConfig = {
   moveMinMs: 2_200,
   moveMaxMs: 4_000,
   moveSpeedPixelsPerSecond: 90,
+  sitMinimumDurationMs: 10_000,
   sitAfterMs: 45_000,
-  sleepAfterMs: 105_000,
+  sleepAfterMs: 300_000,
   specialCooldownMs: 20_000,
   specialChance: 0.07,
 };
@@ -78,6 +80,7 @@ export const DEBUG_BEHAVIOR_CONFIG: BehaviorConfig = {
   moveMinMs: 1_500,
   moveMaxMs: 2_500,
   moveSpeedPixelsPerSecond: 90,
+  sitMinimumDurationMs: 10_000,
   sitAfterMs: 14_000,
   sleepAfterMs: 28_000,
   specialCooldownMs: 3_000,
@@ -127,6 +130,10 @@ export function animationForState(state: PetState, catalog: AnimationCatalog): s
   return animation;
 }
 
+export function animationLoopsForState(state: PetState): boolean {
+  return state !== "INTERACT" && state !== "SPECIAL";
+}
+
 export function transitionPetState(state: PetState, event: PetEvent): PetState {
   if (event === "INTERACT_REQUESTED" && (state === "IDLE" || state === "MOVE")) {
     return "INTERACT";
@@ -137,6 +144,7 @@ export function transitionPetState(state: PetState, event: PetEvent): PetState {
   }
   if (state === "IDLE" && event === "IDLE_TIMEOUT") return "MOVE";
   if (state === "IDLE" && event === "SIT_TIMEOUT") return "SIT";
+  if (state === "SIT" && event === "SIT_DWELL_TIMEOUT") return "IDLE";
   if ((state === "IDLE" || state === "SIT") && event === "SLEEP_TIMEOUT") return "SLEEP";
   if (state === "IDLE" && event === "SPECIAL_TRIGGER") return "SPECIAL";
   if (state === "MOVE" && event === "MOVE_FINISHED") return "IDLE";
@@ -152,13 +160,18 @@ export function selectAutomaticEvent(
   specialAvailable: boolean,
   random = Math.random,
   config: BehaviorConfig = BEHAVIOR_CONFIG,
+  behaviorDurationMs = Infinity,
+  sitAlreadyTakenForCurrentInactivity = false,
 ): PetEvent | null {
   if (state === "SIT") {
-    return inactivityMs >= config.sleepAfterMs ? "SLEEP_TIMEOUT" : null;
+    if (behaviorDurationMs < config.sitMinimumDurationMs) return null;
+    return inactivityMs >= config.sleepAfterMs ? "SLEEP_TIMEOUT" : "SIT_DWELL_TIMEOUT";
   }
   if (state !== "IDLE") return null;
   if (inactivityMs >= config.sleepAfterMs) return "SLEEP_TIMEOUT";
-  if (inactivityMs >= config.sitAfterMs) return "SIT_TIMEOUT";
+  if (inactivityMs >= config.sitAfterMs && !sitAlreadyTakenForCurrentInactivity) {
+    return "SIT_TIMEOUT";
+  }
   if (specialAvailable
     && specialCooldownElapsedMs >= config.specialCooldownMs
     && random() < config.specialChance) {

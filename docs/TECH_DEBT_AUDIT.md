@@ -21,7 +21,7 @@
 ### 已确认的健康部分
 
 - `scale-model.ts` 是 `PRODUCTION_SCALE`、支持的 `userScale` 档位和 `effectiveScale` 公式的唯一常量/计算来源；没有发现另一套相互冲突的比例公式。
-- `fsm.ts` 的纯状态转移与自动事件选择有独立单元测试；Interact、Sit、Special 使用 Spine completion，而不是用固定时长猜测生产行为完成。
+- `fsm.ts` 的纯状态转移与自动事件选择有独立单元测试；Interact、Special 使用 Spine completion。Sit 直接循环原始动画，由 Scheduler deadline 决定退出，不使用 animation completion。
 - Render Bounds、Normal/Special Window Bounds、Interaction Bounds 在概念和主要实现上已经分离；Special 明确复用 Relax 的交互区域。
 - main process 的 movement timer 和已安装的 IPC listener/handler 都有对应的窗口关闭清理；当前单窗口生命周期下没有发现确定的重复注册泄漏。
 - 位置文件采用临时文件加 rename 的原子替换；损坏、缺失或非有限坐标会安全回退。
@@ -77,7 +77,7 @@
 - **问题位置**：`src/main/fsm.ts:77-122`、`src/renderer/desktop-renderer.ts:518-677`、`src/renderer/desktop-renderer.ts:816-889`、`src/renderer/desktop-renderer.ts:932-1155`。
 - **实际风险**：`enterState()` 可被 drag recovery 和 verify 代码直接调用，绕过 `transitionPetState()`；animation listener 与异步 Special promise 通过闭包读取当前状态，没有 transition revision/cancellation token。当前保护规则足以覆盖正常流程，但新增可抢断行为后，旧 completion 或失败后的 Promise 可能对新状态执行副作用。
 - **为什么是技术债而不是单纯代码风格**：状态图只描述“允许去哪”，没有拥有“进入/退出时必须完成或撤销什么”；真正的接口包含未显式建模的 timer、window movement、track listener 和 async window transaction。
-- **是否已经被测试覆盖**：纯转移优先级、Interact/Sit/Special completion 和不可抢断规则已覆盖；过期 completion、事务取消、异常重试和 direct-enter 合法性未覆盖。
+- **是否已经被测试覆盖**：纯转移优先级、循环 Sit 的 Scheduler deadline、Interact/Special completion 和不可抢断规则已覆盖；过期 completion、事务取消、异常重试和 direct-enter 合法性未覆盖。
 - **推荐处理方式**：保留现有状态和转移表，给每次 transition 分配 revision；completion/异步事务提交前校验 revision。将所有生产状态变化收口到 dispatch，测试用例通过显式 test driver 触发，不直接调用 `enterState()`。
 - **修改风险**：中。若处理不慎会改变已验收的混合和 completion 时机，应先补过期 callback 的定向测试。
 

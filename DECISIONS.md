@@ -68,7 +68,7 @@ BrowserWindow 创建后立即进入 `setIgnoreMouseEvents(true, { forward: true 
 
 阿米娅(医疗)默认基建模型的六个原始条目为 `Default / Interact / Move / Relax / Sit / Sleep`，没有 `Special`。其中 `Default` duration 为 `0.000s`，是资源的默认姿态条目，不是桌宠行为，也绝不作为 `Special` fallback；因此当前模型的调度器完全禁用 `SPECIAL`，不播放替代动画。
 
-实际姿态数据表明 `Sit` 起止姿态不同，采用单次播放并在完成后保持末帧，等待更长 inactivity 后进入 `SLEEP`；`Sleep` 起止姿态一致，采用循环播放。`Interact` 与 `Sit` 使用 Spine completion，不用 `setTimeout` 猜动画长度。若所选模型支持 `Special`，它也使用 completion 回到 `IDLE`，且播放期间不被自动行为或点击抢断。Interaction v1.1 起，点击 `Sit` 或 `Sleep` 会重置 inactivity 并直接回到 `IDLE(Relax)`，不会先播放 Interact。
+`Sit` 直接循环播放原始 Spine 动画，不再依赖 completion，也不采用末帧保持。每次进入 `SIT` 至少持续 10 秒，合法用户交互仍可中断；达到下限后由所选 Scheduler 的单一休息决策结束为 `IDLE(Relax)` 或 `SLEEP`。legacy 在 10 秒下限到期时决策，且同一段连续 inactivity 只消费一次 Sit opportunity，回到 Relax 后不得因旧 inactivity 立即重入 Sit；新的有效用户活动才重新开放下一次 legacy Sit。v2.1 保留既有 30–60 秒 Sit deadline 与 cooldown。两者都不得仅因尚未满足 Sleep 条件而把 Sit 延长到 Sleep 门槛。production Sleep 只允许在连续无用户交互至少 300 秒后触发，既有概率、cooldown、wake protection 与 disturbance 规则继续有效。循环边界不派发事件、不刷新 inactivity、不重建休息决策。`Sleep` 继续循环；`Interact` 与可选 `Special` 继续使用 Spine completion。Interaction v1.1 的点击规则不变：点击 `Sit` 或 `Sleep` 会重置 inactivity 并直接回到 `IDLE(Relax)`，不会先播放 Interact。
 
 正式计时与人工验收用缩短计时都集中定义在行为配置中；只有显式设置当前进程环境变量 `SPINEPET_DEBUG_TIMING=1` 才启用缩短值，产品默认保持自然计时。
 
@@ -80,7 +80,7 @@ Model descriptor 同时记录角色与皮肤身份、模型类型、meta 提供�
 
 真实 Special 验收样本为阿米娅(医疗)「寰宇独奏」基建模型。它由 live meta 发现，Skeleton 3.8.99 提供 `Default / Interact / Move / Relax / Sit / Sleep / Special`；其中 `Special` 为 21.567s、非循环，completion 返回 IDLE，播放期间继续沿用既有不可抢断规则。
 
-角色生产缩放固定为 Spine 原素材绝对 `productionScale = 0.5`，并预留 `effectiveScale = productionScale × userScale`（当前 `userScale = 1.0`）。禁止窗口占比 fit、bounds/身高归一化及角色特例。Relax bounds 是 ground reference；Sit 使用隔离的 Spine probe 自动读取其非循环终态 bounds，计算 `groundDelta = sitBottom - relaxBottom`，再在最终 display placement 层应用 `-groundDelta × effectiveScale`。由于 Spine 混合期间 mesh bounds 并非线性变化，进入/退出 Sit 的 0.15s mix 使用当前 blended pose bottom 逐帧执行相同 ground 公式，终态仍严格收敛到预计算 correction；不修改 skeleton，也不把该规则推断到 Sleep 或其他行为。
+角色生产缩放固定为 Spine 原素材绝对 `productionScale = 0.5`，并预留 `effectiveScale = productionScale × userScale`（当前 `userScale = 1.0`）。禁止窗口占比 fit、bounds/身高归一化及角色特例。Relax bounds 是 ground reference；Sit 使用隔离的 Spine probe 自动读取完整时间轴终点参考 bounds，计算 `groundDelta = sitBottom - relaxBottom`，再在最终 display placement 层应用 `-groundDelta × effectiveScale`。运行中的循环 Sit 和进入/退出 Sit 的 0.15s mix 都使用当前 blended pose bottom 逐帧执行相同 ground 公式；不修改 skeleton，也不把该规则推断到 Sleep 或其他行为。
 
 ## 拖拽、logical 坐标与位置持久化
 
@@ -214,9 +214,9 @@ v2 的模块边界是 `SchedulerContext → SchedulerDecision`。输入显式包
 
 v2 的人工体验结论为失败：统一 `STAY/MOVE/SIT/SPECIAL` 候选池与递增 Sit weight 会让长 inactivity 持续把决策吸入 Rest，并让低权重 Special starvation；统一 `timeScale=0.1` 又把 production 的长周期关系压缩成高频 Sit/Sleep。v2 checkpoint 保留用于 A/B，不覆盖或改写其历史。
 
-v2.1 保留相同的纯 Scheduler seam、Decision Point、Clock/RNG 注入、typed decision 与 profile 配置，但把 policy 分为互不竞争的三条 lane。Normal Activity 的加权池永久只有 STAY/MOVE；Special 由独立 `nextSpecialAt` 到期后等待安全 Relax，绝不再抽低概率；Rest 由 inactivity eligibility 生成一次性 Sit opportunity，Sit completion 才能单次尝试 Sleep。自主 Move/Relax/Special 不刷新用户 inactivity。
+v2.1 保留相同的纯 Scheduler seam、Decision Point、Clock/RNG 注入、typed decision 与 profile 配置，但把 policy 分为互不竞争的三条 lane。Normal Activity 的加权池永久只有 STAY/MOVE；Special 由独立 `nextSpecialAt` 到期后等待安全 Relax，绝不再抽低概率；Rest 由 inactivity eligibility 生成一次性 Sit opportunity，并只在进入 SIT 时创建一个休息决策时刻。循环动画的 completion 不参与调度；该决策时刻到达后才单次尝试 Sleep。自主 Move/Relax/Special 不刷新用户 inactivity。
 
-自主优先级为 committed/user control > overdue Special > overdue Sit opportunity > Normal Activity。Special completion 清除旧 Sit opportunity并施加 post-Special grace；Sit completion 无论 Sleep 不可用或尝试失败都回 Relax并设置 Sit cooldown，失败的 Sleep 另设 retry cooldown。Wake 使用独立 Sit/Sleep protection，避免旧 inactivity 立即重建休息链。
+自主优先级为 committed/user control > overdue Special > overdue Sit opportunity > Normal Activity。Special completion 清除旧 Sit opportunity并施加 post-Special grace；SIT 的 Scheduler 决策无论 Sleep 不可用或尝试失败都回 Relax并设置 Sit cooldown，失败的 Sleep 另设 retry cooldown。Wake 使用独立 Sit/Sleep protection，避免旧 inactivity 立即重建休息链。
 
 Production 与 Debug Acceptance 是两个显式 profile，使用同一算法但没有比例派生关系。模式由 `SPINEPET_SCHEDULER=legacy|v2|v2.1` 明确选择，缺省永远为 legacy。人工验收通过前，v2.1 不得成为默认或合入稳定 master。
 

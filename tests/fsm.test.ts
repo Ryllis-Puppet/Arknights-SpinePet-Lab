@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   animationForState,
+  animationLoopsForState,
   BEHAVIOR_CONFIG,
   DEBUG_BEHAVIOR_CONFIG,
   TransitionRevision,
@@ -21,6 +22,12 @@ describe("desktop-pet state machine", () => {
     expect(animationForState("SLEEP", catalog)).toBe("Sleep");
     expect(catalog.special).toBeUndefined();
     expect(() => animationForState("SPECIAL", catalog)).toThrow(/unavailable/);
+  });
+
+  it("loops the authored Sit animation instead of waiting on a completion callback", () => {
+    expect(animationLoopsForState("SIT")).toBe(true);
+    expect(animationLoopsForState("INTERACT")).toBe(false);
+    expect(animationLoopsForState("SPECIAL")).toBe(false);
   });
 
   it("exposes SPECIAL only when the selected model actually contains it", () => {
@@ -129,6 +136,75 @@ describe("desktop-pet state machine", () => {
     expect(DEBUG_BEHAVIOR_CONFIG.sitAfterMs).toBeLessThan(BEHAVIOR_CONFIG.sitAfterMs);
     expect(DEBUG_BEHAVIOR_CONFIG.sleepAfterMs).toBeLessThan(BEHAVIOR_CONFIG.sleepAfterMs);
     expect(DEBUG_BEHAVIOR_CONFIG.specialCooldownMs).toBeLessThan(BEHAVIOR_CONFIG.specialCooldownMs);
+  });
+
+  it("keeps production Sit for at least 10s and never selects Sleep before 300s inactivity", () => {
+    expect(BEHAVIOR_CONFIG.sitMinimumDurationMs).toBe(10_000);
+    expect(BEHAVIOR_CONFIG.sleepAfterMs).toBe(300_000);
+    expect(selectAutomaticEvent(
+      "SIT",
+      300_000,
+      Infinity,
+      false,
+      () => 1,
+      { ...BEHAVIOR_CONFIG, sleepAfterMs: 0 },
+      9_999,
+    )).toBeNull();
+    expect(selectAutomaticEvent(
+      "SIT",
+      299_999,
+      Infinity,
+      false,
+      () => 1,
+      BEHAVIOR_CONFIG,
+      300_000,
+    )).toBe("SIT_DWELL_TIMEOUT");
+    expect(selectAutomaticEvent(
+      "SIT",
+      300_000,
+      Infinity,
+      false,
+      () => 1,
+      BEHAVIOR_CONFIG,
+      300_000,
+    )).toBe("SLEEP_TIMEOUT");
+  });
+
+  it("lets legacy leave Sit after its minimum instead of holding until Sleep", () => {
+    const event = selectAutomaticEvent(
+      "SIT",
+      BEHAVIOR_CONFIG.sitAfterMs + BEHAVIOR_CONFIG.sitMinimumDurationMs,
+      Infinity,
+      false,
+      () => 1,
+      BEHAVIOR_CONFIG,
+      BEHAVIOR_CONFIG.sitMinimumDurationMs,
+    );
+    expect(event).toBe("SIT_DWELL_TIMEOUT");
+    expect(transitionPetState("SIT", event!)).toBe("IDLE");
+  });
+
+  it("does not immediately recreate Sit during the same inactivity period", () => {
+    expect(selectAutomaticEvent(
+      "IDLE",
+      BEHAVIOR_CONFIG.sitAfterMs + BEHAVIOR_CONFIG.sitMinimumDurationMs,
+      Infinity,
+      false,
+      () => 1,
+      BEHAVIOR_CONFIG,
+      Infinity,
+      true,
+    )).toBe("IDLE_TIMEOUT");
+    expect(selectAutomaticEvent(
+      "IDLE",
+      BEHAVIOR_CONFIG.sleepAfterMs,
+      Infinity,
+      false,
+      () => 1,
+      BEHAVIOR_CONFIG,
+      Infinity,
+      true,
+    )).toBe("SLEEP_TIMEOUT");
   });
 });
 

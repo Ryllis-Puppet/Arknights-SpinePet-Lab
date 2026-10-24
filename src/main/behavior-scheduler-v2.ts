@@ -68,7 +68,7 @@ export const DEFAULT_BEHAVIOR_PROFILE: BehaviorProfile = {
   sitLowWeight: 1,
   sitMediumWeight: 15,
   sitHighWeight: 45,
-  sleepMinIdleMs: 100_000,
+  sleepMinIdleMs: 300_000,
   specialCooldownMs: 150_000,
   specialWeight: 2.5,
   interactionGraceMs: 8_000,

@@ -346,7 +346,12 @@ interface DesktopBehaviorVerification {
   sitState: string;
   sitAnimation: string;
   sitLoop: boolean;
-  sitCompletedState: string;
+  sitLoopedState: string;
+  sitTrackEntryPreserved: boolean;
+  sitCompletionListenerAttached: boolean;
+  sitDecisionDeadlinePreserved: boolean;
+  sitScheduledExitState: string;
+  sitScheduledExitAnimation: string;
   relaxBeforeSitBottom: number;
   sitStartBottom: number;
   sitEndBottom: number;
@@ -2398,8 +2403,13 @@ async function openDesktopPreview(
     || behavior.repeatClick.completionTransitionCount !== 1
     || behavior.sitState !== "SIT"
     || behavior.sitAnimation !== "Sit"
-    || behavior.sitLoop
-    || behavior.sitCompletedState !== "SIT"
+    || !behavior.sitLoop
+    || behavior.sitLoopedState !== "SIT"
+    || !behavior.sitTrackEntryPreserved
+    || behavior.sitCompletionListenerAttached
+    || !behavior.sitDecisionDeadlinePreserved
+    || behavior.sitScheduledExitState !== "IDLE"
+    || behavior.sitScheduledExitAnimation !== "Relax"
     || !sitGroundVerificationPassed
     || behavior.sitWakeState !== "IDLE"
     || behavior.sitInactivityAfterClickMs > 100
@@ -2662,7 +2672,9 @@ async function openDesktopPreview(
   console.log(`[verify-desktop] mouse passthrough outside -> capture inside -> Interact -> Relax -> passthrough outside`);
   console.log("[verify-desktop] smooth menu scale 100% -> 125% -> 75% -> 100%; fixed canvas and state/animation preserved");
   console.log("[verify-desktop] userScale 75% -> 125% -> 100%; anchor/state/DPI/interaction bounds stable");
-  console.log(`[verify-desktop] Relax+Move+Sleep loop / Interact+Sit completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
+  console.log(`[verify-desktop] Relax+Move+Sit+Sleep loop / Interact completion / optional SPECIAL ${behavior.specialAvailable ? `completed (${behavior.specialDuration?.toFixed(3)}s)` : "disabled for this model"}`);
+  console.log("[verify-desktop] Sit loop keeps one TrackEntry, no completion listener, and one Scheduler deadline");
+  console.log("[verify-desktop] Sit exits through its Scheduler deadline to Relax without immediate re-entry");
   console.log("[verify-desktop] repeated Interact clicks preserve timeline/listener; committed Drag preserves Interact/Sit/Sleep");
   if (behavior.specialWindowCycles.length) {
     const specialWindow = behavior.specialWindowCycles[0]!;

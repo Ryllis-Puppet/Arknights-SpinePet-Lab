@@ -19,6 +19,7 @@ export interface BehaviorProfileV21 {
   specialDelayMs: DurationRange;
   sitEligibleIdleMs: number;
   sitOpportunityDelayMs: DurationRange;
+  sitMinimumDurationMs: number;
   sitDurationMs: DurationRange;
   sitCooldownMs: DurationRange;
   sleepMinIdleMs: number;
@@ -41,9 +42,10 @@ export const PRODUCTION_BEHAVIOR_PROFILE: BehaviorProfileV21 = {
   specialDelayMs: { min: 150_000, max: 300_000 },
   sitEligibleIdleMs: 180_000,
   sitOpportunityDelayMs: { min: 30_000, max: 90_000 },
+  sitMinimumDurationMs: 10_000,
   sitDurationMs: { min: 30_000, max: 60_000 },
   sitCooldownMs: { min: 90_000, max: 180_000 },
-  sleepMinIdleMs: 900_000,
+  sleepMinIdleMs: 300_000,
   sleepChance: 0.35,
   sleepRetryCooldownMs: 300_000,
   wakeSitProtectionMs: 120_000,
@@ -63,6 +65,7 @@ export const DEBUG_ACCEPTANCE_BEHAVIOR_PROFILE: BehaviorProfileV21 = {
   specialDelayMs: { min: 25_000, max: 45_000 },
   sitEligibleIdleMs: 60_000,
   sitOpportunityDelayMs: { min: 15_000, max: 30_000 },
+  sitMinimumDurationMs: 10_000,
   sitDurationMs: { min: 20_000, max: 35_000 },
   sitCooldownMs: { min: 45_000, max: 75_000 },
   sleepMinIdleMs: 180_000,
@@ -155,7 +158,10 @@ export class BehaviorSchedulerV21 {
     }
     if (behavior === "SIT") {
       this.#sitDecisionAt = this.#clock.now()
-        + randomDuration(this.#profile.sitDurationMs, this.#random.next());
+        + Math.max(
+          this.#profile.sitMinimumDurationMs,
+          randomDuration(this.#profile.sitDurationMs, this.#random.next()),
+        );
       this.#nextRelaxDecisionAt = null;
       this.#nextSitOpportunityAt = null;
       this.#sitDeferredUntil = null;
@@ -176,7 +182,10 @@ export class BehaviorSchedulerV21 {
     if (behavior === "IDLE") this.onEnterBehavior("IDLE");
     if (behavior === "SIT") {
       this.#sitDecisionAt = this.#clock.now()
-        + randomDuration(this.#profile.sitDurationMs, this.#random.next());
+        + Math.max(
+          this.#profile.sitMinimumDurationMs,
+          randomDuration(this.#profile.sitDurationMs, this.#random.next()),
+        );
     }
   }
 
