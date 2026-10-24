@@ -1,5 +1,15 @@
 # Status
 
+## Technical Debt Convergence v2 / Stage 4 — Frozen
+
+- Stage 4A archive commit：`7be60fef5dab91395bacfce79d633aa03d498375`；四小时 production 长测与 50 次真实 Session rebuild 均通过，没有 confirmed resource leak。性能结论保持 `B`：当前 RTX 4060 成本可接受、不阻断产品开发，不据此修改 PixiJS / Spine / 透明合成参数。
+- Stage 4B interaction fix：`a0c7401`；Activity Area generation guard 使 FREE / NEARBY、DND、Drag、Session dispose 后的旧 Auto Move IPC 响应失效；Special Drag 的旧测试契约已改为当前冻结语义。
+- Sit loop semantics fix：`b4b614fa1930c0dd5d0dd10b8f761eded0fe60cb`；原始 Sit 循环播放，legacy 至少保持 10 秒，v2.1 保留 30–60 秒决策周期，Sleep 最早在连续无交互 300 秒后触发。production 人工 Sit 验收已通过。
+- 最终真实 Windows 人工验收：FREE/NEARBY、DND、Special Drag、角色/皮肤切换、Tray 隐藏/恢复全部 `PASS`。Desktop Control v1 与 Disturbance Policy v1 的剩余 Manual Acceptance 已完成。
+- 真实 Tray Exit 使用 Main `43164`（创建于 2026-10-24 13:43:05 +08:00）；退出前当前 Renderer `78624`、GPU `80100`、Helper `88960`。用户从真实 Windows Tray 选择“退出 SpinePet”后，立即、T+51.7s（超过 30s）与 T+79.7s（超过 60s）检查均确认 Main/Renderer/GPU/Utility/Helper/launcher 全部退出，未使用强制清理。
+- Scheduler 缺省仍为 `legacy`；v2.1 继续 opt-in。Stage 4A 的 Working Set 异常、Intel UHD 单 Engine 历史信号、未来 same-page renderer teardown 风险，以及真实持续 Helper 故障场景继续标记 `POTENTIAL / INCONCLUSIVE`，没有被本次 PASS 改写。
+- 最终 `npm run verify` 已通过：35/35 test files、339/339 tests、strict TypeScript、production build、runtime recovery、全部 Electron/WebGL acceptance 与四段 Session switch。独立 closeout commit 使用 annotated tag `debt-convergence-v2-final`；本冻结不启动新产品功能。
+
 ## Technical Debt Convergence v2 / Stage 3 — Frozen
 
 - Scope：`P1-1`（Scale / Special 事务竞态）与 `P2-1`（Special expand/restore 异常回滚）。
@@ -51,14 +61,14 @@
 - 新增 Activity Area、持久化并发与右键菜单回归；完整 `npm run verify` 已通过：27 test files / 267 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance。
 - 人工验收已通过并正式冻结：FREE 保持全工作区活动，NEARBY 限制在 Home Anchor 周围；拖拽与显式 FREE→NEARBY 正确更新 anchor，Auto Move 不产生 anchor 漂移；重启及角色/皮肤切换后按 ModelIdentity 恢复独立 anchor。DND、Drag、Sit/Sleep/Special、Desktop Presence、System Tray、尺寸与 150% DPI 行为均无回归。
 
-## Desktop Control v1 — Awaiting Manual Acceptance
+## Desktop Control v1 — Frozen
 
 - 新增 Electron App 级单例 Tray，生命周期独立于 `DesktopSession`。菜单严格为 `SpinePet / 显示或隐藏桌宠 / 退出 SpinePet`；使用项目自制的中性透明 PNG 图标，不打包 PRTS 游戏素材。角色/皮肤 rebuild 不销毁、不重建 Tray。
 - `DesktopVisibilityState` 在进程内持有 `manualHidden` 与 `fullscreenHidden`，统一计算 `effectiveHidden = manualHidden || fullscreenHidden`。Tray 和 fullscreen detector 只更新来源；当前 `DesktopPresenceController` 是唯一执行 `BrowserWindow.hide/showInactive` 的组件。
 - 手动隐藏不 dispose Session、不重载 Spine、不改 ModelIdentity/userScale/Position，也不进入 DND；恢复继续使用 `showInactive() -> setAlwaysOnTop(true)`、mouse passthrough 和 background throttling 的冻结逻辑。共享状态跨 Session rebuild 保留，并在新窗口 present 前生效，避免先显示再隐藏。
 - 安全退出顺序固定为：标记 exiting、停止新 rebuild、quiesce active/pending Session 的 detector/IPC/controller、保存 active 角色位置、释放 pending/active Session、销毁 Tray、`app.quit()`。重复退出、退出期间异步 prepare/activate 回调和销毁窗口后的旧 Tray callback 均为幂等或失效。
 - 新增 Tray、manual/fullscreen OR、Session 继承、hide 不 dispose、无焦点恢复/topmost、快速切换、退出顺序/位置保存/残留回调与 rebuild-stop 回归。完整 `npm run verify` 已通过：26 test files / 249 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；既有 Scheduler v2.1、DND、mouse passthrough、Special 动态窗口、150% DPI 与四次 session rebuild 均通过。
-- 当前停在真实 Windows 人工验收节点；尚未宣告托盘图标、系统焦点和最终进程退出的视觉/系统验收通过。暂停/继续自主活动明确留到 Desktop Control v1.1。
+- 真实 Windows 人工验收已通过并正式冻结：Tray 隐藏/恢复保留 Session；角色/皮肤 rebuild 后仍只有一个当前 Renderer；真实 Tray Exit 后 Main、Renderer、GPU、Utility、PowerShell Helper 与 launcher 在超过 30 秒和 60 秒的复查中均为零残留，且未借助强制清理。暂停/继续自主活动仍明确留到 Desktop Control v1.1。
 
 ## Desktop Presence v1 — Frozen
 
@@ -71,7 +81,7 @@
 - 完整 `npm run verify` 已通过：24 test files / 231 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；阿米娅与塑心 Special 分别完成 21.567s / 22.100s，动态窗口各 10 次无漂移，150% DPI、mouse passthrough、非阿米娅模型与四次 session rebuild 切换均通过。
 - 人工验收已通过并正式冻结：真正 fullscreen 自动隐藏、退出后无焦点抢占恢复、普通最大化保持显示、manual DND 不隐藏、位置/尺寸/model identity/topmost 保持；隐藏期间 DesktopSession/Spine/Special transaction 不销毁或重播，恢复后的 Click、Drag、Interaction、Special、右键菜单与 Scheduler v2.1 行为均正常。验收还覆盖了角色及皮肤 session rebuild，未引入任何角色专用逻辑。
 
-## Disturbance Policy v1 — Awaiting Manual Acceptance
+## Disturbance Policy v1 — Frozen
 
 - 新增与 Behavior FSM 正交的 `DisturbanceMode = NORMAL | DND`。纯 `disturbance-policy.ts` 统一决定 Auto Move/Special eligibility 与当前 Auto Move cancellation；没有 `DND_SLEEP` 等组合状态，也没有把 DND 条件散落到 Rest Progression。
 - DND 保留 Relax/Sit/Sleep、Interact、Manual Drag、菜单、尺寸与模型切换。进入 DND 时，当前 Auto Move 复用现有 `setMovement(0)`、FSM transition revision 与 position ownership 原地停止并回 Relax；已 committed 的 Interact/Special 不被打断，Special dynamic window 与 Special Drag 正常完成。
@@ -80,7 +90,7 @@
 - v2.1 Special 到期且 DND 时保留同一个 rare-event clock 并设置 `specialPending`，不重抽 `nextSpecialAt`。DND 解除后 production 等待 15s、Debug Acceptance 等待 5s，再在 Menu/Drag/Session/Scale/Interact grace 均安全的 Relax 开始；completion 后才清 pending 并重新 schedule。
 - Sit Opportunity、Sit cooldown、Sleep eligibility/chance/retry 与 Wake protection 没有加入 DND 判断，继续沿用 Scheduler v2.1 原参数与顺序。
 - 新增 19 个 Vitest：Disturbance behavior matrix/source merge 9 个、fullscreen geometry/debounce 6 个、v2.1 gate/pending/grace 3 个、菜单 manual checked 1 个。Electron desktop acceptance 另增加 Auto Move 原地取消和 committed Special 不被 DND 中断的真实窗口断言。
-- 未增加 npm dependency；使用 Node 内置 child process 与 Windows 自带 PowerShell/User32。完整 `npm run verify` 已通过：23 test files / 215 tests、strict TypeScript、production build、全部 Electron/WebGL acceptance；当前停在真实桌宠人工验收节点。
+- 未增加 npm dependency；使用 Node 内置 child process 与 Windows 自带 PowerShell/User32。完整自动验证及真实桌宠 DND 人工验收均已通过；DND、有效 Drag、Special Drag、Activity Area 与角色切换无回归，因此正式冻结。
 
 ## Behavior Scheduler v2.1 — Three-Lane Experiment
 

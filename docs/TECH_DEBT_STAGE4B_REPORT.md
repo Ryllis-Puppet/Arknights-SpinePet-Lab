@@ -1,19 +1,22 @@
 # Technical Debt Convergence v2 — Stage 4B Report
 
-Date: 2026-10-23 (Asia/Shanghai)
+Date: 2026-10-24 (Asia/Shanghai)
 
 ## 1. Scope and baseline
 
 - Branch: `codex/technical-debt-stage3`
 - Starting commit: `7be60fef5dab91395bacfce79d633aa03d498375`
+- Stage 4B interaction fix commit: `a0c7401`
+- Sit loop semantics fix commit: `b4b614fa1930c0dd5d0dd10b8f761eded0fe60cb`
 - Stage 3 annotated tag: `debt-convergence-v2-stage3`
 - Tag target: `6a901632a25aeb99d5b7b9a3242ff18475150354`
 - Starting working tree: clean
 - Scheduler default: `legacy`; `SPINEPET_SCHEDULER=v2.1` remains opt-in
 
-This stage made no Scheduler timing/probability/speed/distance changes, no Home Anchor
-semantic changes, and no PixiJS/Spine rendering changes. The work is limited to two
-small interaction/lifecycle debts, their deterministic tests, and this report.
+P2-2 and P2-3 made no Scheduler timing/probability/speed/distance changes, no Home Anchor
+semantic changes, and no PixiJS/Spine rendering changes. A later product-directed Sit
+correction made the original Sit animation loop and kept exit timing Scheduler-owned for
+both legacy and v2.1; that work is isolated in `b4b614f` and is not changed by this closeout.
 
 ## 2. CONFIRMED FIXED
 
@@ -60,6 +63,14 @@ The replacement tests enforce the frozen behavior:
 
 No production interaction policy was changed.
 
+### 2.3 Sit loop semantics
+
+The product owner superseded the earlier one-shot/hold proposal. Commit `b4b614f` makes the
+original Sit animation loop, keeps legacy Sit for at least 10 seconds, preserves the v2.1
+30–60 second rest decision, and prevents Sleep before 300 seconds of continuous user
+inactivity. Loop completion does not create repeated rest decisions or reset inactivity.
+Production visual acceptance confirmed a natural loop boundary and Scheduler-controlled exit.
+
 ## 3. Verification
 
 ### 3.1 Deterministic targeted verification
@@ -75,7 +86,7 @@ Both TypeScript projects also passed after the targeted change.
 
 ### 3.2 Full verification
 
-`npm run verify` passed on normal Windows permissions:
+The Stage 4B interaction closeout `npm run verify` passed on normal Windows permissions:
 
 - Vitest: 35/35 files, 334/334 tests;
 - strict main and renderer TypeScript checks;
@@ -87,6 +98,9 @@ Both TypeScript projects also passed after the targeted change.
 - non-Amiya desktop acceptance;
 - model-switch acceptance across Amiya, Virtuosa, Texas the Omertosa, and Amiya's
   `寰宇独奏` skin.
+
+After the Sit correction, the full suite passed again at 35/35 files and 339/339 tests. The
+final post-documentation closeout run is recorded in section 8.
 
 The existing 607.70 kB chunk warning remains a non-failing known item.
 
@@ -103,15 +117,55 @@ ModelIdentity, App-level Tray, and the complete production context menu without 
 error during the observation window. No Scheduler environment override was supplied, so the
 documented/code default remained `legacy`.
 
-Mouse-driven Drag, Activity Area, DND, and role switching were not marked as automatic GUI
-PASS. The transparent BrowserWindow safety check rejected input that would land on the
-underlying Chrome window, and the controller subsequently detected live user input. The test
-did not bypass that protection or take over the user's foreground application. These four
-checks remain the minimum manual acceptance listed in section 7.
+The transparent BrowserWindow could not be safely targeted by UI automation without risking
+input to an underlying application. The protection was not bypassed; the owner performed the
+foreground actions and reported all five production checks PASS:
 
-All Stage 4B production and acceptance processes were stopped after verification. A final
-process query found no repository Electron Main/Renderer/GPU process, Node launcher,
-fullscreen PowerShell Helper, or Stage 4A sampler.
+| Scenario | Result | Evidence recorded |
+| --- | --- | --- |
+| FREE / NEARBY | PASS | Mode switch completed; no stale pending Auto Move restarted movement |
+| DND | PASS | DND behavior and valid user Drag remained correct |
+| Special Drag | PASS | Drag during committed Special preserved the Special transaction |
+| Role/skin switch | PASS | Real production rebuild completed; one current Renderer remained |
+| Tray hide/restore | PASS | Real Tray hide and restore preserved the live Session and visible state |
+
+The log recorded `寰宇独奏 → 默认 → 寰宇独奏`; both switch transactions committed. Final
+identity was `阿米娅(医疗) / 寰宇独奏 / 基建`, with `userScale=0.75`.
+
+Immediately before exit (`2026-10-24T14:21:57.2755210+08:00`), the owned process set was:
+
+| Role | PID | Creation time |
+| --- | ---: | --- |
+| Electron Main | 43164 | 2026-10-24 13:43:05 +08:00 |
+| Electron GPU Process | 80100 | 2026-10-24 13:43:06 +08:00 |
+| Electron Utility | 59732 | 2026-10-24 13:43:06 +08:00 |
+| Electron Utility | 75032 | 2026-10-24 13:43:12 +08:00 |
+| Current Renderer | 78624 | 2026-10-24 14:17:10 +08:00 |
+| Fullscreen PowerShell Helper | 88960 | 2026-10-24 13:43:07 +08:00 |
+| Helper console host | 84364 | 2026-10-24 13:43:07 +08:00 |
+| npm/launcher owner | 89272 | recorded launch owner |
+
+The Renderer count was exactly one after the real rebuild. Earlier Renderers from the
+replaced Session had exited; the GPU Process and App-level Helper kept their original
+identities as designed.
+
+### 3.4 Real Tray Exit lifecycle
+
+The owner selected `退出 SpinePet` from the real Windows Tray. No Task Manager action,
+terminal kill, or forced cleanup was used.
+
+- Immediate observation at `2026-10-24T14:22:55.4926868+08:00`: every PID above, including
+  Main, Renderer, GPU, utilities, Helper, console host, and launcher, had exited.
+- Delayed observation at `2026-10-24T14:23:47.2162727+08:00` (T+51.7s, after the required
+  30-second boundary): all recorded PIDs remained exited and repository Electron/launcher
+  count was zero.
+- Delayed observation at `2026-10-24T14:24:15.1439797+08:00` (T+79.7s, after the required
+  60-second boundary): all recorded PIDs remained exited; repository Electron/launcher count
+  and recorded-owner Helper count were zero.
+- The production launcher returned exit code 0.
+
+This is a clean single-instance Tray Exit PASS. The actual delayed timestamps are retained
+rather than being represented as exact T+30s/T+60s samples.
 
 ## 4. Documentation and Scheduler status
 
@@ -119,12 +173,12 @@ Repository documents currently state:
 
 | Area | Repository status | Stage 4B action |
 | --- | --- | --- |
-| Desktop Control v1 | Awaiting Manual Acceptance | Kept unchanged; no acceptance inferred |
-| Disturbance Policy v1 | Awaiting Manual Acceptance | Kept unchanged; no acceptance inferred |
+| Desktop Control v1 | Manual Acceptance Passed / Frozen | Real Tray hide/restore and single-instance Tray Exit lifecycle passed |
+| Disturbance Policy v1 | Manual Acceptance Passed / Frozen | Owner-confirmed DND production integration passed |
 | Behavior Scheduler v2.1 | Three-Lane Experiment | Kept opt-in; default remains `legacy` |
 
-The project owner must decide whether the two manual-acceptance items are accepted and
-whether v2.1 should ever become the default. Stage 4B does not make those product decisions.
+The owner supplied the two previously outstanding acceptance decisions. Any future promotion
+of v2.1 remains a separate product decision, not a prerequisite for this debt closeout.
 
 ## 5. DEFERRED
 
@@ -153,6 +207,8 @@ that every future reload/hot-swap design would be safe.
   low and does not justify an unmeasured rendering change.
 - Renderer teardown remains a static lifecycle risk for any future same-page reload or hot
   swap, but there is still no confirmed leak in the current whole-window Session rebuild.
+- Stage 2's real Windows sustained-helper-failure `DEGRADED` scenario remains
+  `INCONCLUSIVE / NOT ACHIEVED`; it is not rewritten as PASS by this closeout.
 - At Stage 4B pre-flight, the recorded Stage 4A long-run tree was unexpectedly still alive:
   Main `35828`, Renderer `37048`, GPU `47236`, utilities `54772`/`40976`, and fullscreen
   Helper `55828`. This contradicts the earlier closeout statement that those exact PIDs had
@@ -160,32 +216,29 @@ that every future reload/hot-swap design would be safe.
   PID, and all descendants/launcher/helper then exited. Without a contemporaneous mapping of
   which of two visible instances received the prior Tray Exit command, this is evidence of a
   cleanup-verification/provenance problem, not sufficient evidence of a confirmed product
-  resource leak or a reproducible Tray Exit defect.
+  resource leak or a reproducible Tray Exit defect. The new single-instance lifecycle PASS
+  does not erase this history.
 
-## 7. REQUIRES PRODUCT DECISION
+## 7. Remaining product decisions
 
-The owner should perform and record one short production GUI acceptance on the final commit:
-
-1. start exactly one production instance and record its Main PID;
-2. switch FREE to NEARBY while autonomous behavior is active or a move may be pending, then
-   confirm no stale Move starts after the switch;
-3. toggle DND and complete one valid Drag, including a Drag during Special if practical;
-4. perform one real role/skin switch;
-5. choose `退出 SpinePet` from the real Tray and verify that the recorded Main, Renderer, GPU,
-   utility, Helper, and launcher processes all exit.
-
-The owner must separately decide acceptance of Desktop Control v1, Disturbance Policy v1,
-and any future v2.1 default promotion. Historical text is not treated as proof of those
-decisions.
+There is no remaining manual acceptance blocker for Stage 4. Promotion of Scheduler v2.1
+from opt-in to default, future render-submit optimization, and any larger module split remain
+separate product/engineering decisions. This closeout makes none of those changes.
 
 ## 8. Closeout judgment
 
-There is no confirmed P0/P1 blocker, no confirmed resource leak, and no evidence that the
-known GPU cost requires immediate optimization. P2-2 and P2-3 are fixed with deterministic
-coverage, while the remaining structural/performance items have no new blocking evidence and
-remain deferred.
+There is no confirmed P0/P1 blocker and no confirmed resource leak. P2-2 and P2-3 have
+deterministic coverage, Sit loop semantics have automated and production visual acceptance,
+and the production integration matrix plus real Tray Exit lifecycle passed. Stage 4A's
+performance judgment remains B: the measured GPU cost is accepted for current RTX 4060 use,
+with no evidence requiring immediate optimization and with the listed POTENTIAL /
+INCONCLUSIVE observations preserved.
 
-Therefore the automatic engineering portion of concentrated technical-debt convergence is
-ready to end after the owner completes the narrow manual acceptance in section 7. Until that
-acceptance is recorded—especially the single-instance Tray Exit PID check—Stage 4B remains at
-manual acceptance and this report does not declare Stage 4 or the entire program Frozen.
+Final closeout `npm run verify` passed on 2026-10-24: 35/35 Vitest files and 339/339 tests,
+both strict TypeScript projects, production build, runtime validation/recovery, Debug Player,
+default desktop, Special, non-Amiya, and four-step Session-switch Electron/WebGL acceptance.
+The 607.70 kB chunk-size warning was the only known non-failing warning.
+
+The concentrated Technical Debt Convergence v2 program may therefore end. Annotated tag
+`debt-convergence-v2-final` identifies the independent final freeze commit. No successor
+stage or product feature begins here.

@@ -253,3 +253,13 @@ Stage 2 范围为 `P1-2`，修复提交为 `eb8d6d2`。项目 owner 已审核真
 角色 prepare 的取消所有权属于 `DesktopModelSwitchTransaction`。每次 prepare 创建一个 `AbortController`，App exit 通过既有 `stopSessionRebuild()` 同步 abort；signal 传到限速等待、fetch、临时资源写入、runtime exercise、manifest validation 与 atomic commit。主动退出与真实 prepare failure 分开返回；停止后的 Promise 无论晚到 resolve 还是 reject 都只能收束为 `exiting`，不得 activate Session 或恢复已退出的旧任务。
 
 本阶段不改变 Scheduler。`npm run spinepet` 与未设置 `SPINEPET_SCHEDULER` 的生产入口继续选择 `legacy`，v2.1 仍只通过显式环境变量启用。Desktop Control、Disturbance Policy 与 Scheduler v2.1 的人工验收状态必须由项目 owner 单独确认，本自动收敛提交不构成 Stage 1 freeze。
+
+## Technical Debt Convergence v2 / Stage 4 — Final Freeze
+
+Stage 4 最终收尾以 Stage 4A 归档提交 `7be60fe`、Stage 4B interaction fix `a0c7401` 与 Sit loop semantics fix `b4b614f` 为稳定代码基线。项目 owner 已完成真实 production 的 FREE/NEARBY、DND、Special Drag、角色/皮肤切换、Tray 隐藏/恢复人工验收，五项均为 `PASS`。因此 Desktop Control v1 与 Disturbance Policy v1 的历史 `Awaiting Manual Acceptance` 状态终结并正式冻结。
+
+最终 Tray Exit 必须按 App ownership 验证，而不是只看窗口消失。本轮单一实例在退出前记录 Main `43164`、当前 Renderer `78624`、GPU `80100`、Fullscreen Helper `88960` 及其创建时间/父子关系；owner 从真实 Windows Tray 选择“退出 SpinePet”后，立即、T+51.7s 与 T+79.7s 检查均确认 Main、Renderer、GPU、Utility、Helper、console host 和 launcher 全部退出。该证据没有通过 Task Manager、终端强杀或测试清理制造。
+
+Stage 4A 的四小时 production 长测与 50 次 Session rebuild 仍为 PASS，未发现 confirmed resource leak；性能结论保持 B 且不阻断产品开发。Working Set residency/accounting 异常、Intel UHD 单 Engine 历史信号、未来 same-page renderer teardown 风险与真实持续 Helper 故障场景继续分别保持 `POTENTIAL / INCONCLUSIVE`，不得因最终冻结而改写为已修复或 PASS。
+
+生产 Scheduler 缺省继续为 `legacy`，v2.1 只在显式选择时启用；是否把 v2.1 提升为默认属于未来产品决策。本冻结不修改 Scheduler 默认值、Sit/Sleep 已验收参数、PixiJS/Spine 渲染参数，也不授权大型架构重构或新产品功能。
