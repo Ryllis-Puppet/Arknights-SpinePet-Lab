@@ -16,6 +16,14 @@ npm.cmd run test:player
 npm.cmd run test:desktop
 ```
 
+P1.0 产品外壳使用独立入口；它启动普通管理中心和 app-level Tray，不会自动创建桌宠 Session：
+
+```powershell
+npm.cmd run product
+```
+
+关闭管理中心不会退出应用，可从 Tray 的“打开管理中心”重新打开；本阶段角色搜索、下载和启动尚未接入。
+
 以上命令应在项目目录执行。若当前 PowerShell 位于其他目录，或系统执行策略禁止运行 `npm.ps1`，可直接使用不修改系统策略的完整命令：
 
 ```powershell

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SpinePet 管理中心</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <p class="eyebrow">ARKNIGHTS · SPINEPET</p>
+        <h1>管理中心</h1>
+        <p id="status" class="status">应用正在启动…</p>
+      </header>
+
+      <section class="empty-state" aria-labelledby="empty-title">
+        <div class="pet-mark" aria-hidden="true">SP</div>
+        <div>
+          <h2 id="empty-title">当前没有运行中的桌宠</h2>
+          <p>角色安装与启动将在后续产品切片开放。现在可以安全关闭此窗口；SpinePet 会留在系统托盘中。</p>
+        </div>
+      </section>
+
+      <section class="diagnostics" aria-label="应用状态">
+        <dl>
+          <div><dt>应用阶段</dt><dd id="app-phase">BOOTING</dd></div>
+          <div><dt>Session 阶段</dt><dd id="session-phase">NONE</dd></div>
+          <div><dt>Scheduler</dt><dd id="scheduler-mode">legacy</dd></div>
+          <div><dt>设置</dt><dd id="settings-status">正在加载</dd></div>
+          <div><dt>状态版本</dt><dd id="revision">0</dd></div>
+        </dl>
+      </section>
+
+      <footer>
+        <span>关闭窗口不会退出 SpinePet</span>
+        <button id="exit-button" type="button">退出 SpinePet</button>
+      </footer>
+    </main>
+    <script type="module" src="/management-renderer.ts"></script>
+  </body>
+</html>

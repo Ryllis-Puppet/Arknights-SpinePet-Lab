@@ -20,6 +20,7 @@
     "test:acceptance": "npm run test:acceptance:runtime && npm run test:player && npm run test:desktop && npm run test:special && npm run test:desktop:non-amiya && npm run test:switch",
     "verify": "npm test && npm run check && npm run build && npm run test:acceptance",
     "spinepet": "npm run build --silent && electron dist/main/main.js",
+    "product": "npm run build --silent && electron dist/main/main.js product",
     "start": "npm run spinepet -- desktop \"阿米娅(医疗)\""
   },
   "dependencies": {

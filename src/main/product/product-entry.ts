@@ -1,0 +1,140 @@
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Tray,
+  type MenuItemConstructorOptions,
+} from "electron";
+import { join } from "node:path";
+import { schedulerModeFromEnvironment } from "../scheduler-mode.js";
+import { ManagementWindowController, type ManagementWindowHandle } from "./management-window.js";
+import { ProductApplication } from "./product-application.js";
+import { installProductIpc } from "./product-ipc.js";
+import { productPathsFromUserData } from "./product-paths.js";
+import { ProductSettingsStore } from "./product-settings.js";
+import { ProductStateStore, type ProductState } from "./product-state.js";
+import {
+  ProductTrayController,
+  type ProductTrayHandle,
+  type ProductTrayMenuItem,
+} from "./product-tray.js";
+
+export interface ProductModeOptions {
+  projectRoot: string;
+}
+
+export async function startProductMode(options: ProductModeOptions): Promise<ProductApplication> {
+  const paths = productPathsFromUserData(app.getPath("userData"));
+  const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
+  const settings = new ProductSettingsStore(paths);
+  const managementWindow = new ManagementWindowController({
+    createWindow: () => createManagementWindow(options.projectRoot),
+    onOpenChanged: (open) => {
+      state.update((current) => updateManagementOpen(current, open));
+    },
+    reportError: (error) => console.error("[product] management window failed", error),
+  });
+  let productApplication: ProductApplication | undefined;
+  const tray = new ProductTrayController(
+    () => createProductTrayHandle(options.projectRoot),
+    () => productApplication?.openManagement(),
+    () => productApplication?.requestExit(),
+  );
+  productApplication = new ProductApplication({
+    state,
+    settings,
+    managementWindow,
+    tray,
+    host: {
+      onSecondInstance: (listener) => {
+        app.on("second-instance", listener);
+        return () => app.removeListener("second-instance", listener);
+      },
+      quit: () => app.quit(),
+      reportError: (error) => console.error("[product]", error),
+    },
+    installIpc: () => installProductIpc({
+      ipcMain: {
+        handle: (channel, handler) => {
+          ipcMain.handle(channel, (event, payload?: unknown) => (
+            handler({ sender: event.sender }, payload)
+          ));
+        },
+        removeHandler: (channel) => ipcMain.removeHandler(channel),
+      },
+      state,
+      getAuthorizedSender: () => managementWindow.sender,
+      requestExit: () => productApplication?.requestExit(),
+    }),
+  });
+  const activeApplication = productApplication;
+  app.once("will-quit", () => activeApplication.dispose());
+  await activeApplication.start();
+  console.log(`[product] ready; settings=${paths.settingsFile}; scheduler=${state.snapshot().scheduler}`);
+  return activeApplication;
+}
+
+function createManagementWindow(projectRoot: string): ManagementWindowHandle {
+  const preload = join(projectRoot, "dist", "renderer", "management-preload.cjs");
+  const renderer = join(projectRoot, "dist", "renderer", "management.html");
+  const win = new BrowserWindow({
+    width: 900,
+    height: 640,
+    minWidth: 720,
+    minHeight: 520,
+    useContentSize: true,
+    show: false,
+    title: "SpinePet 管理中心",
+    backgroundColor: "#f4f6f8",
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  return {
+    sender: win.webContents,
+    load: () => win.loadFile(renderer),
+    once: (event, listener) => win.once(event, listener),
+    isDestroyed: () => win.isDestroyed(),
+    show: () => win.show(),
+    focus: () => win.focus(),
+    close: () => win.close(),
+    destroy: () => win.destroy(),
+  };
+}
+
+function createProductTrayHandle(projectRoot: string): ProductTrayHandle {
+  const icon = nativeImage.createFromPath(
+    join(projectRoot, "assets", "app", "spinepet-tray.png"),
+  ).resize({ width: 32 });
+  if (icon.isEmpty()) throw new Error("Unable to create SpinePet tray icon");
+  const tray = new Tray(icon);
+  return {
+    setToolTip: (value) => tray.setToolTip(value),
+    setMenu: (items) => tray.setContextMenu(Menu.buildFromTemplate(items.map(toElectronMenuItem))),
+    onClick: (listener) => tray.on("click", listener),
+    destroy: () => tray.destroy(),
+  };
+}
+
+function toElectronMenuItem(item: ProductTrayMenuItem): MenuItemConstructorOptions {
+  if (item.type === "separator") return { type: "separator" };
+  return {
+    ...(item.label === undefined ? {} : { label: item.label }),
+    ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
+    ...(item.click === undefined ? {} : { click: () => item.click?.() }),
+  };
+}
+
+function updateManagementOpen(current: Readonly<ProductState>, open: boolean): ProductState {
+  return {
+    ...current,
+    app: { ...current.app, managementWindowOpen: open },
+    session: { ...current.session },
+  };
+}

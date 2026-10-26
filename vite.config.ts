@@ -11,6 +11,7 @@ export default defineConfig({
         main: "src/renderer/index.html",
         debug: "src/renderer/debug.html",
         desktop: "src/renderer/desktop.html",
+        management: "src/renderer/management.html",
       },
     },
   },

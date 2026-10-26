@@ -111,6 +111,8 @@ import {
   type SpecialWindowTransactionSnapshot as SpecialWindowSnapshot,
 } from "./desktop-special-window-transaction.js";
 import { DesktopWindowTransactionGuard } from "./desktop-window-transaction.js";
+import { startProductMode } from "./product/product-entry.js";
+import { claimProductSingleInstance } from "./product/product-single-instance.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -137,6 +139,13 @@ function cliArgs(): string[] {
   const marker = process.argv.findIndex((arg) => /dist[\\/]main[\\/]main\.js$/i.test(arg));
   return marker >= 0 ? process.argv.slice(marker + 1) : process.argv.slice(1);
 }
+
+const startupOptions = parseCliOptions(cliArgs());
+const productSingleInstanceAcquired = startupOptions.command !== "product"
+  || claimProductSingleInstance({
+    requestSingleInstanceLock: () => app.requestSingleInstanceLock(),
+    quit: () => app.quit(),
+  });
 
 async function resolveViaPage(name: string): Promise<{ internalId: string; title: string; sourcePage: string }> {
   const sourcePage = characterPageUrl(name);
@@ -2698,7 +2707,11 @@ async function main(): Promise<void> {
     modelType,
     switchSequence,
     stage3Fault,
-  } = parseCliOptions(cliArgs());
+  } = startupOptions;
+  if (command === "product") {
+    await startProductMode({ projectRoot });
+    return;
+  }
   if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop", "verify-switch"].includes(command)) {
     if (command === "validate") {
       const manifestPath = localManifestPath(
@@ -2760,10 +2773,12 @@ async function main(): Promise<void> {
   throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop|verify-switch> <角色名> [--skin <皮肤名>] [--model <模型类型>]`);
 }
 
-app.whenReady().then(main).catch((error) => {
-  console.error(error instanceof Error ? error.stack : error);
-  app.exit(1);
-});
+if (productSingleInstanceAcquired) {
+  app.whenReady().then(main).catch((error) => {
+    console.error(error instanceof Error ? error.stack : error);
+    app.exit(1);
+  });
+}
 
 app.on("window-all-closed", () => {
   if (quitWhenWindowsClose && !desktopSwitchInProgress && !desktopExitInProgress) app.quit();
