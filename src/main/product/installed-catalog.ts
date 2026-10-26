@@ -1,0 +1,317 @@
+import { createHash } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import { dirname, relative, resolve, sep } from "node:path";
+import { modelIdentityFromManifest } from "../model-descriptor.js";
+import { inspectAndExerciseRuntime } from "../runtime-validator.js";
+import type { CharacterManifest, ModelIdentity, ModelKind } from "../types.js";
+import { validateManifestFile } from "../validator.js";
+import { readJsonFile } from "../manifest-store.js";
+
+export type InstalledCatalogValidity = "VALID" | "INVALID";
+
+export interface InstalledCatalogEntrySummary {
+  id: string;
+  identity: ModelIdentity | null;
+  characterName: string;
+  skinName: string;
+  modelType: ModelKind;
+  validity: InstalledCatalogValidity;
+  launchable: boolean;
+  errors: string[];
+}
+
+export interface InstalledCatalogSnapshot {
+  entries: InstalledCatalogEntrySummary[];
+  scanErrors: string[];
+}
+
+export interface InstalledPackageInspection {
+  manifest: CharacterManifest;
+  errors: string[];
+}
+
+export type InstalledPackageInspector = (
+  manifestPath: string,
+  signal?: AbortSignal,
+) => Promise<InstalledPackageInspection>;
+
+export interface InstalledCatalogOptions {
+  characterPackagesRoot: string;
+  inspectPackage?: InstalledPackageInspector;
+}
+
+interface Candidate extends InstalledCatalogEntrySummary {
+  sourceKey: string;
+}
+
+interface DiscoveredManifests {
+  manifestPaths: string[];
+  scanErrors: string[];
+}
+
+export class InstalledCatalog {
+  readonly #root: string;
+  readonly #inspectPackage: InstalledPackageInspector;
+
+  constructor(options: InstalledCatalogOptions) {
+    this.#root = resolve(options.characterPackagesRoot);
+    this.#inspectPackage = options.inspectPackage ?? inspectInstalledPackage;
+  }
+
+  async scan(signal?: AbortSignal): Promise<InstalledCatalogSnapshot> {
+    const discovered = await discoverManifests(this.#root, signal);
+    const candidates: Candidate[] = [];
+    for (const manifestPath of discovered.manifestPaths) {
+      signal?.throwIfAborted();
+      candidates.push(await this.#scanOne(manifestPath, signal));
+    }
+    candidates.sort((left, right) => compareText(left.sourceKey, right.sourceKey));
+    const entries = deduplicate(candidates)
+      .sort((left, right) => compareText(entrySortKey(left), entrySortKey(right)))
+      .map(stripSourceKey);
+    return {
+      entries,
+      scanErrors: discovered.scanErrors.map((error) => redactPath(error, this.#root)),
+    };
+  }
+
+  async #scanOne(manifestPath: string, signal?: AbortSignal): Promise<Candidate> {
+    const sourceKey = normalizedRelativePath(this.#root, manifestPath);
+    const fallback = labelsFromPath(sourceKey);
+    let json;
+    try {
+      json = await readJsonFile(manifestPath, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      return invalidCandidate(sourceKey, null, fallback, [
+        redactPath(`manifest 无法读取: ${errorMessage(error)}`, this.#root),
+      ]);
+    }
+    if (json.status !== "valid") {
+      return invalidCandidate(sourceKey, null, fallback, [
+        json.status === "corrupt"
+          ? `manifest JSON 无法解析: ${json.error.message}`
+          : "manifest 不存在",
+      ]);
+    }
+    const parsed = manifestSummary(json.value);
+    const labels = parsed?.labels ?? fallback;
+    const identity = parsed?.identity ?? null;
+    try {
+      const inspected = await this.#inspectPackage(manifestPath, signal);
+      const inspectedSummary = manifestSummary(inspected.manifest);
+      const inspectedLabels = inspectedSummary?.labels ?? labels;
+      const inspectedIdentity = inspectedSummary?.identity ?? identity;
+      const errors = inspected.errors.map((error) => redactPath(error, this.#root));
+      if (!inspectedSummary) errors.unshift("manifest 结构无效");
+      if (errors.length || !inspectedIdentity) {
+        if (!inspectedIdentity) errors.unshift("manifest 缺少可用 ModelIdentity");
+        return invalidCandidate(sourceKey, inspectedIdentity, inspectedLabels, unique(errors));
+      }
+      return {
+        id: entryId(inspectedIdentity, sourceKey),
+        identity: inspectedIdentity,
+        ...inspectedLabels,
+        validity: "VALID",
+        launchable: true,
+        errors: [],
+        sourceKey,
+      };
+    } catch (error) {
+      signal?.throwIfAborted();
+      return invalidCandidate(sourceKey, identity, labels, [
+        redactPath(errorMessage(error), this.#root),
+      ]);
+    }
+  }
+}
+
+export async function inspectInstalledPackage(
+  manifestPath: string,
+  signal?: AbortSignal,
+): Promise<InstalledPackageInspection> {
+  const { manifest, errors } = await validateManifestFile(manifestPath, signal);
+  if (errors.length) return { manifest, errors };
+  try {
+    await inspectAndExerciseRuntime(manifest, dirname(manifestPath), signal);
+    return { manifest, errors: [] };
+  } catch (error) {
+    signal?.throwIfAborted();
+    return {
+      manifest,
+      errors: [`runtime 校验失败: ${errorMessage(error)}`],
+    };
+  }
+}
+
+async function discoverManifests(root: string, signal?: AbortSignal): Promise<DiscoveredManifests> {
+  const manifestPaths: string[] = [];
+  const scanErrors: string[] = [];
+  const visit = async (directory: string): Promise<void> => {
+    signal?.throwIfAborted();
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (directory === root && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+      scanErrors.push(`目录扫描失败 ${normalizedRelativePath(root, directory)}: ${errorMessage(error)}`);
+      return;
+    }
+    entries.sort((left, right) => compareText(left.name, right.name));
+    for (const entry of entries) {
+      signal?.throwIfAborted();
+      if (entry.isSymbolicLink()) continue;
+      const path = resolve(directory, entry.name);
+      if (entry.isDirectory() && !ignoredDirectory(entry.name)) await visit(path);
+      else if (entry.isFile() && entry.name === "manifest.json") manifestPaths.push(path);
+    }
+  };
+  await visit(root);
+  return { manifestPaths, scanErrors };
+}
+
+function ignoredDirectory(name: string): boolean {
+  const normalized = name.toLowerCase();
+  return normalized.startsWith(".")
+    || normalized === "staging"
+    || normalized.endsWith(".staging")
+    || normalized.endsWith(".tmp");
+}
+
+function manifestSummary(value: unknown): {
+  identity: ModelIdentity | null;
+  labels: Pick<InstalledCatalogEntrySummary, "characterName" | "skinName" | "modelType">;
+} | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const characterName = stringValue(record.characterName);
+  const skinName = stringValue(record.skin);
+  const modelType = stringValue(record.modelType);
+  const internalId = stringValue(record.internalId);
+  if (!characterName || !skinName || !modelType) return null;
+  let identity: ModelIdentity | null = null;
+  if (internalId) {
+    identity = modelIdentityFromManifest({
+      internalId,
+      skin: skinName,
+      ...(stringValue(record.skinId) ? { skinId: stringValue(record.skinId)! } : {}),
+      modelType,
+      ...(stringValue(record.modelId) ? { modelId: stringValue(record.modelId)! } : {}),
+    });
+  }
+  return { identity, labels: { characterName, skinName, modelType } };
+}
+
+function labelsFromPath(sourceKey: string): Pick<
+  InstalledCatalogEntrySummary,
+  "characterName" | "skinName" | "modelType"
+> {
+  const segments = sourceKey.split("/");
+  const modelIndex = Math.max(0, segments.length - 2);
+  return {
+    characterName: segments[modelIndex - 2] ?? "无法识别",
+    skinName: segments[modelIndex - 1] ?? "无法识别",
+    modelType: segments[modelIndex] ?? "无法识别",
+  };
+}
+
+function invalidCandidate(
+  sourceKey: string,
+  identity: ModelIdentity | null,
+  labels: Pick<InstalledCatalogEntrySummary, "characterName" | "skinName" | "modelType">,
+  errors: string[],
+): Candidate {
+  return {
+    id: entryId(identity, sourceKey),
+    identity,
+    ...labels,
+    validity: "INVALID",
+    launchable: false,
+    errors: unique(errors),
+    sourceKey,
+  };
+}
+
+function deduplicate(candidates: Candidate[]): Candidate[] {
+  const withoutIdentity: Candidate[] = [];
+  const byIdentity = new Map<string, Candidate[]>();
+  for (const candidate of candidates) {
+    if (!candidate.identity) {
+      withoutIdentity.push(candidate);
+      continue;
+    }
+    const key = identityKey(candidate.identity);
+    const group = byIdentity.get(key) ?? [];
+    group.push(candidate);
+    byIdentity.set(key, group);
+  }
+  const entries = [...withoutIdentity];
+  for (const group of byIdentity.values()) {
+    const first = group[0]!;
+    if (group.length === 1) {
+      entries.push(first);
+      continue;
+    }
+    entries.push({
+      ...first,
+      validity: "INVALID",
+      launchable: false,
+      errors: unique([
+        ...group.flatMap((entry) => entry.errors),
+        `发现 ${group.length} 个安装包使用相同 identity；等待 committed generation 明确选择`,
+      ]),
+    });
+  }
+  return entries;
+}
+
+function stripSourceKey(candidate: Candidate): InstalledCatalogEntrySummary {
+  const { sourceKey: _sourceKey, ...summary } = candidate;
+  return summary;
+}
+
+function entrySortKey(entry: Candidate): string {
+  return entry.identity ? `0:${identityKey(entry.identity)}` : `1:${entry.sourceKey}`;
+}
+
+function identityKey(identity: ModelIdentity): string {
+  return JSON.stringify([identity.characterId, identity.skinId, identity.modelId]);
+}
+
+function entryId(identity: ModelIdentity | null, sourceKey: string): string {
+  const source = identity ? identityKey(identity) : sourceKey;
+  return `${identity ? "model" : "invalid"}:${createHash("sha256").update(source).digest("hex").slice(0, 24)}`;
+}
+
+function normalizedRelativePath(root: string, path: string): string {
+  const value = relative(root, path).split(sep).join("/");
+  return value || ".";
+}
+
+function redactPath(value: string, root: string): string {
+  return [root, root.replaceAll("\\", "/")].reduce(
+    (redacted, variant) => redacted.replace(new RegExp(escapeRegExp(variant), "gi"), "<catalog-root>"),
+    value,
+  );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}

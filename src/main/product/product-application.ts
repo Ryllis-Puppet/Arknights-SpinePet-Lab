@@ -1,10 +1,15 @@
 import type { ManagementWindowController } from "./management-window.js";
+import type { InstalledCatalogSnapshot } from "./installed-catalog.js";
 import type { ProductSettingsLoadResult } from "./product-settings.js";
 import type { ProductState, ProductStateStore } from "./product-state.js";
 import type { ProductTrayController } from "./product-tray.js";
 
 export interface ProductApplicationSettings {
   load(signal?: AbortSignal): Promise<ProductSettingsLoadResult>;
+}
+
+export interface ProductApplicationCatalog {
+  scan(signal?: AbortSignal): Promise<InstalledCatalogSnapshot>;
 }
 
 export interface ProductApplicationHost {
@@ -15,6 +20,7 @@ export interface ProductApplicationHost {
 
 export interface ProductApplicationOptions {
   state: ProductStateStore;
+  catalog: ProductApplicationCatalog;
   settings: ProductApplicationSettings;
   managementWindow: ManagementWindowController;
   tray: ProductTrayController;
@@ -48,7 +54,26 @@ export class ProductApplication {
     });
     this.options.tray.start();
     await this.openManagement();
-    this.options.state.update((current) => updateApp(current, { phase: "READY" }));
+    try {
+      const catalog = await this.options.catalog.scan();
+      this.options.state.update((current) => updateCatalog(current, {
+        status: "READY",
+        entries: catalog.entries,
+        scanErrors: catalog.scanErrors,
+      }));
+    } catch (error) {
+      this.options.host.reportError(error);
+      this.options.state.update((current) => updateCatalog(updateApp(current, {
+        phase: "DEGRADED",
+      }), {
+        status: "ERROR",
+        entries: [],
+        scanErrors: ["无法扫描已安装角色"],
+      }));
+    }
+    this.options.state.update((current) => current.app.phase === "DEGRADED"
+      ? cloneProductState(current)
+      : updateApp(current, { phase: "READY" }));
   }
 
   async openManagement(): Promise<void> {
@@ -83,6 +108,35 @@ export class ProductApplication {
     this.dispose();
     this.options.host.quit();
   }
+}
+
+function updateCatalog(
+  current: Readonly<ProductState>,
+  catalog: ProductState["catalog"],
+): ProductState {
+  return {
+    ...current,
+    app: { ...current.app },
+    session: { ...current.session },
+    catalog,
+  };
+}
+
+function cloneProductState(current: Readonly<ProductState>): ProductState {
+  return {
+    ...current,
+    app: { ...current.app },
+    session: { ...current.session },
+    catalog: {
+      status: current.catalog.status,
+      entries: current.catalog.entries.map((entry) => ({
+        ...entry,
+        identity: entry.identity ? { ...entry.identity } : null,
+        errors: [...entry.errors],
+      })),
+      scanErrors: [...current.catalog.scanErrors],
+    },
+  };
 }
 
 function updateApp(

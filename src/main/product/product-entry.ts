@@ -9,6 +9,7 @@ import {
 } from "electron";
 import { join } from "node:path";
 import { schedulerModeFromEnvironment } from "../scheduler-mode.js";
+import { InstalledCatalog } from "./installed-catalog.js";
 import { ManagementWindowController, type ManagementWindowHandle } from "./management-window.js";
 import { ProductApplication } from "./product-application.js";
 import { installProductIpc } from "./product-ipc.js";
@@ -23,12 +24,19 @@ import {
 
 export interface ProductModeOptions {
   projectRoot: string;
+  characterPackagesRoot?: string;
 }
 
 export async function startProductMode(options: ProductModeOptions): Promise<ProductApplication> {
-  const paths = productPathsFromUserData(app.getPath("userData"));
+  const paths = productPathsFromUserData(
+    app.getPath("userData"),
+    options.characterPackagesRoot
+      ? { characterPackagesRoot: options.characterPackagesRoot }
+      : {},
+  );
   const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
   const settings = new ProductSettingsStore(paths);
+  const catalog = new InstalledCatalog({ characterPackagesRoot: paths.characterPackagesRoot });
   const managementWindow = new ManagementWindowController({
     createWindow: () => createManagementWindow(options.projectRoot),
     onOpenChanged: (open) => {
@@ -44,6 +52,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   );
   productApplication = new ProductApplication({
     state,
+    catalog,
     settings,
     managementWindow,
     tray,
@@ -72,7 +81,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   const activeApplication = productApplication;
   app.once("will-quit", () => activeApplication.dispose());
   await activeApplication.start();
-  console.log(`[product] ready; settings=${paths.settingsFile}; scheduler=${state.snapshot().scheduler}`);
+  console.log(`[product] ready; settings=${paths.settingsFile}; packages=${paths.characterPackagesRoot}; scheduler=${state.snapshot().scheduler}`);
   return activeApplication;
 }
 

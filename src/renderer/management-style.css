@@ -12,7 +12,7 @@ body { margin: 0; min-width: 680px; min-height: 480px; }
 .shell {
   min-height: 100vh;
   display: grid;
-  grid-template-rows: auto 1fr auto auto;
+  grid-template-rows: auto auto 1fr auto auto;
   gap: 24px;
   padding: 42px 48px 32px;
   background:
@@ -59,6 +59,34 @@ h1 { margin: 0; font-size: 36px; letter-spacing: -0.03em; }
 
 h2 { margin: 0 0 8px; font-size: 22px; }
 .empty-state p { margin: 0; max-width: 580px; color: #66717b; line-height: 1.7; }
+
+.catalog {
+  min-width: 0;
+  padding: 22px 24px;
+  border: 1px solid #d8dee4;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 16px;
+}
+
+.section-heading h2 { margin-bottom: 0; }
+.section-heading > p { margin: 0; color: #66717b; font-size: 13px; text-align: right; }
+.section-kicker { margin: 0 0 4px; color: #b52f32; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
+.catalog-empty { margin: 0; padding: 22px 0; color: #66717b; }
+.table-scroll { overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 11px 12px; border-top: 1px solid #e1e5e9; text-align: left; vertical-align: top; }
+th { color: #66717b; font-size: 12px; font-weight: 600; white-space: nowrap; }
+td[data-kind="valid"] { color: #27734a; font-weight: 700; }
+td[data-kind="invalid"] { color: #b52f32; font-weight: 700; }
+.failure-reason { min-width: 220px; color: #626d77; line-height: 1.5; }
 
 .diagnostics dl {
   display: grid;

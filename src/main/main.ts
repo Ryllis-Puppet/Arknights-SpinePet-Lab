@@ -2709,7 +2709,12 @@ async function main(): Promise<void> {
     stage3Fault,
   } = startupOptions;
   if (command === "product") {
-    await startProductMode({ projectRoot });
+    await startProductMode({
+      projectRoot,
+      ...(process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT
+        ? { characterPackagesRoot: process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT }
+        : {}),
+    });
     return;
   }
   if (["resolve", "fetch", "validate", "run", "desktop", "debug", "verify-player", "verify-desktop", "verify-switch"].includes(command)) {

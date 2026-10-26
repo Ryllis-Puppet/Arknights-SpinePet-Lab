@@ -35,4 +35,22 @@ describe("management snapshot connection", () => {
     }, vi.fn())).rejects.toThrow("offline");
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
+
+  it("keeps a newer catalog event that arrives while the initial snapshot is in flight", async () => {
+    type Snapshot = { revision: number; catalog: { names: string[] } };
+    let emit: ((snapshot: Snapshot) => void) | undefined;
+    const received: Snapshot[] = [];
+    await connectRevisionedSnapshots<Snapshot>({
+      onSnapshot: (listener) => {
+        emit = listener;
+        return () => undefined;
+      },
+      getSnapshot: async () => {
+        emit?.({ revision: 7, catalog: { names: ["new"] } });
+        return { revision: 6, catalog: { names: [] } };
+      },
+    }, (snapshot) => received.push(snapshot));
+
+    expect(received.at(-1)).toEqual({ revision: 7, catalog: { names: ["new"] } });
+  });
 });

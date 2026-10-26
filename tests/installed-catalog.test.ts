@@ -1,0 +1,249 @@
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  InstalledCatalog,
+  type InstalledPackageInspection,
+} from "../src/main/product/installed-catalog.js";
+import type { CharacterManifest } from "../src/main/types.js";
+
+const temporaryRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, {
+    recursive: true,
+    force: true,
+  })));
+});
+
+describe("InstalledCatalog", () => {
+  it("returns an empty serializable catalog for a missing controlled root", async () => {
+    const parent = await temporaryRoot();
+    const root = join(parent, "not-created");
+
+    const snapshot = await new InstalledCatalog({ characterPackagesRoot: root }).scan();
+
+    expect(snapshot).toEqual({ entries: [], scanErrors: [] });
+    expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot);
+  });
+
+  it("recognizes one valid model through the production validators", async () => {
+    const root = await temporaryRoot();
+    const target = join(root, "银灰", "默认", "基建");
+    await cp(
+      join(process.cwd(), "assets", "characters", "银灰", "默认", "基建"),
+      target,
+      { recursive: true },
+    );
+
+    const snapshot = await new InstalledCatalog({ characterPackagesRoot: root }).scan();
+
+    expect(snapshot.scanErrors).toEqual([]);
+    expect(snapshot.entries).toEqual([
+      expect.objectContaining({
+        identity: {
+          characterId: expect.any(String),
+          skinId: "默认",
+          modelId: "默认/基建",
+        },
+        characterName: "银灰",
+        skinName: "默认",
+        modelType: "基建",
+        validity: "VALID",
+        launchable: true,
+        errors: [],
+      }),
+    ]);
+    expect(JSON.stringify(snapshot)).not.toContain(root);
+  });
+
+  it("sorts multiple characters, skins, and models by stable identity", async () => {
+    const root = await temporaryRoot();
+    const manifests = [
+      manifest("char_b", "B", "skin_2", "二号皮肤", "背面"),
+      manifest("char_a", "A", "skin_1", "一号皮肤", "正面"),
+      manifest("char_a", "A", "skin_1", "一号皮肤", "基建"),
+    ];
+    for (const value of manifests) await writeManifest(root, value);
+    const inspectPackage = fakeInspector();
+
+    const snapshot = await new InstalledCatalog({
+      characterPackagesRoot: root,
+      inspectPackage,
+    }).scan();
+
+    expect(snapshot.entries.map((entry) => entry.identity?.modelId)).toEqual([
+      "skin_1/基建",
+      "skin_1/正面",
+      "skin_2/背面",
+    ]);
+    expect(snapshot.entries.every((entry) => entry.launchable)).toBe(true);
+  });
+
+  it("keeps corrupt manifests visible with path-derived labels", async () => {
+    const root = await temporaryRoot();
+    const manifestPath = join(root, "损坏角色", "损坏皮肤", "基建", "manifest.json");
+    await mkdir(dirname(manifestPath), { recursive: true });
+    await writeFile(manifestPath, "{ broken", "utf8");
+
+    const snapshot = await new InstalledCatalog({ characterPackagesRoot: root }).scan();
+
+    expect(snapshot.entries).toEqual([
+      expect.objectContaining({
+        identity: null,
+        characterName: "损坏角色",
+        skinName: "损坏皮肤",
+        modelType: "基建",
+        validity: "INVALID",
+        launchable: false,
+        errors: [expect.stringMatching(/manifest.*JSON|JSON.*manifest/i)],
+      }),
+    ]);
+    expect(JSON.stringify(snapshot)).not.toContain(root);
+  });
+
+  it("reports missing resources and SHA-256 mismatches without making them launchable", async () => {
+    const root = await temporaryRoot();
+    const missing = manifest("char_missing", "缺文件", "默认", "默认", "基建");
+    const mismatch = manifest("char_hash", "哈希错误", "默认", "默认", "基建");
+    const missingPath = await writeManifest(root, missing);
+    const mismatchPath = await writeManifest(root, mismatch);
+    await writeFile(join(dirname(mismatchPath), mismatch.skeleton), "wrong", "utf8");
+    await writeFile(join(dirname(mismatchPath), mismatch.atlas), `${mismatch.textures[0]}\n`, "utf8");
+    await writeFile(join(dirname(mismatchPath), mismatch.textures[0]!), "wrong", "utf8");
+
+    const snapshot = await new InstalledCatalog({ characterPackagesRoot: root }).scan();
+    const byCharacter = new Map(snapshot.entries.map((entry) => [entry.characterName, entry]));
+
+    expect(byCharacter.get("缺文件")).toMatchObject({ validity: "INVALID", launchable: false });
+    expect(byCharacter.get("缺文件")?.errors.join("\n")).toMatch(/无法读取/);
+    expect(byCharacter.get("哈希错误")).toMatchObject({ validity: "INVALID", launchable: false });
+    expect(byCharacter.get("哈希错误")?.errors.join("\n")).toMatch(/SHA-256 不符/);
+    expect(JSON.stringify(snapshot)).not.toContain(root);
+  });
+
+  it("deduplicates the same identity into one safe conflict entry", async () => {
+    const root = await temporaryRoot();
+    const duplicate = manifest("char_dup", "重复角色", "skin", "皮肤", "基建");
+    await writeManifest(root, duplicate, "copy-a");
+    await writeManifest(root, duplicate, "copy-b");
+
+    const snapshot = await new InstalledCatalog({
+      characterPackagesRoot: root,
+      inspectPackage: fakeInspector(),
+    }).scan();
+
+    expect(snapshot.entries).toHaveLength(1);
+    expect(snapshot.entries[0]).toMatchObject({
+      identity: { characterId: "char_dup", skinId: "skin", modelId: "skin/基建" },
+      validity: "INVALID",
+      launchable: false,
+    });
+    expect(snapshot.entries[0]?.errors.join("\n")).toMatch(/重复|identity/i);
+  });
+
+  it("isolates one package inspection failure from other installed models", async () => {
+    const root = await temporaryRoot();
+    const good = manifest("char_good", "正常角色", "默认", "默认", "基建");
+    const bad = manifest("char_bad", "异常角色", "默认", "默认", "基建");
+    await writeManifest(root, good);
+    await writeManifest(root, bad);
+    const inspectPackage = vi.fn(async (manifestPath: string): Promise<InstalledPackageInspection> => {
+      const value = JSON.parse(await readFile(manifestPath, "utf8")) as CharacterManifest;
+      if (value.internalId === "char_bad") throw new Error(`boom at ${manifestPath}`);
+      return { manifest: value, errors: [] };
+    });
+
+    const snapshot = await new InstalledCatalog({
+      characterPackagesRoot: root,
+      inspectPackage,
+    }).scan();
+
+    expect(snapshot.entries).toHaveLength(2);
+    expect(snapshot.entries.find((entry) => entry.characterName === "正常角色"))
+      .toMatchObject({ validity: "VALID", launchable: true });
+    expect(snapshot.entries.find((entry) => entry.characterName === "异常角色"))
+      .toMatchObject({ validity: "INVALID", launchable: false });
+    expect(snapshot.entries.find((entry) => entry.characterName === "异常角色")?.errors.join("\n"))
+      .toContain("boom");
+    expect(JSON.stringify(snapshot)).not.toContain(root);
+  });
+});
+
+async function temporaryRoot(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "spinepet-catalog-"));
+  temporaryRoots.push(root);
+  return root;
+}
+
+function manifest(
+  characterId: string,
+  characterName: string,
+  skinId: string,
+  skinName: string,
+  modelType: string,
+): CharacterManifest {
+  const skeleton = `${characterId}.skel`;
+  const atlas = `${characterId}.atlas`;
+  const texture = `${characterId}.png`;
+  return {
+    schemaVersion: 2,
+    characterName,
+    internalId: characterId,
+    source: "PRTS Wiki",
+    sourcePage: "https://prts.wiki/w/test",
+    spineMetaUrl: "https://example.invalid/meta.json",
+    skin: skinName,
+    skinId,
+    modelId: `${skinId}/${modelType}`,
+    modelType,
+    assetPath: "fixture/model",
+    localPackagePath: "fixture/model",
+    resourcePrefix: "https://example.invalid/",
+    skeleton,
+    atlas,
+    textures: [texture],
+    files: [skeleton, atlas, texture].map((file) => ({
+      file,
+      sourceUrl: `https://example.invalid/${file}`,
+      bytes: 1,
+      sha256: "0".repeat(64),
+    })),
+    spineVersion: "3.8.99",
+    animations: [{ name: "Relax", duration: 1 }],
+    capabilities: {
+      relax: { status: "available", animation: "Relax" },
+      move: { status: "unavailable", animation: null },
+      interact: { status: "unavailable", animation: null },
+      sit: { status: "unavailable", animation: null },
+      sleep: { status: "unavailable", animation: null },
+      special: { status: "unavailable", animation: null },
+    },
+    validation: { status: "valid", checkedAt: "2026-10-26T00:00:00.000Z", errors: [] },
+  };
+}
+
+async function writeManifest(
+  root: string,
+  value: CharacterManifest,
+  copyName?: string,
+): Promise<string> {
+  const manifestPath = join(
+    root,
+    copyName ?? value.characterName,
+    value.skin,
+    value.modelType,
+    "manifest.json",
+  );
+  await mkdir(dirname(manifestPath), { recursive: true });
+  await writeFile(manifestPath, JSON.stringify(value), "utf8");
+  return manifestPath;
+}
+
+function fakeInspector(): (manifestPath: string) => Promise<InstalledPackageInspection> {
+  return async (manifestPath) => ({
+    manifest: JSON.parse(await readFile(manifestPath, "utf8")) as CharacterManifest,
+    errors: [],
+  });
+}

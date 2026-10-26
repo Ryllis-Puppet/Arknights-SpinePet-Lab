@@ -57,6 +57,7 @@ describe("ProductApplication", () => {
     const disposeIpc = vi.fn();
     application = new ProductApplication({
       state,
+      catalog: { scan: async () => ({ entries: [], scanErrors: [] }) },
       settings: {
         load: async () => ({ status: "missing", settings: { version: 1 } }),
       },
@@ -77,6 +78,7 @@ describe("ProductApplication", () => {
     expect(state.snapshot()).toMatchObject({
       app: { phase: "READY", managementWindowOpen: true, settingsStatus: "MISSING" },
       session: { phase: "NONE" },
+      catalog: { status: "READY", entries: [], scanErrors: [] },
     });
 
     managementWindow.close();
@@ -128,6 +130,7 @@ describe("ProductApplication", () => {
     }), vi.fn(), vi.fn());
     const application = new ProductApplication({
       state,
+      catalog: { scan: async () => ({ entries: [], scanErrors: [] }) },
       settings: {
         load: async () => ({ status: "corrupt", settings: { version: 1 }, error }),
       },
@@ -144,6 +147,64 @@ describe("ProductApplication", () => {
     await application.start();
     expect(reportError).toHaveBeenCalledWith(error);
     expect(state.snapshot().app).toMatchObject({ phase: "READY", settingsStatus: "CORRUPT" });
+    application.dispose();
+  });
+
+  it("publishes a complete catalog and preserves it across management window recreation", async () => {
+    const state = new ProductStateStore("legacy");
+    const closed: Array<() => void> = [];
+    let destroyed = false;
+    const createWindow = vi.fn((): ManagementWindowHandle => ({
+      sender: { isDestroyed: () => destroyed, send: vi.fn() },
+      load: async () => undefined,
+      once: (_event, listener) => { closed.push(listener); },
+      isDestroyed: () => destroyed,
+      show: vi.fn(),
+      focus: vi.fn(),
+      close: () => { destroyed = true; closed.at(-1)?.(); },
+      destroy: () => { destroyed = true; closed.at(-1)?.(); },
+    }));
+    const window = new ManagementWindowController({
+      createWindow,
+      onOpenChanged: (open) => state.update((current) => updateWindowOpen(current, open)),
+    });
+    const application = new ProductApplication({
+      state,
+      catalog: {
+        scan: async () => ({
+          scanErrors: [],
+          entries: [{
+            id: "model:one",
+            identity: { characterId: "char_one", skinId: "默认", modelId: "默认/基建" },
+            characterName: "角色一",
+            skinName: "默认",
+            modelType: "基建",
+            validity: "VALID",
+            launchable: true,
+            errors: [],
+          }],
+        }),
+      },
+      settings: { load: async () => ({ status: "missing", settings: { version: 1 } }) },
+      managementWindow: window,
+      tray: new ProductTrayController(() => ({
+        setToolTip: vi.fn(), setMenu: vi.fn(), onClick: vi.fn(), destroy: vi.fn(),
+      }), vi.fn(), vi.fn()),
+      host: { onSecondInstance: () => vi.fn(), quit: vi.fn(), reportError: vi.fn() },
+      installIpc: () => vi.fn(),
+    });
+
+    await application.start();
+    const catalogRevision = state.snapshot().revision;
+    expect(state.snapshot().catalog.entries[0]?.characterName).toBe("角色一");
+
+    window.close();
+    destroyed = false;
+    await application.openManagement();
+
+    expect(createWindow).toHaveBeenCalledTimes(2);
+    expect(state.snapshot().revision).toBeGreaterThan(catalogRevision);
+    expect(state.snapshot().catalog.entries[0]?.characterName).toBe("角色一");
     application.dispose();
   });
 });
