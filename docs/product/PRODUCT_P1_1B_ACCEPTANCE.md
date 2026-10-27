@@ -260,3 +260,30 @@ Owner 发现产品模式桌宠右键菜单中的“角色”和“皮肤”没�
 - 当前透明原生菜单的二级菜单点击在自动化环境中不能稳定命中；成功 Coordinator 路由由确定性测试覆盖，建议 owner 人工再执行一次空闲态皮肤切换。
 
 该 hotfix 不进入 P1.1C，不修改 Scheduler、Spine Renderer、PRTS 管线、资源 generation store 或 Windows installer。
+
+## 14. Owner 最终人工验收与冻结结论
+
+日期：2026-10-27。
+
+本节记录第 8 节和第 13 节之后取得的 owner 人工验收证据。此前自动化环境所记录的 `BLOCKED` / `INCONCLUSIVE` 状态保留为当时的历史事实，不予删除或改写；下表补充其后续人工结论。
+
+| 验收项 | 后续 owner 人工结果 | 最终结论 |
+| --- | --- | --- |
+| 真实透明桌宠显示 | 角色像素、透明窗口与桌面合成显示正常 | PASS |
+| 动画与交互 | 动画播放、点击和拖动交互正常 | PASS |
+| 空闲态原生右键皮肤/模型切换 | 可列出并切换当前角色的有效本地皮肤/模型，实际 Session 与管理中心状态一致 | PASS |
+| “角色 -> 更换角色…” | 能够重新打开管理中心并进行已安装角色选择 | PASS |
+| 关闭管理中心 | 桌宠继续运行，唯一 DesktopSession 未重建或销毁 | PASS |
+| Tray 重新打开管理中心 | 真实 Windows Tray 点击能够重新创建并显示管理中心，active 状态准确 | PASS |
+| Tray Exit | 真实 Windows Tray Exit 完成统一退出，桌宠、管理中心和应用进程正常释放 | PASS |
+
+P1.1B 最终冻结范围包含：
+
+- B1：`540ab3f498110e26af4a62844812d80601918727`。
+- B2：`fc380e299849040dd57023be70d28e9dae7debdc`。
+- B3：`9ac35b872c248baa4722dffe347a501a46ecd70a`。
+- 初版验收报告：`743f9cf7e686c5a30a17aa224f49b71de0eecb91`。
+- 产品右键菜单 hotfix：`484cc7ceb9fc9383322c1602fec0b0e7cf2b80fd`。
+- 本节对应的最终冻结验收文档提交。
+
+Owner 已确认 P1.1B 最终人工验收全部通过。冻结后停止，不开始 P1.1C，不实施 PRTS 产品搜索/下载、generation store、Windows 打包、Scheduler、Spine Renderer 或动画参数变更。
