@@ -234,3 +234,29 @@ B1 定向测试覆盖 handler 安装顺序、失败释放窗口/lease、重复 S
 - working tree：clean。
 
 本报告将作为独立文档提交。P1.1B 完成后停止，等待 owner 人工执行第 8 节 Tray 与透明桌宠观感复验；不自动进入 P1.1C、角色自动恢复、在线资源或新的技术债治理。
+
+## 13. Owner 验收后 hotfix：产品右键菜单
+
+日期：2026-10-27。
+
+Owner 发现产品模式桌宠右键菜单中的“角色”和“皮肤”没有实际作用。根因是生产装配仍将这些菜单连接到旧 CLI/PRTS catalog：产品模式的角色回调显式提前返回，皮肤菜单读取的旧 catalog 在本地产品模式中不会填充。原测试只覆盖菜单模板和 Coordinator，未覆盖二者在产品入口中的接线。
+
+修复内容：
+
+- 新增 Main-side `ProductDesktopMenuController`，以 `ProductStateStore` catalog snapshot 生成当前角色的有效本地皮肤/模型选项。
+- “角色 -> 更换角色…”打开现有管理中心，由用户选择其他已安装角色。
+- “皮肤”直接列出当前角色的有效本地模型；同一皮肤存在多个模型类型时以“皮肤 · 模型类型”区分。
+- 皮肤选择只提交稳定 `ModelIdentity` 给现有 `DesktopSessionCoordinator.activate()`，继续执行启动前 revalidation、busy refusal、生产切换与 rollback。
+- invalid、duplicate-conflict、其他角色模型不进入当前皮肤菜单。
+- 切换被 Drag/Interact/Special、prepare 或 activation 拒绝时自动打开管理中心，显示 Main snapshot 中的实际状态和错误。
+- 旧 CLI 的 PRTS 角色提示与皮肤菜单行为不变；没有增加在线产品搜索或下载。
+
+新增确定性测试 `tests/product-desktop-menu.test.ts`，覆盖角色入口、有效本地皮肤/模型过滤与 identity 路由、失败后打开管理中心。修复后的完整 `npm run verify`：49 个测试文件、384 项测试通过；TypeScript、build 与全部 Electron acceptance 通过。
+
+真实 Windows 产品入口确认：
+
+- 启动“凯尔希 / 时遗 / 基建”后，右键“皮肤”显示“时遗”和“默认”，当前项正确勾选，不再显示永久加载占位项。
+- Special 动画期间选择另一皮肤，被既有 `special-active` 规则拒绝，旧桌宠保持运行且管理中心状态仍为 `ACTIVE`。
+- 当前透明原生菜单的二级菜单点击在自动化环境中不能稳定命中；成功 Coordinator 路由由确定性测试覆盖，建议 owner 人工再执行一次空闲态皮肤切换。
+
+该 hotfix 不进入 P1.1C，不修改 Scheduler、Spine Renderer、PRTS 管线、资源 generation store 或 Windows installer。

@@ -114,6 +114,7 @@ import {
 import { DesktopWindowTransactionGuard } from "./desktop-window-transaction.js";
 import { startProductMode } from "./product/product-entry.js";
 import { claimProductSingleInstance } from "./product/product-single-instance.js";
+import type { ProductDesktopMenuController } from "./product/product-desktop-menu.js";
 import type { PreparedDesktopModel } from "./prepared-desktop-model.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -1320,6 +1321,7 @@ interface ProductDesktopBootstrap {
     disposeHost(): void;
     setExitRequest(request: () => void): void;
     setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
+    setDesktopMenu(controller: ProductDesktopMenuController): void;
   }): Promise<void>;
 }
 
@@ -1445,6 +1447,7 @@ async function openSwitchableDesktopPreview(
   let trayController: DesktopTrayController | undefined;
   let productExitRequest: (() => void) | undefined;
   let productRecoveryRequest: (() => Promise<{ accepted: boolean; reason?: string }>) | undefined;
+  let productDesktopMenu: ProductDesktopMenuController | undefined;
   const exitController = new DesktopExitController({
     stopSessionRebuild: () => {
       transaction?.stop();
@@ -1781,6 +1784,14 @@ async function openSwitchableDesktopPreview(
             return snapshot.state !== "SPECIAL" && snapshot.state !== "INTERACT";
           },
           getSkins: () => {
+            if (productBootstrap) {
+              return productDesktopMenu?.skinOptions(prepared.request).map((option) => ({
+                id: option.id,
+                label: option.label,
+                checked: option.checked,
+                onSelect: () => { void option.select(); },
+              })) ?? [];
+            }
             const resolved = catalogs.get(prepared.request.characterId);
             if (!resolved) return [];
             return resolved.skins.map((candidate) => ({
@@ -1791,7 +1802,10 @@ async function openSwitchableDesktopPreview(
             }));
           },
           onChangeCharacter: () => {
-            if (productBootstrap) return;
+            if (productBootstrap) {
+              productDesktopMenu?.openCharacterSelection();
+              return;
+            }
             if (exitController.exiting) return;
             void promptForCharacterName(win).then((characterName) => {
               if (characterName && !exitController.exiting) return resolveAndSwitch(characterName);
@@ -1882,6 +1896,7 @@ async function openSwitchableDesktopPreview(
       disposeHost: () => fullscreenOwner.stop(),
       setExitRequest: (request) => { productExitRequest = request; },
       setRecoveryRequest: (request) => { productRecoveryRequest = request; },
+      setDesktopMenu: (controller) => { productDesktopMenu = controller; },
     });
     return;
   }
@@ -2733,13 +2748,20 @@ async function main(): Promise<void> {
       process.env.SPINEPET_PRODUCT_ACCEPTANCE_FAIL_CREATE_AT,
     );
     await openSwitchableDesktopPreview("", undefined, undefined, undefined, {
-      start: async ({ factory, disposeHost, setExitRequest, setRecoveryRequest }) => {
+      start: async ({
+        factory,
+        disposeHost,
+        setExitRequest,
+        setRecoveryRequest,
+        setDesktopMenu,
+      }) => {
         await startProductMode({
           projectRoot,
           desktopFactory: factory,
           disposeDesktopHost: disposeHost,
           setExitRequest,
           setRecoveryRequest,
+          setDesktopMenu,
           ...(acceptanceActivationFaultAtCreate !== undefined
             ? { acceptanceActivationFaultAtCreate }
             : {}),

@@ -20,6 +20,7 @@ import {
   DesktopSessionCoordinator,
   type DesktopSessionCoordinatorFactory,
 } from "./desktop-session-coordinator.js";
+import { ProductDesktopMenuController } from "./product-desktop-menu.js";
 import {
   ProductTrayController,
   type ProductTrayHandle,
@@ -33,6 +34,7 @@ export interface ProductModeOptions {
   disposeDesktopHost(): void;
   setExitRequest(request: () => void): void;
   setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
+  setDesktopMenu(controller: ProductDesktopMenuController): void;
   acceptanceActivationFaultAtCreate?: number;
 }
 
@@ -111,6 +113,12 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     },
   });
   const activeApplication = productApplication;
+  options.setDesktopMenu(new ProductDesktopMenuController({
+    state,
+    openManagement: () => activeApplication.openManagement(),
+    activate: (identity) => session.activate(identity),
+    reportError: (error) => console.error("[product] desktop menu failed", error),
+  }));
   options.setExitRequest(() => { void activeApplication.requestExit(); });
   options.setRecoveryRequest(() => session.rebuildCurrent());
   app.once("will-quit", () => activeApplication.dispose());
