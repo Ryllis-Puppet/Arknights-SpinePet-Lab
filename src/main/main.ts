@@ -1318,7 +1318,8 @@ type ActiveDesktopRuntime = ProductionDesktopSessionRuntime<PreparedDesktopModel
 interface ProductDesktopBootstrap {
   start(services: {
     factory: ProductionDesktopSessionFactory<PreparedDesktopModel, BrowserWindow>;
-    disposeHost(): void;
+    requestDesktopExit(): Promise<void>;
+    setSessionExitStop(stop: () => void): void;
     setExitRequest(request: () => void): void;
     setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
     setDesktopMenu(controller: ProductDesktopMenuController): void;
@@ -1446,11 +1447,13 @@ async function openSwitchableDesktopPreview(
   let pendingExitSession: DesktopExitSession | undefined;
   let trayController: DesktopTrayController | undefined;
   let productExitRequest: (() => void) | undefined;
+  let productSessionExitStop: (() => void) | undefined;
   let productRecoveryRequest: (() => Promise<{ accepted: boolean; reason?: string }>) | undefined;
   let productDesktopMenu: ProductDesktopMenuController | undefined;
   const exitController = new DesktopExitController({
     stopSessionRebuild: () => {
       transaction?.stop();
+      productSessionExitStop?.();
       fullscreenOwner.stop();
     },
     stopListeners: () => { desktopExitInProgress = true; },
@@ -1893,7 +1896,8 @@ async function openSwitchableDesktopPreview(
   if (productBootstrap) {
     await productBootstrap.start({
       factory: sessionFactory,
-      disposeHost: () => fullscreenOwner.stop(),
+      requestDesktopExit: () => exitController.requestExit(),
+      setSessionExitStop: (stop) => { productSessionExitStop = stop; },
       setExitRequest: (request) => { productExitRequest = request; },
       setRecoveryRequest: (request) => { productRecoveryRequest = request; },
       setDesktopMenu: (controller) => { productDesktopMenu = controller; },
@@ -2750,7 +2754,8 @@ async function main(): Promise<void> {
     await openSwitchableDesktopPreview("", undefined, undefined, undefined, {
       start: async ({
         factory,
-        disposeHost,
+        requestDesktopExit,
+        setSessionExitStop,
         setExitRequest,
         setRecoveryRequest,
         setDesktopMenu,
@@ -2758,7 +2763,8 @@ async function main(): Promise<void> {
         await startProductMode({
           projectRoot,
           desktopFactory: factory,
-          disposeDesktopHost: disposeHost,
+          requestDesktopExit,
+          setSessionExitStop,
           setExitRequest,
           setRecoveryRequest,
           setDesktopMenu,

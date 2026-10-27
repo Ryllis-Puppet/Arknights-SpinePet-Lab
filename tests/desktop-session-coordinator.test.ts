@@ -137,6 +137,64 @@ describe("DesktopSessionCoordinator initial activation", () => {
     expect(factory.create).toHaveBeenCalledTimes(1);
   });
 
+  it("does not let a manual activation race automatic recovery", async () => {
+    const state = new ProductStateStore("legacy");
+    const prepared = preparedModel(identityA, "角色 A", "皮肤 A");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const factory: DesktopSessionCoordinatorFactory = {
+      create: vi.fn(async () => fakeRuntime(prepared)),
+    };
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: {
+        prepareInstalled: async () => {
+          await pending;
+          return prepared;
+        },
+      },
+      factory,
+    });
+
+    const recovery = coordinator.activate(identityA);
+    await expect(coordinator.activate(identityB)).resolves.toEqual({
+      accepted: false, reason: "busy",
+    });
+    release();
+
+    await expect(recovery).resolves.toEqual({ accepted: true, outcome: "activated" });
+    expect(factory.create).toHaveBeenCalledOnce();
+  });
+
+  it("allows a different valid model after startup recovery fails", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: {
+        prepareInstalled: async (identity) => {
+          if (identity.characterId === identityA.characterId) {
+            throw new Error("上次模型资源缺失");
+          }
+          return preparedB;
+        },
+      },
+      factory: { create: async () => fakeRuntime(preparedB) },
+    });
+
+    await expect(coordinator.activate(identityA)).resolves.toEqual({
+      accepted: false, reason: "activation-failed",
+    });
+    await expect(coordinator.activate(identityB)).resolves.toEqual({
+      accepted: true, outcome: "activated",
+    });
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { identity: identityB },
+      error: null,
+    });
+  });
+
   it("disposes a late activation and never publishes ACTIVE after exit starts", async () => {
     const state = new ProductStateStore("legacy");
     const prepared = preparedModel(identityA, "角色 A", "皮肤 A");

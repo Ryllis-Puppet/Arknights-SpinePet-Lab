@@ -31,7 +31,8 @@ export interface ProductModeOptions {
   projectRoot: string;
   characterPackagesRoot?: string;
   desktopFactory: DesktopSessionCoordinatorFactory;
-  disposeDesktopHost(): void;
+  requestDesktopExit(): Promise<void>;
+  setSessionExitStop(stop: () => void): void;
   setExitRequest(request: () => void): void;
   setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
   setDesktopMenu(controller: ProductDesktopMenuController): void;
@@ -91,7 +92,6 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
         app.on("second-instance", listener);
         return () => app.removeListener("second-instance", listener);
       },
-      quit: () => app.quit(),
       reportError: (error) => console.error("[product]", error),
     },
     installIpc: () => installProductIpc({
@@ -108,10 +108,8 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       requestExit: () => productApplication?.requestExit(),
       activate: (identity) => session.activate(identity),
     }),
-    disposeSession: () => {
-      session.dispose();
-      options.disposeDesktopHost();
-    },
+    restoreLastActiveModel: (identity) => session.activate(identity),
+    exitDesktop: () => options.requestDesktopExit(),
   });
   const activeApplication = productApplication;
   options.setDesktopMenu(new ProductDesktopMenuController({
@@ -121,6 +119,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     reportError: (error) => console.error("[product] desktop menu failed", error),
   }));
   options.setExitRequest(() => { void activeApplication.requestExit(); });
+  options.setSessionExitStop(() => session.beginExit());
   options.setRecoveryRequest(() => session.rebuildCurrent());
   app.once("will-quit", () => activeApplication.dispose());
   await activeApplication.start();

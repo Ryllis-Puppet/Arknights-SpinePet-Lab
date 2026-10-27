@@ -104,6 +104,14 @@ export class DesktopSessionCoordinator {
   }
 
   dispose(): void {
+    const current = this.current;
+    this.beginExit();
+    current?.dispose();
+    this.#transaction = undefined;
+    this.#current = undefined;
+  }
+
+  beginExit(): void {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#commandRevision += 1;
@@ -113,9 +121,6 @@ export class DesktopSessionCoordinator {
     ));
     this.#activation = undefined;
     this.#transaction?.stop();
-    this.current?.dispose();
-    this.#transaction = undefined;
-    this.#current = undefined;
   }
 
   rebuildCurrent(): Promise<SessionCommandResult> {

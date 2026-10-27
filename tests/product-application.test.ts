@@ -19,6 +19,158 @@ function updateWindowOpen(current: Readonly<ProductState>, open: boolean): Produ
 }
 
 describe("ProductApplication", () => {
+  it("restores the last active model after catalog initialization without opening management", async () => {
+    const state = new ProductStateStore("legacy");
+    const identity = { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/基建" };
+    const createWindow = vi.fn((): ManagementWindowHandle => ({
+      sender: { isDestroyed: () => false, send: vi.fn() },
+      load: vi.fn(async () => undefined),
+      once: vi.fn(),
+      isDestroyed: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      close: vi.fn(),
+      destroy: vi.fn(),
+    }));
+    const restoreLastActiveModel = vi.fn(async () => ({
+      accepted: true as const,
+      outcome: "activated" as const,
+    }));
+    let secondInstance: (() => void) | undefined;
+    const application = new ProductApplication({
+      state,
+      catalog: { scan: async () => ({ entries: [], scanErrors: [] }) },
+      settings: {
+        load: async () => ({ status: "valid", settings: { version: 1, lastActiveModel: identity } }),
+      },
+      managementWindow: new ManagementWindowController({
+        createWindow,
+        onOpenChanged: vi.fn(),
+      }),
+      tray: new ProductTrayController(() => ({
+        setToolTip: vi.fn(), setMenu: vi.fn(), onClick: vi.fn(), destroy: vi.fn(),
+      }), vi.fn(), vi.fn()),
+      host: {
+        onSecondInstance: (listener) => {
+          secondInstance = listener;
+          return () => { secondInstance = undefined; };
+        },
+        reportError: vi.fn(),
+      },
+      installIpc: () => vi.fn(),
+      restoreLastActiveModel,
+      exitDesktop: async () => undefined,
+    });
+
+    await application.start();
+
+    expect(restoreLastActiveModel).toHaveBeenCalledOnce();
+    expect(restoreLastActiveModel).toHaveBeenCalledWith(identity);
+    expect(createWindow).not.toHaveBeenCalled();
+    expect(state.snapshot().app).toMatchObject({ phase: "READY", managementWindowOpen: false });
+    secondInstance?.();
+    await vi.waitFor(() => expect(createWindow).toHaveBeenCalledOnce());
+    expect(restoreLastActiveModel).toHaveBeenCalledOnce();
+    application.dispose();
+  });
+
+  it("opens management with the available catalog when automatic restore fails", async () => {
+    const state = new ProductStateStore("legacy");
+    const identity = { characterId: "char_missing", skinId: "skin_missing", modelId: "missing/基建" };
+    const handle: ManagementWindowHandle = {
+      sender: { isDestroyed: () => false, send: vi.fn() },
+      load: vi.fn(async () => undefined),
+      once: vi.fn(), isDestroyed: () => false, show: vi.fn(), focus: vi.fn(),
+      close: vi.fn(), destroy: vi.fn(),
+    };
+    const restoreLastActiveModel = vi.fn(async () => ({
+      accepted: false as const, reason: "activation-failed" as const,
+    }));
+    const application = new ProductApplication({
+      state,
+      catalog: {
+        scan: async () => ({
+          entries: [{
+            id: "model:available",
+            identity: { characterId: "char_ok", skinId: "skin_ok", modelId: "ok/基建" },
+            characterName: "可用角色", skinName: "默认", modelType: "基建",
+            validity: "VALID", launchable: true, errors: [],
+          }],
+          scanErrors: [],
+        }),
+      },
+      settings: {
+        load: async () => ({ status: "valid", settings: { version: 1, lastActiveModel: identity } }),
+      },
+      managementWindow: new ManagementWindowController({
+        createWindow: () => handle,
+        onOpenChanged: (open) => state.update((current) => updateWindowOpen(current, open)),
+      }),
+      tray: new ProductTrayController(() => ({
+        setToolTip: vi.fn(), setMenu: vi.fn(), onClick: vi.fn(), destroy: vi.fn(),
+      }), vi.fn(), vi.fn()),
+      host: { onSecondInstance: () => vi.fn(), reportError: vi.fn() },
+      installIpc: () => vi.fn(),
+      restoreLastActiveModel,
+      exitDesktop: async () => undefined,
+    });
+
+    await application.start();
+
+    expect(restoreLastActiveModel).toHaveBeenCalledWith(identity);
+    expect(handle.show).toHaveBeenCalledOnce();
+    expect(state.snapshot()).toMatchObject({
+      app: { phase: "READY", managementWindowOpen: true },
+      catalog: { status: "READY", entries: [{ characterName: "可用角色", launchable: true }] },
+    });
+    application.dispose();
+  });
+
+  it("cancels startup recovery on exit and ignores its late result", async () => {
+    const state = new ProductStateStore("legacy");
+    const identity = { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/基建" };
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const restoreLastActiveModel = vi.fn(async () => {
+      await pending;
+      return { accepted: true as const, outcome: "activated" as const };
+    });
+    const show = vi.fn();
+    const exitDesktop = vi.fn(async () => undefined);
+    const application = new ProductApplication({
+      state,
+      catalog: { scan: async () => ({ entries: [], scanErrors: [] }) },
+      settings: {
+        load: async () => ({ status: "valid", settings: { version: 1, lastActiveModel: identity } }),
+      },
+      managementWindow: new ManagementWindowController({
+        createWindow: () => ({
+          sender: { isDestroyed: () => false, send: vi.fn() },
+          load: async () => undefined, once: vi.fn(), isDestroyed: () => false,
+          show, focus: vi.fn(), close: vi.fn(), destroy: vi.fn(),
+        }),
+        onOpenChanged: vi.fn(),
+      }),
+      tray: new ProductTrayController(() => ({
+        setToolTip: vi.fn(), setMenu: vi.fn(), onClick: vi.fn(), destroy: vi.fn(),
+      }), vi.fn(), vi.fn()),
+      host: { onSecondInstance: () => vi.fn(), reportError: vi.fn() },
+      installIpc: () => vi.fn(),
+      restoreLastActiveModel,
+      exitDesktop,
+    });
+    const starting = application.start();
+    await vi.waitFor(() => expect(restoreLastActiveModel).toHaveBeenCalledOnce());
+
+    await application.requestExit();
+    release();
+    await starting;
+
+    expect(exitDesktop).toHaveBeenCalledOnce();
+    expect(show).not.toHaveBeenCalled();
+    expect(state.snapshot().app.phase).toBe("EXITING");
+  });
+
   it("keeps running after window close, reopens on second instance, and exits from Tray", async () => {
     const state = new ProductStateStore("legacy");
     let closed: (() => void) | undefined;
@@ -68,11 +220,11 @@ describe("ProductApplication", () => {
           secondInstance = listener;
           return () => { secondInstance = undefined; };
         },
-        quit,
         reportError: vi.fn(),
       },
       installIpc: () => disposeIpc,
-      disposeSession: vi.fn(),
+      restoreLastActiveModel: vi.fn(async () => ({ accepted: true })),
+      exitDesktop: async () => { quit(); },
     });
 
     await application.start();
@@ -139,11 +291,11 @@ describe("ProductApplication", () => {
       tray,
       host: {
         onSecondInstance: () => vi.fn(),
-        quit: vi.fn(),
         reportError,
       },
       installIpc: () => vi.fn(),
-      disposeSession: vi.fn(),
+      restoreLastActiveModel: vi.fn(async () => ({ accepted: true })),
+      exitDesktop: async () => undefined,
     });
 
     await application.start();
@@ -192,9 +344,10 @@ describe("ProductApplication", () => {
       tray: new ProductTrayController(() => ({
         setToolTip: vi.fn(), setMenu: vi.fn(), onClick: vi.fn(), destroy: vi.fn(),
       }), vi.fn(), vi.fn()),
-      host: { onSecondInstance: () => vi.fn(), quit: vi.fn(), reportError: vi.fn() },
+      host: { onSecondInstance: () => vi.fn(), reportError: vi.fn() },
       installIpc: () => vi.fn(),
-      disposeSession: vi.fn(),
+      restoreLastActiveModel: vi.fn(async () => ({ accepted: true })),
+      exitDesktop: async () => undefined,
     });
 
     await application.start();

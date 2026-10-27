@@ -3,6 +3,7 @@ import type { InstalledCatalogSnapshot } from "./installed-catalog.js";
 import type { ProductSettingsLoadResult } from "./product-settings.js";
 import type { ProductState, ProductStateStore } from "./product-state.js";
 import type { ProductTrayController } from "./product-tray.js";
+import type { ModelIdentity } from "../types.js";
 
 export interface ProductApplicationSettings {
   load(signal?: AbortSignal): Promise<ProductSettingsLoadResult>;
@@ -14,7 +15,6 @@ export interface ProductApplicationCatalog {
 
 export interface ProductApplicationHost {
   onSecondInstance(listener: () => void): () => void;
-  quit(): void;
   reportError(error: unknown): void;
 }
 
@@ -26,7 +26,8 @@ export interface ProductApplicationOptions {
   tray: ProductTrayController;
   host: ProductApplicationHost;
   installIpc(): () => void;
-  disposeSession(): void;
+  restoreLastActiveModel(identity: ModelIdentity): Promise<{ accepted: boolean }>;
+  exitDesktop(): Promise<void>;
 }
 
 export class ProductApplication {
@@ -35,6 +36,7 @@ export class ProductApplication {
   #exitPromise: Promise<void> | undefined;
   #disposeIpc: (() => void) | undefined;
   #disposeSecondInstance: (() => void) | undefined;
+  #startup: AbortController | undefined;
 
   constructor(private readonly options: ProductApplicationOptions) {}
 
@@ -42,27 +44,39 @@ export class ProductApplication {
     if (this.#started) return;
     if (this.#disposed) throw new Error("Product application is disposed");
     this.#started = true;
-    const loaded = await this.options.settings.load();
-    this.options.state.update((current) => updateApp(current, {
-      settingsStatus: loaded.status === "missing"
-        ? "MISSING"
-        : loaded.status === "valid" ? "VALID" : "CORRUPT",
-    }));
-    if (loaded.status === "corrupt") this.options.host.reportError(loaded.error);
+    const startup = new AbortController();
+    this.#startup = startup;
     this.#disposeIpc = this.options.installIpc();
     this.#disposeSecondInstance = this.options.host.onSecondInstance(() => {
       void this.openManagement();
     });
     this.options.tray.start();
-    await this.openManagement();
     try {
-      const catalog = await this.options.catalog.scan();
+      const loaded = await this.options.settings.load(startup.signal);
+      if (this.#startupStopped(startup)) return;
+      this.options.state.update((current) => updateApp(current, {
+        settingsStatus: loaded.status === "missing"
+          ? "MISSING"
+          : loaded.status === "valid" ? "VALID" : "CORRUPT",
+      }));
+      if (loaded.status === "corrupt") this.options.host.reportError(loaded.error);
+      const catalog = await this.options.catalog.scan(startup.signal);
+      if (this.#startupStopped(startup)) return;
       this.options.state.update((current) => updateCatalog(current, {
         status: "READY",
         entries: catalog.entries,
         scanErrors: catalog.scanErrors,
       }));
+      const lastActiveModel = loaded.settings.lastActiveModel;
+      if (lastActiveModel) {
+        const restored = await this.options.restoreLastActiveModel(lastActiveModel);
+        if (this.#startupStopped(startup)) return;
+        if (!restored.accepted) await this.openManagement();
+      } else {
+        await this.openManagement();
+      }
     } catch (error) {
+      if (this.#startupStopped(startup) || isAbortError(error)) return;
       this.options.host.reportError(error);
       this.options.state.update((current) => updateCatalog(updateApp(current, {
         phase: "DEGRADED",
@@ -71,7 +85,9 @@ export class ProductApplication {
         entries: [],
         scanErrors: ["无法扫描已安装角色"],
       }));
+      await this.openManagement();
     }
+    if (this.#startupStopped(startup)) return;
     this.options.state.update((current) => current.app.phase === "DEGRADED"
       ? cloneProductState(current)
       : updateApp(current, { phase: "READY" }));
@@ -96,6 +112,11 @@ export class ProductApplication {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#startup?.abort(new DOMException(
+      "Product startup was cancelled because the application is exiting",
+      "AbortError",
+    ));
+    this.#startup = undefined;
     this.#disposeSecondInstance?.();
     this.#disposeSecondInstance = undefined;
     this.#disposeIpc?.();
@@ -106,10 +127,21 @@ export class ProductApplication {
 
   async #exit(): Promise<void> {
     this.options.state.update((current) => updateApp(current, { phase: "EXITING" }));
-    this.options.disposeSession();
+    this.#startup?.abort(new DOMException(
+      "Product recovery was cancelled because the application is exiting",
+      "AbortError",
+    ));
     this.dispose();
-    this.options.host.quit();
+    await this.options.exitDesktop();
   }
+
+  #startupStopped(startup: AbortController): boolean {
+    return this.#disposed || this.#exitPromise !== undefined || startup.signal.aborted;
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
 function updateCatalog(
