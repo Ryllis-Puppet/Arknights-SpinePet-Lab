@@ -84,8 +84,6 @@ import {
   DesktopModelSwitchTransaction,
   sameModelIdentity,
   type ModelSwitchRequest,
-  type SwitchReadiness,
-  type SwitchableDesktopSession,
 } from "./desktop-switch.js";
 import {
   DisturbanceState,
@@ -104,7 +102,10 @@ import {
   DesktopExitController,
   type DesktopExitSession,
 } from "./desktop-exit.js";
-import { activateProductionDesktopSession } from "./desktop-production-activation.js";
+import {
+  ProductionDesktopSessionFactory,
+  type ProductionDesktopSessionRuntime,
+} from "./production-desktop-session-factory.js";
 import { recoverSpecialSession as runSpecialSessionRecovery } from "./desktop-special-session-recovery.js";
 import {
   DesktopSpecialWindowTransaction,
@@ -1316,6 +1317,8 @@ interface PreparedDesktopModel {
   diagnostics: RuntimeDiagnostics;
 }
 
+type ActiveDesktopRuntime = ProductionDesktopSessionRuntime<PreparedDesktopModel, BrowserWindow>;
+
 interface RendererSwitchPreparation {
   accepted: boolean;
   reason?: "drag-active" | "interact-active" | "special-active";
@@ -1504,7 +1507,7 @@ async function openSwitchableDesktopPreview(
       return;
     }
     if (result.reason === "exiting" || exitController.exiting) return;
-    const activeWindow = (transaction.current as ActiveDesktopRuntime).win;
+    const activeWindow = (transaction.current as ActiveDesktopRuntime).window;
     const messages = {
       busy: "另一个角色切换仍在进行中。",
       "drag-active": "拖拽期间不能切换角色或皮肤。",
@@ -1547,7 +1550,7 @@ async function openSwitchableDesktopPreview(
       controlledFailure: async (failure) => {
         console.error("[special-recovery] controlled Session failure", failure);
         const activeWindow = transaction
-          ? (transaction.current as ActiveDesktopRuntime).win
+          ? (transaction.current as ActiveDesktopRuntime).window
           : undefined;
         await showSwitchMessage(
           activeWindow,
@@ -1571,7 +1574,7 @@ async function openSwitchableDesktopPreview(
       catalogs.set(resolved.id, resolved);
     } catch (error) {
       await showSwitchMessage(
-        (transaction.current as ActiveDesktopRuntime).win,
+        (transaction.current as ActiveDesktopRuntime).window,
         "找不到角色",
         `无法从 PRTS 解析“${characterName}”。当前桌宠保持运行。\n\n${String(error)}`,
       );
@@ -1582,7 +1585,7 @@ async function openSwitchableDesktopPreview(
       request = switchRequestFromResolved(resolved, requestedSkin);
     } catch (error) {
       await showSwitchMessage(
-        (transaction.current as ActiveDesktopRuntime).win,
+        (transaction.current as ActiveDesktopRuntime).window,
         "皮肤不可用",
         `${String(error)}\n\n当前桌宠保持运行。`,
       );
@@ -1592,62 +1595,13 @@ async function openSwitchableDesktopPreview(
     await reportResult(await performSwitch(request));
   };
 
-  class ActiveDesktopRuntime implements SwitchableDesktopSession<PreparedDesktopModel> {
-    constructor(
-      readonly prepared: PreparedDesktopModel,
-      readonly session: DesktopSession,
-      readonly win: BrowserWindow,
-      private readonly drag: DesktopDragController,
-      private readonly activityArea: DesktopActivityAreaSession,
-    ) {}
-
-    async beginSwitch(): Promise<SwitchReadiness> {
-      if (this.drag.dragging) return { allowed: false, reason: "drag-active" };
-      const response = await this.win.webContents.executeJavaScript(
-        "window.spineDesktop.setSwitchPreparing(true)",
-        true,
-      ) as RendererSwitchPreparation;
-      return response.accepted
-        ? { allowed: true }
-        : { allowed: false, reason: response.reason ?? "interact-active" };
-    }
-
-    async cancelSwitch(): Promise<void> {
-      if (this.win.isDestroyed()) return;
-      await this.win.webContents.executeJavaScript(
-        "window.spineDesktop.setSwitchPreparing(false)",
-        true,
-      );
-    }
-
-    async savePosition(): Promise<void> {
-      if (this.win.isDestroyed()) return;
-      await saveDesktopPlacement(positionFile, this.prepared.request, {
-        position: this.activityArea.homePlacement,
-        homeAnchor: this.activityArea.homeAnchor,
-      });
-    }
-
-    stopListeners(): void {
-      this.session.stopControllers();
-    }
-
-    dispose(): void {
-      this.session.abort();
-    }
-  }
-
-  const activate = async (prepared: PreparedDesktopModel): Promise<ActiveDesktopRuntime> => {
-    if (exitController.exiting) throw new Error("Desktop application is exiting");
-    installAssetProtocol(prepared.localPackage.modelDir);
-    const session = new DesktopSession(
-      desktopSessionGuard,
-      (error) => console.error("[desktop] controller cleanup failed", error),
-    );
-    session.begin();
-    let activationExitSession: DesktopExitSession | undefined;
-    let runtime: ActiveDesktopRuntime | undefined;
-    try {
+  let activationExitSession: DesktopExitSession | undefined;
+  const sessionFactory = new ProductionDesktopSessionFactory<PreparedDesktopModel, BrowserWindow>({
+    guard: desktopSessionGuard,
+    reportCleanupError: (error) => console.error("[desktop] controller cleanup failed", error),
+    buildPlan: async ({ prepared, session }) => {
+      if (exitController.exiting) throw new Error("Desktop application is exiting");
+      installAssetProtocol(prepared.localPackage.modelDir);
       const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
       const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
       activationExitSession = {
@@ -1720,7 +1674,9 @@ async function openSwitchableDesktopPreview(
       const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
       let activityArea: DesktopActivityAreaSession | undefined;
       let movement: DesktopMovementController | undefined;
-      const desktopDiagnostics = await activateProductionDesktopSession({
+      let desktopDiagnostics: DesktopDiagnostics | undefined;
+      return {
+        window: win,
         installRequiredHandlers: () => {
           movement = session.install(() => installDesktopMovement(
             win,
@@ -1741,17 +1697,17 @@ async function openSwitchableDesktopPreview(
             },
           });
           if (exitController.exiting) throw new Error("Desktop application is exiting");
-          const diagnostics = await win.webContents.executeJavaScript(
+          desktopDiagnostics = await win.webContents.executeJavaScript(
             "window.spineDesktopReady",
             true,
           ) as DesktopDiagnostics;
           if (exitController.exiting) throw new Error("Desktop application is exiting");
-          if (diagnostics.runtimeErrors.length) {
-            throw new Error(`desktop renderer runtime errors:\n${diagnostics.runtimeErrors.join("\n")}`);
+          if (desktopDiagnostics.runtimeErrors.length) {
+            throw new Error(`desktop renderer runtime errors:\n${desktopDiagnostics.runtimeErrors.join("\n")}`);
           }
-          return diagnostics;
         },
-      });
+        complete: async () => {
+      if (!desktopDiagnostics) throw new Error("Desktop renderer did not publish diagnostics");
       if (savedPosition) {
         const restoredPosition = restoreDesktopPosition(
           savedPosition,
@@ -1792,8 +1748,6 @@ async function openSwitchableDesktopPreview(
           });
         },
       ));
-      runtime = new ActiveDesktopRuntime(prepared, session, win, drag, activeArea);
-      pendingExitSession = runtime;
       session.installDisposer(() => installDesktopContextMenu(
         win,
         () => scaleController.userScale,
@@ -1857,10 +1811,46 @@ async function openSwitchableDesktopPreview(
       await disturbance.whenFullscreenSettled();
       if (exitController.exiting) throw new Error("Desktop application is exiting");
       presence.present();
+      return {
+        beginSwitch: async () => {
+          if (drag.dragging) return { allowed: false, reason: "drag-active" };
+          const response = await win.webContents.executeJavaScript(
+            "window.spineDesktop.setSwitchPreparing(true)",
+            true,
+          ) as RendererSwitchPreparation;
+          return response.accepted
+            ? { allowed: true }
+            : { allowed: false, reason: response.reason ?? "interact-active" };
+        },
+        cancelSwitch: async () => {
+          if (win.isDestroyed()) return;
+          await win.webContents.executeJavaScript(
+            "window.spineDesktop.setSwitchPreparing(false)",
+            true,
+          );
+        },
+        savePosition: async () => {
+          if (win.isDestroyed()) return;
+          await saveDesktopPlacement(positionFile, prepared.request, {
+            position: activeArea.homePlacement,
+            homeAnchor: activeArea.homeAnchor,
+          });
+        },
+      };
+        },
+      };
+    },
+  });
+
+  const activate = async (prepared: PreparedDesktopModel): Promise<ActiveDesktopRuntime> => {
+    if (exitController.exiting) throw new Error("Desktop application is exiting");
+    activationExitSession = undefined;
+    try {
+      const runtime = await sessionFactory.create(prepared);
+      pendingExitSession = runtime;
       return runtime;
     } catch (error) {
-      session.abort();
-      if (pendingExitSession === activationExitSession || pendingExitSession === runtime) {
+      if (pendingExitSession === activationExitSession) {
         pendingExitSession = undefined;
       }
       throw error;
