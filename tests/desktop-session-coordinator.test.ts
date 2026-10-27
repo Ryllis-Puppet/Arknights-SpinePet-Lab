@@ -13,6 +13,11 @@ const identityA: ModelIdentity = {
   skinId: "skin_a",
   modelId: "skin_a/基建",
 };
+const identityB: ModelIdentity = {
+  characterId: "char_b",
+  skinId: "skin_b",
+  modelId: "skin_b/正面",
+};
 
 describe("DesktopSessionCoordinator initial activation", () => {
   it("publishes NONE -> ACTIVATING -> ACTIVE and owns the one active session", async () => {
@@ -118,18 +123,165 @@ describe("DesktopSessionCoordinator initial activation", () => {
   });
 });
 
+describe("DesktopSessionCoordinator installed-model switch", () => {
+  it("switches character, skin, and model through the production transaction", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+    const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+    const runtimes = [fakeRuntime(preparedA), fakeRuntime(preparedB)];
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: catalogFor(preparedA, preparedB),
+      factory: { create: vi.fn(async () => runtimes.shift()!) },
+    });
+    await coordinator.activate(identityA);
+
+    const result = await coordinator.activate(identityB);
+
+    expect(result).toEqual({ accepted: true, outcome: "switched" });
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { identity: identityB, characterName: "角色 B", skinName: "皮肤 B", modelType: "正面" },
+      target: null,
+      error: null,
+    });
+    expect(runtimes).toHaveLength(0);
+  });
+
+  it("keeps the old pet running when target preparation fails", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+    const oldRuntime = fakeRuntime(preparedA);
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: {
+        prepareInstalled: async (identity) => {
+          if (identity.characterId === identityA.characterId) return preparedA;
+          throw new Error("target hash mismatch");
+        },
+      },
+      factory: { create: async () => oldRuntime },
+    });
+    await coordinator.activate(identityA);
+
+    const result = await coordinator.activate(identityB);
+
+    expect(result).toEqual({ accepted: false, reason: "prepare-failed" });
+    expect(oldRuntime.dispose).not.toHaveBeenCalled();
+    expect(oldRuntime.cancelSwitch).toHaveBeenCalledOnce();
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { identity: identityA },
+      error: { code: "SWITCH_FAILED", message: "target hash mismatch" },
+    });
+  });
+
+  it("performs a real rollback activation when target activation fails", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+    const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+    const oldRuntime = fakeRuntime(preparedA);
+    const restoredRuntime = fakeRuntime(preparedA);
+    const create = vi.fn()
+      .mockResolvedValueOnce(oldRuntime)
+      .mockRejectedValueOnce(new Error("target renderer failed"))
+      .mockResolvedValueOnce(restoredRuntime);
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: catalogFor(preparedA, preparedB),
+      factory: { create },
+    });
+    await coordinator.activate(identityA);
+
+    const result = await coordinator.activate(identityB);
+
+    expect(result).toEqual({ accepted: false, reason: "activation-failed" });
+    expect(oldRuntime.dispose).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenNthCalledWith(3, preparedA);
+    expect(coordinator.current).toBe(restoredRuntime);
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { identity: identityA },
+      error: { code: "SWITCH_FAILED", message: "target renderer failed" },
+    });
+  });
+
+  it("enters DEGRADED when target activation and old-session rollback both fail", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+    const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+    const create = vi.fn()
+      .mockResolvedValueOnce(fakeRuntime(preparedA))
+      .mockRejectedValueOnce(new Error("target activation failed"))
+      .mockRejectedValueOnce(new Error("rollback activation failed"));
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: catalogFor(preparedA, preparedB),
+      factory: { create },
+    });
+    await coordinator.activate(identityA);
+
+    const result = await coordinator.activate(identityB);
+
+    expect(result).toEqual({ accepted: false, reason: "rollback-failed" });
+    expect(coordinator.current).toBeUndefined();
+    expect(state.snapshot().session).toMatchObject({
+      phase: "DEGRADED",
+      active: null,
+      error: { code: "ROLLBACK_FAILED" },
+    });
+  });
+
+  it.each(["drag-active", "interact-active", "special-active"] as const)(
+    "keeps ACTIVE when the old session rejects switching for %s",
+    async (reason) => {
+      const state = new ProductStateStore("legacy");
+      const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+      const oldRuntime = fakeRuntime(preparedA);
+      oldRuntime.beginSwitch.mockResolvedValue({ allowed: false, reason });
+      const coordinator = new DesktopSessionCoordinator({
+        state,
+        catalog: catalogFor(preparedA, preparedModel(identityB, "角色 B", "皮肤 B", "正面")),
+        factory: { create: async () => oldRuntime },
+      });
+      await coordinator.activate(identityA);
+
+      const result = await coordinator.activate(identityB);
+
+      expect(result).toEqual({ accepted: false, reason });
+      expect(oldRuntime.dispose).not.toHaveBeenCalled();
+      expect(state.snapshot().session).toMatchObject({ phase: "ACTIVE", active: { identity: identityA } });
+    },
+  );
+});
+
 function preparedModel(
   identity: ModelIdentity,
   characterName: string,
   skinName: string,
+  modelType = "基建",
 ): PreparedDesktopModel {
   return {
-    request: { ...identity, characterName, skinName, modelType: "基建" },
+    request: { ...identity, characterName, skinName, modelType },
     localPackage: {
       manifest: {} as PreparedDesktopModel["localPackage"]["manifest"],
       modelDir: "C:/controlled/model",
     },
     diagnostics: {} as PreparedDesktopModel["diagnostics"],
+  };
+}
+
+function catalogFor(...models: PreparedDesktopModel[]): DesktopSessionCoordinatorCatalog {
+  return {
+    prepareInstalled: async (identity) => {
+      const model = models.find((candidate) => (
+        candidate.request.characterId === identity.characterId
+        && candidate.request.skinId === identity.skinId
+        && candidate.request.modelId === identity.modelId
+      ));
+      if (!model) throw new Error("missing model");
+      return model;
+    },
   };
 }
 

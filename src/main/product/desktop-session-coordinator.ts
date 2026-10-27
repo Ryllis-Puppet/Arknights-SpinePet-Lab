@@ -3,6 +3,10 @@ import type {
   ModelSwitchResult,
   SwitchableDesktopSession,
 } from "../desktop-switch.js";
+import {
+  DesktopModelSwitchTransaction,
+  sameModelIdentity,
+} from "../desktop-switch.js";
 import type { ModelIdentity } from "../types.js";
 import type {
   ProductSessionSelection,
@@ -31,19 +35,25 @@ export interface DesktopSessionCoordinatorOptions {
 
 export class DesktopSessionCoordinator {
   #current: SwitchableDesktopSession<PreparedDesktopModel> | undefined;
+  #transaction: DesktopModelSwitchTransaction<PreparedDesktopModel> | undefined;
   #activation: AbortController | undefined;
+  #switching = false;
+  #switchTarget: ModelIdentity | undefined;
+  #degraded = false;
   #disposed = false;
   #commandRevision = 0;
 
   constructor(private readonly options: DesktopSessionCoordinatorOptions) {}
 
   get current(): SwitchableDesktopSession<PreparedDesktopModel> | undefined {
-    return this.#current;
+    if (this.#degraded) return undefined;
+    return this.#transaction?.current ?? this.#current;
   }
 
   async activate(identity: ModelIdentity): Promise<SessionCommandResult> {
     if (this.#disposed) return { accepted: false, reason: "exiting" };
-    if (this.#activation || this.#current) return { accepted: false, reason: "busy" };
+    if (this.#activation || this.#switching) return { accepted: false, reason: "busy" };
+    if (this.current) return this.#switch(identity, false);
     const commandRevision = ++this.#commandRevision;
     const controller = new AbortController();
     this.#activation = controller;
@@ -62,6 +72,7 @@ export class DesktopSessionCoordinator {
         return { accepted: false, reason: "exiting" };
       }
       this.#current = runtime;
+      this.#transaction = this.#createTransaction(runtime);
       this.options.state.update((current) => updateSession(current, {
         phase: "ACTIVE",
         active: selectionFrom(prepared),
@@ -95,8 +106,95 @@ export class DesktopSessionCoordinator {
       "AbortError",
     ));
     this.#activation = undefined;
-    this.#current?.dispose();
+    this.#transaction?.stop();
+    this.current?.dispose();
+    this.#transaction = undefined;
     this.#current = undefined;
+  }
+
+  rebuildCurrent(): Promise<SessionCommandResult> {
+    const current = this.current;
+    if (!current) return Promise.resolve({ accepted: false, reason: "busy" });
+    return this.#switch(current.prepared.request, true);
+  }
+
+  async #switch(identity: ModelIdentity, force: boolean): Promise<SessionCommandResult> {
+    const transaction = this.#transaction;
+    const previous = this.current;
+    if (!transaction || !previous) return { accepted: false, reason: "busy" };
+    if (!force && sameModelIdentity(previous.prepared.request, identity)) {
+      return { accepted: true, outcome: "switched" };
+    }
+    this.#switching = true;
+    this.#switchTarget = { ...identity };
+    this.options.state.update((current) => updateSession(current, {
+      ...current.session,
+      phase: "SWITCH_PREPARING",
+      target: { ...identity },
+      error: null,
+    }));
+    try {
+      const result = await transaction.switch({
+        ...identity,
+        characterName: "",
+        skinName: "",
+        modelType: "",
+      });
+      if (this.#disposed || (!result.switched && result.reason === "exiting")) {
+        return { accepted: false, reason: "exiting" };
+      }
+      if (result.switched) {
+        this.#current = transaction.current;
+        this.options.state.update((current) => updateSession(current, {
+          phase: "ACTIVE",
+          active: selectionFrom(transaction.current.prepared),
+          target: null,
+          error: null,
+        }));
+        return { accepted: true, outcome: "switched" };
+      }
+      if (result.reason === "rollback-failed") {
+        this.#degraded = true;
+        this.options.state.update((current) => updateSession(current, {
+          phase: "DEGRADED",
+          active: null,
+          target: null,
+          error: { code: "ROLLBACK_FAILED", message: errorMessage(result.error) },
+        }));
+        return { accepted: false, reason: result.reason };
+      }
+      const isFailure = result.reason === "prepare-failed" || result.reason === "activation-failed";
+      this.options.state.update((current) => updateSession(current, {
+        phase: "ACTIVE",
+        active: selectionFrom(transaction.current.prepared),
+        target: null,
+        error: isFailure
+          ? { code: "SWITCH_FAILED", message: errorMessage(result.error) }
+          : null,
+      }));
+      return { accepted: false, reason: result.reason };
+    } finally {
+      this.#switching = false;
+      this.#switchTarget = undefined;
+    }
+  }
+
+  #createTransaction(
+    initial: SwitchableDesktopSession<PreparedDesktopModel>,
+  ): DesktopModelSwitchTransaction<PreparedDesktopModel> {
+    return new DesktopModelSwitchTransaction(
+      initial,
+      (request, signal) => this.options.catalog.prepareInstalled(request, signal),
+      async (prepared) => {
+        const rollback = !this.#switchTarget
+          || !sameModelIdentity(prepared.request, this.#switchTarget);
+        this.options.state.update((current) => updateSession(current, {
+          ...current.session,
+          phase: rollback ? "ROLLING_BACK" : "SWITCH_ACTIVATING",
+        }));
+        return this.options.factory.create(prepared);
+      },
+    );
   }
 
   #stale(commandRevision: number): boolean {

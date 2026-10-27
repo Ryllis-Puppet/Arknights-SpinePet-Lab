@@ -198,8 +198,27 @@ describe("ProductApplication", () => {
     });
 
     await application.start();
+    state.update((current) => ({
+      ...current,
+      app: { ...current.app },
+      session: {
+        phase: "ACTIVE",
+        active: {
+          identity: { characterId: "char_one", skinId: "默认", modelId: "默认/基建" },
+          characterName: "角色一",
+          skinName: "默认",
+          modelType: "基建",
+        },
+        target: null,
+        error: null,
+      },
+    }));
     const catalogRevision = state.snapshot().revision;
     expect(state.snapshot().catalog.entries[0]?.characterName).toBe("角色一");
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { characterName: "角色一" },
+    });
 
     window.close();
     destroyed = false;
@@ -208,6 +227,10 @@ describe("ProductApplication", () => {
     expect(createWindow).toHaveBeenCalledTimes(2);
     expect(state.snapshot().revision).toBeGreaterThan(catalogRevision);
     expect(state.snapshot().catalog.entries[0]?.characterName).toBe("角色一");
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { characterName: "角色一" },
+    });
     application.dispose();
   });
 });

@@ -86,8 +86,8 @@ function render(snapshot: ProductSnapshot): void {
     sessionTitle.textContent = "当前没有运行中的桌宠";
     sessionSummary.textContent = "请选择下方已校验的本地模型启动桌宠。关闭管理中心不会停止运行中的桌宠。";
   }
-  activateButton.textContent = snapshot.session.active ? "桌宠已运行" : "启动桌宠";
-  activateButton.disabled = Boolean(snapshot.session.active) || !selectedIdentity
+  activateButton.textContent = snapshot.session.active ? "切换桌宠" : "启动桌宠";
+  activateButton.disabled = !selectedIdentity
     || snapshot.session.phase === "ACTIVATING"
     || snapshot.session.phase === "SWITCH_PREPARING"
     || snapshot.session.phase === "SWITCH_ACTIVATING"

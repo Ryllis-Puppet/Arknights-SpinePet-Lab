@@ -1319,6 +1319,7 @@ interface ProductDesktopBootstrap {
     factory: ProductionDesktopSessionFactory<PreparedDesktopModel, BrowserWindow>;
     disposeHost(): void;
     setExitRequest(request: () => void): void;
+    setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
   }): Promise<void>;
 }
 
@@ -1443,6 +1444,7 @@ async function openSwitchableDesktopPreview(
   let pendingExitSession: DesktopExitSession | undefined;
   let trayController: DesktopTrayController | undefined;
   let productExitRequest: (() => void) | undefined;
+  let productRecoveryRequest: (() => Promise<{ accepted: boolean; reason?: string }>) | undefined;
   const exitController = new DesktopExitController({
     stopSessionRebuild: () => {
       transaction?.stop();
@@ -1538,6 +1540,15 @@ async function openSwitchableDesktopPreview(
   };
 
   const recoverSpecialSession = (request: { transactionId: number; errors: string[] }): void => {
+    if (productBootstrap) {
+      void productRecoveryRequest?.().then((result) => {
+        if (!result.accepted) productExitRequest?.();
+      }).catch((error) => {
+        console.error("[special-recovery] product Session rebuild failed", error);
+        productExitRequest?.();
+      });
+      return;
+    }
     void runSpecialSessionRecovery({
       rebuild: async () => {
         console.error(
@@ -1870,6 +1881,7 @@ async function openSwitchableDesktopPreview(
       factory: sessionFactory,
       disposeHost: () => fullscreenOwner.stop(),
       setExitRequest: (request) => { productExitRequest = request; },
+      setRecoveryRequest: (request) => { productRecoveryRequest = request; },
     });
     return;
   }
@@ -2717,13 +2729,20 @@ async function main(): Promise<void> {
     stage3Fault,
   } = startupOptions;
   if (command === "product") {
+    const acceptanceActivationFaultAtCreate = positiveInteger(
+      process.env.SPINEPET_PRODUCT_ACCEPTANCE_FAIL_CREATE_AT,
+    );
     await openSwitchableDesktopPreview("", undefined, undefined, undefined, {
-      start: async ({ factory, disposeHost, setExitRequest }) => {
+      start: async ({ factory, disposeHost, setExitRequest, setRecoveryRequest }) => {
         await startProductMode({
           projectRoot,
           desktopFactory: factory,
           disposeDesktopHost: disposeHost,
           setExitRequest,
+          setRecoveryRequest,
+          ...(acceptanceActivationFaultAtCreate !== undefined
+            ? { acceptanceActivationFaultAtCreate }
+            : {}),
           ...(process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT
             ? { characterPackagesRoot: process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT }
             : {}),
@@ -2791,6 +2810,12 @@ async function main(): Promise<void> {
     }
   }
   throw new Error(`未知命令 ${command}。用法: spinepet <resolve|fetch|validate|debug|desktop|verify-player|verify-desktop|verify-switch> <角色名> [--skin <皮肤名>] [--model <模型类型>]`);
+}
+
+function positiveInteger(value: string | undefined): number | undefined {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 if (productSingleInstanceAcquired) {

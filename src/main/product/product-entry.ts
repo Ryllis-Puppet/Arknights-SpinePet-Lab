@@ -32,6 +32,8 @@ export interface ProductModeOptions {
   desktopFactory: DesktopSessionCoordinatorFactory;
   disposeDesktopHost(): void;
   setExitRequest(request: () => void): void;
+  setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
+  acceptanceActivationFaultAtCreate?: number;
 }
 
 export async function startProductMode(options: ProductModeOptions): Promise<ProductApplication> {
@@ -44,10 +46,22 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
   const settings = new ProductSettingsStore(paths);
   const catalog = new InstalledCatalog({ characterPackagesRoot: paths.characterPackagesRoot });
+  let activationCreateCount = 0;
+  const desktopFactory: DesktopSessionCoordinatorFactory = {
+    create: (prepared) => {
+      activationCreateCount += 1;
+      if (activationCreateCount === options.acceptanceActivationFaultAtCreate) {
+        return Promise.reject(new Error(
+          `[acceptance fault] production activation create #${activationCreateCount}`,
+        ));
+      }
+      return options.desktopFactory.create(prepared);
+    },
+  };
   const session = new DesktopSessionCoordinator({
     state,
     catalog,
-    factory: options.desktopFactory,
+    factory: desktopFactory,
     reportError: (error) => console.error("[product] desktop session failed", error),
   });
   const managementWindow = new ManagementWindowController({
@@ -98,6 +112,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   });
   const activeApplication = productApplication;
   options.setExitRequest(() => { void activeApplication.requestExit(); });
+  options.setRecoveryRequest(() => session.rebuildCurrent());
   app.once("will-quit", () => activeApplication.dispose());
   await activeApplication.start();
   console.log(`[product] ready; settings=${paths.settingsFile}; packages=${paths.characterPackagesRoot}; scheduler=${state.snapshot().scheduler}`);
