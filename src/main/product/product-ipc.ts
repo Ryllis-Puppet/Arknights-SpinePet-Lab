@@ -1,5 +1,6 @@
 import type { ManagementWindowSender } from "./management-window.js";
 import type { ProductStateStore } from "./product-state.js";
+import type { ModelIdentity } from "../types.js";
 
 export const PRODUCT_GET_SNAPSHOT_CHANNEL = "product:get-snapshot";
 export const PRODUCT_SNAPSHOT_CHANGED_CHANNEL = "product:snapshot-changed";
@@ -21,6 +22,7 @@ export interface ProductIpcOptions {
   state: ProductStateStore;
   getAuthorizedSender(): ManagementWindowSender | undefined;
   requestExit(): void | Promise<void>;
+  activate(identity: ModelIdentity): unknown | Promise<unknown>;
 }
 
 export function installProductIpc(options: ProductIpcOptions): () => void {
@@ -39,9 +41,12 @@ export function installProductIpc(options: ProductIpcOptions): () => void {
   });
   options.ipcMain.handle(PRODUCT_COMMAND_CHANNEL, (event, payload) => {
     assertAuthorized(event);
-    if (!isExitCommand(payload)) throw new Error("Invalid product command");
-    void options.requestExit();
-    return { accepted: true };
+    if (isExitCommand(payload)) {
+      void options.requestExit();
+      return { accepted: true };
+    }
+    if (isActivateCommand(payload)) return options.activate(payload.identity);
+    throw new Error("Invalid product command");
   });
 
   const unsubscribe = options.state.subscribe((snapshot) => {
@@ -59,6 +64,22 @@ export function installProductIpc(options: ProductIpcOptions): () => void {
     options.ipcMain.removeHandler(PRODUCT_GET_SNAPSHOT_CHANNEL);
     options.ipcMain.removeHandler(PRODUCT_COMMAND_CHANNEL);
   };
+}
+
+function isActivateCommand(value: unknown): value is {
+  command: "activate";
+  identity: ModelIdentity;
+} {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 2 || record.command !== "activate") return false;
+  const identity = record.identity;
+  if (!identity || typeof identity !== "object" || Array.isArray(identity)) return false;
+  const fields = identity as Record<string, unknown>;
+  return Object.keys(fields).length === 3
+    && typeof fields.characterId === "string" && fields.characterId.length > 0
+    && typeof fields.skinId === "string" && fields.skinId.length > 0
+    && typeof fields.modelId === "string" && fields.modelId.length > 0;
 }
 
 function isExitCommand(value: unknown): value is { command: "exit" } {

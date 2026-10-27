@@ -26,6 +26,7 @@ export interface ProductApplicationOptions {
   tray: ProductTrayController;
   host: ProductApplicationHost;
   installIpc(): () => void;
+  disposeSession(): void;
 }
 
 export class ProductApplication {
@@ -105,6 +106,7 @@ export class ProductApplication {
 
   async #exit(): Promise<void> {
     this.options.state.update((current) => updateApp(current, { phase: "EXITING" }));
+    this.options.disposeSession();
     this.dispose();
     this.options.host.quit();
   }

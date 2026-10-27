@@ -17,6 +17,10 @@ import { productPathsFromUserData } from "./product-paths.js";
 import { ProductSettingsStore } from "./product-settings.js";
 import { ProductStateStore, type ProductState } from "./product-state.js";
 import {
+  DesktopSessionCoordinator,
+  type DesktopSessionCoordinatorFactory,
+} from "./desktop-session-coordinator.js";
+import {
   ProductTrayController,
   type ProductTrayHandle,
   type ProductTrayMenuItem,
@@ -25,6 +29,9 @@ import {
 export interface ProductModeOptions {
   projectRoot: string;
   characterPackagesRoot?: string;
+  desktopFactory: DesktopSessionCoordinatorFactory;
+  disposeDesktopHost(): void;
+  setExitRequest(request: () => void): void;
 }
 
 export async function startProductMode(options: ProductModeOptions): Promise<ProductApplication> {
@@ -37,6 +44,12 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
   const settings = new ProductSettingsStore(paths);
   const catalog = new InstalledCatalog({ characterPackagesRoot: paths.characterPackagesRoot });
+  const session = new DesktopSessionCoordinator({
+    state,
+    catalog,
+    factory: options.desktopFactory,
+    reportError: (error) => console.error("[product] desktop session failed", error),
+  });
   const managementWindow = new ManagementWindowController({
     createWindow: () => createManagementWindow(options.projectRoot),
     onOpenChanged: (open) => {
@@ -76,9 +89,15 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       state,
       getAuthorizedSender: () => managementWindow.sender,
       requestExit: () => productApplication?.requestExit(),
+      activate: (identity) => session.activate(identity),
     }),
+    disposeSession: () => {
+      session.dispose();
+      options.disposeDesktopHost();
+    },
   });
   const activeApplication = productApplication;
+  options.setExitRequest(() => { void activeApplication.requestExit(); });
   app.once("will-quit", () => activeApplication.dispose());
   await activeApplication.start();
   console.log(`[product] ready; settings=${paths.settingsFile}; packages=${paths.characterPackagesRoot}; scheduler=${state.snapshot().scheduler}`);

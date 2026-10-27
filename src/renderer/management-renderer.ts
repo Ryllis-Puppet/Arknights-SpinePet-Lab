@@ -8,6 +8,11 @@ import "./management-style.css";
 
 interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
   requestExit(): Promise<{ accepted: true }>;
+  activate(identity: NonNullable<ProductSnapshot["catalog"]["entries"][number]["identity"]>): Promise<{
+    accepted: boolean;
+    outcome?: string;
+    reason?: string;
+  }>;
 }
 
 declare global {
@@ -27,6 +32,23 @@ const catalogEmpty = required<HTMLElement>("#catalog-empty");
 const catalogTable = required<HTMLTableElement>("#catalog-table");
 const catalogBody = required<HTMLTableSectionElement>("#catalog-body");
 const exitButton = required<HTMLButtonElement>("#exit-button");
+const activateButton = required<HTMLButtonElement>("#activate-button");
+const sessionTitle = required<HTMLElement>("#empty-title");
+const sessionSummary = required<HTMLElement>("#session-summary");
+let selectedIdentity: ProductSnapshot["catalog"]["entries"][number]["identity"] = null;
+let latestSnapshot: ProductSnapshot | undefined;
+
+activateButton.addEventListener("click", () => {
+  if (!selectedIdentity || !latestSnapshot) return;
+  activateButton.disabled = true;
+  status.textContent = latestSnapshot.session.active ? "正在切换桌宠…" : "正在启动桌宠…";
+  void window.spinePetProduct.activate(selectedIdentity).then((result) => {
+    if (!result.accepted) status.textContent = `操作未完成：${result.reason ?? "未知错误"}`;
+  }).catch((error: unknown) => {
+    status.textContent = `启动请求失败：${String(error)}`;
+    activateButton.disabled = false;
+  });
+});
 
 exitButton.addEventListener("click", () => {
   exitButton.disabled = true;
@@ -42,6 +64,7 @@ void connectRevisionedSnapshots(window.spinePetProduct, render).catch((error: un
 });
 
 function render(snapshot: ProductSnapshot): void {
+  latestSnapshot = snapshot;
   phase.textContent = snapshot.app.phase;
   session.textContent = snapshot.session.phase;
   scheduler.textContent = snapshot.scheduler;
@@ -56,6 +79,20 @@ function render(snapshot: ProductSnapshot): void {
   } else {
     status.textContent = `桌宠状态：${snapshot.session.phase}`;
   }
+  if (snapshot.session.active) {
+    sessionTitle.textContent = `${snapshot.session.active.characterName} · ${snapshot.session.active.skinName}`;
+    sessionSummary.textContent = `正在运行 ${snapshot.session.active.modelType} 模型。关闭管理中心不会停止桌宠。`;
+  } else {
+    sessionTitle.textContent = "当前没有运行中的桌宠";
+    sessionSummary.textContent = "请选择下方已校验的本地模型启动桌宠。关闭管理中心不会停止运行中的桌宠。";
+  }
+  activateButton.textContent = snapshot.session.active ? "桌宠已运行" : "启动桌宠";
+  activateButton.disabled = Boolean(snapshot.session.active) || !selectedIdentity
+    || snapshot.session.phase === "ACTIVATING"
+    || snapshot.session.phase === "SWITCH_PREPARING"
+    || snapshot.session.phase === "SWITCH_ACTIVATING"
+    || snapshot.session.phase === "ROLLING_BACK";
+  if (snapshot.session.error) status.textContent = snapshot.session.error.message;
 }
 
 function renderCatalog(snapshot: ProductSnapshot): void {
@@ -63,6 +100,21 @@ function renderCatalog(snapshot: ProductSnapshot): void {
   catalogBody.replaceChildren(...rows.map((row) => {
     const tr = document.createElement("tr");
     tr.dataset.catalogId = row.id;
+    if (row.launchable && row.identity) {
+      tr.tabIndex = 0;
+      tr.dataset.selectable = "true";
+      const select = () => {
+        selectedIdentity = row.identity ? { ...row.identity } : null;
+        for (const candidate of catalogBody.querySelectorAll("tr")) {
+          candidate.dataset.selected = candidate === tr ? "true" : "false";
+        }
+        activateButton.disabled = false;
+      };
+      tr.addEventListener("click", select);
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") select();
+      });
+    }
     tr.append(
       cell(row.characterName),
       cell(row.skinName),
@@ -74,6 +126,12 @@ function renderCatalog(snapshot: ProductSnapshot): void {
   }));
   catalogTable.hidden = rows.length === 0;
   catalogEmpty.hidden = rows.length > 0;
+  if (selectedIdentity && !rows.some((row) => row.identity
+    && row.identity.characterId === selectedIdentity?.characterId
+    && row.identity.skinId === selectedIdentity?.skinId
+    && row.identity.modelId === selectedIdentity?.modelId)) {
+    selectedIdentity = null;
+  }
   if (snapshot.catalog.status === "LOADING") {
     catalogStatus.textContent = "正在扫描受控资源目录…";
   } else if (snapshot.catalog.status === "ERROR") {

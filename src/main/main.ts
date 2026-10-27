@@ -114,6 +114,7 @@ import {
 import { DesktopWindowTransactionGuard } from "./desktop-window-transaction.js";
 import { startProductMode } from "./product/product-entry.js";
 import { claimProductSingleInstance } from "./product/product-single-instance.js";
+import type { PreparedDesktopModel } from "./prepared-desktop-model.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 let quitWhenWindowsClose = false;
@@ -1311,13 +1312,15 @@ function isDragPrepareRequest(value: unknown): value is {
   return isPoint(request.point) && isInteractionBounds(request.interactionBounds);
 }
 
-interface PreparedDesktopModel {
-  request: ModelSwitchRequest;
-  localPackage: Awaited<ReturnType<typeof loadLocalCharacterPackage>>;
-  diagnostics: RuntimeDiagnostics;
-}
-
 type ActiveDesktopRuntime = ProductionDesktopSessionRuntime<PreparedDesktopModel, BrowserWindow>;
+
+interface ProductDesktopBootstrap {
+  start(services: {
+    factory: ProductionDesktopSessionFactory<PreparedDesktopModel, BrowserWindow>;
+    disposeHost(): void;
+    setExitRequest(request: () => void): void;
+  }): Promise<void>;
+}
 
 interface RendererSwitchPreparation {
   accepted: boolean;
@@ -1422,8 +1425,8 @@ async function openSwitchableDesktopPreview(
   skin?: string,
   modelType?: ModelKind,
   verificationSequence?: string,
+  productBootstrap?: ProductDesktopBootstrap,
 ): Promise<void> {
-  const initial = await loadPreparedDesktopModel(name, skin, modelType);
   const scaleOwner = new CommittedUserScale();
   const disturbanceState = new DisturbanceState();
   const visibilityState = new DesktopVisibilityState();
@@ -1439,6 +1442,7 @@ async function openSwitchableDesktopPreview(
   let transaction: DesktopModelSwitchTransaction<PreparedDesktopModel>;
   let pendingExitSession: DesktopExitSession | undefined;
   let trayController: DesktopTrayController | undefined;
+  let productExitRequest: (() => void) | undefined;
   const exitController = new DesktopExitController({
     stopSessionRebuild: () => {
       transaction?.stop();
@@ -1456,7 +1460,7 @@ async function openSwitchableDesktopPreview(
     quit: () => app.quit(),
     reportError: (error) => console.error("[desktop] exit cleanup failed", error),
   });
-  if (!verificationSequence) {
+  if (!verificationSequence && !productBootstrap) {
     trayController = new DesktopTrayController(
       visibilityState,
       createDesktopTrayHandle,
@@ -1776,6 +1780,7 @@ async function openSwitchableDesktopPreview(
             }));
           },
           onChangeCharacter: () => {
+            if (productBootstrap) return;
             if (exitController.exiting) return;
             void promptForCharacterName(win).then((characterName) => {
               if (characterName && !exitController.exiting) return resolveAndSwitch(characterName);
@@ -1802,7 +1807,10 @@ async function openSwitchableDesktopPreview(
               `[desktop] failed to save activity area: ${String(error)}`,
             ));
           },
-          onExit: () => { void exitController.requestExit(); },
+          onExit: () => {
+            if (productExitRequest) productExitRequest();
+            else void exitController.requestExit();
+          },
         },
       ));
       console.log(`[desktop] ${desktopDiagnostics.characterName} / ${desktopDiagnostics.skin} / ${desktopDiagnostics.modelType}; ${desktopDiagnostics.animation}; Spine ${desktopDiagnostics.spineVersion}`);
@@ -1857,6 +1865,16 @@ async function openSwitchableDesktopPreview(
     }
   };
 
+  if (productBootstrap) {
+    await productBootstrap.start({
+      factory: sessionFactory,
+      disposeHost: () => fullscreenOwner.stop(),
+      setExitRequest: (request) => { productExitRequest = request; },
+    });
+    return;
+  }
+
+  const initial = await loadPreparedDesktopModel(name, skin, modelType);
   const initialRuntime = await activate(initial);
   transaction = new DesktopModelSwitchTransaction(initialRuntime, prepareSwitch, activate);
   if (pendingExitSession === initialRuntime) pendingExitSession = undefined;
@@ -2699,11 +2717,18 @@ async function main(): Promise<void> {
     stage3Fault,
   } = startupOptions;
   if (command === "product") {
-    await startProductMode({
-      projectRoot,
-      ...(process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT
-        ? { characterPackagesRoot: process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT }
-        : {}),
+    await openSwitchableDesktopPreview("", undefined, undefined, undefined, {
+      start: async ({ factory, disposeHost, setExitRequest }) => {
+        await startProductMode({
+          projectRoot,
+          desktopFactory: factory,
+          disposeDesktopHost: disposeHost,
+          setExitRequest,
+          ...(process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT
+            ? { characterPackagesRoot: process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT }
+            : {}),
+        });
+      },
     });
     return;
   }

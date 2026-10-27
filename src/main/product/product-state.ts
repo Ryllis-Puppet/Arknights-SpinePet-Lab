@@ -1,4 +1,5 @@
 import type { SchedulerMode } from "../scheduler-mode.js";
+import type { ModelIdentity, ModelKind } from "../types.js";
 import type { InstalledCatalogEntrySummary } from "./installed-catalog.js";
 
 export type ProductAppPhase = "BOOTING" | "READY" | "DEGRADED" | "EXITING";
@@ -10,7 +11,20 @@ export type ProductSessionPhase =
   | "SWITCH_PREPARING"
   | "SWITCH_ACTIVATING"
   | "ROLLING_BACK"
-  | "ERROR";
+  | "ERROR"
+  | "DEGRADED";
+
+export interface ProductSessionSelection {
+  identity: ModelIdentity;
+  characterName: string;
+  skinName: string;
+  modelType: ModelKind;
+}
+
+export interface ProductSessionError {
+  code: "ACTIVATION_FAILED" | "SWITCH_FAILED" | "ROLLBACK_FAILED";
+  message: string;
+}
 
 export type ProductSettingsStatus = "LOADING" | "MISSING" | "VALID" | "CORRUPT";
 export type ProductCatalogStatus = "LOADING" | "READY" | "ERROR";
@@ -23,6 +37,9 @@ export interface ProductState {
   };
   session: {
     phase: ProductSessionPhase;
+    active: ProductSessionSelection | null;
+    target: ModelIdentity | null;
+    error: ProductSessionError | null;
   };
   catalog: {
     status: ProductCatalogStatus;
@@ -50,7 +67,7 @@ export class ProductStateStore {
         managementWindowOpen: false,
         settingsStatus: "LOADING",
       },
-      session: { phase: "NONE" },
+      session: { phase: "NONE", active: null, target: null, error: null },
       catalog: { status: "LOADING", entries: [], scanErrors: [] },
       scheduler,
     };
@@ -79,7 +96,14 @@ export class ProductStateStore {
 function cloneState(state: ProductState): ProductState {
   return {
     app: { ...state.app },
-    session: { ...state.session },
+    session: {
+      ...state.session,
+      active: state.session.active
+        ? { ...state.session.active, identity: { ...state.session.active.identity } }
+        : null,
+      target: state.session.target ? { ...state.session.target } : null,
+      error: state.session.error ? { ...state.session.error } : null,
+    },
     catalog: {
       status: state.catalog.status,
       entries: state.catalog.entries.map((entry) => ({
@@ -101,7 +125,7 @@ function sameState(left: ProductState, right: ProductState): boolean {
   return left.app.phase === right.app.phase
     && left.app.managementWindowOpen === right.app.managementWindowOpen
     && left.app.settingsStatus === right.app.settingsStatus
-    && left.session.phase === right.session.phase
+    && JSON.stringify(left.session) === JSON.stringify(right.session)
     && JSON.stringify(left.catalog) === JSON.stringify(right.catalog)
     && left.scheduler === right.scheduler;
 }

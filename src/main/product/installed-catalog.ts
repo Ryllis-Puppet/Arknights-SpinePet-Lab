@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
+import { loadLocalCharacterPackage } from "../local-package.js";
 import { modelIdentityFromManifest } from "../model-descriptor.js";
 import { inspectAndExerciseRuntime } from "../runtime-validator.js";
+import type { PreparedDesktopModel } from "../prepared-desktop-model.js";
 import type { CharacterManifest, ModelIdentity, ModelKind } from "../types.js";
 import { validateManifestFile } from "../validator.js";
 import { readJsonFile } from "../manifest-store.js";
@@ -42,6 +44,7 @@ export interface InstalledCatalogOptions {
 
 interface Candidate extends InstalledCatalogEntrySummary {
   sourceKey: string;
+  manifestPath: string;
 }
 
 interface DiscoveredManifests {
@@ -52,6 +55,7 @@ interface DiscoveredManifests {
 export class InstalledCatalog {
   readonly #root: string;
   readonly #inspectPackage: InstalledPackageInspector;
+  #launchableManifests = new Map<string, string>();
 
   constructor(options: InstalledCatalogOptions) {
     this.#root = resolve(options.characterPackagesRoot);
@@ -66,12 +70,49 @@ export class InstalledCatalog {
       candidates.push(await this.#scanOne(manifestPath, signal));
     }
     candidates.sort((left, right) => compareText(left.sourceKey, right.sourceKey));
-    const entries = deduplicate(candidates)
-      .sort((left, right) => compareText(entrySortKey(left), entrySortKey(right)))
-      .map(stripSourceKey);
+    const deduplicated = deduplicate(candidates)
+      .sort((left, right) => compareText(entrySortKey(left), entrySortKey(right)));
+    this.#launchableManifests = new Map(deduplicated.flatMap((entry) => (
+      entry.launchable && entry.identity
+        ? [[identityKey(entry.identity), entry.manifestPath] as const]
+        : []
+    )));
+    const entries = deduplicated.map(stripInternalFields);
     return {
       entries,
       scanErrors: discovered.scanErrors.map((error) => redactPath(error, this.#root)),
+    };
+  }
+
+  async prepareInstalled(
+    identity: ModelIdentity,
+    signal?: AbortSignal,
+  ): Promise<PreparedDesktopModel> {
+    const manifestPath = this.#launchableManifests.get(identityKey(identity));
+    if (!manifestPath) {
+      throw new Error("该模型不存在、校验失败或存在 identity 冲突，因此不可启动");
+    }
+    signal?.throwIfAborted();
+    const localPackage = await loadLocalCharacterPackage(manifestPath, signal);
+    const actualIdentity = modelIdentityFromManifest(localPackage.manifest);
+    if (identityKey(actualIdentity) !== identityKey(identity)) {
+      throw new Error("模型 manifest identity 在 catalog 扫描后发生变化");
+    }
+    const diagnostics = await inspectAndExerciseRuntime(
+      localPackage.manifest,
+      localPackage.modelDir,
+      signal,
+    );
+    signal?.throwIfAborted();
+    return {
+      request: {
+        ...actualIdentity,
+        characterName: localPackage.manifest.characterName,
+        skinName: localPackage.manifest.skin,
+        modelType: localPackage.manifest.modelType,
+      },
+      localPackage,
+      diagnostics,
     };
   }
 
@@ -83,12 +124,12 @@ export class InstalledCatalog {
       json = await readJsonFile(manifestPath, signal);
     } catch (error) {
       signal?.throwIfAborted();
-      return invalidCandidate(sourceKey, null, fallback, [
+      return invalidCandidate(manifestPath, sourceKey, null, fallback, [
         redactPath(`manifest 无法读取: ${errorMessage(error)}`, this.#root),
       ]);
     }
     if (json.status !== "valid") {
-      return invalidCandidate(sourceKey, null, fallback, [
+      return invalidCandidate(manifestPath, sourceKey, null, fallback, [
         json.status === "corrupt"
           ? `manifest JSON 无法解析: ${json.error.message}`
           : "manifest 不存在",
@@ -106,7 +147,7 @@ export class InstalledCatalog {
       if (!inspectedSummary) errors.unshift("manifest 结构无效");
       if (errors.length || !inspectedIdentity) {
         if (!inspectedIdentity) errors.unshift("manifest 缺少可用 ModelIdentity");
-        return invalidCandidate(sourceKey, inspectedIdentity, inspectedLabels, unique(errors));
+        return invalidCandidate(manifestPath, sourceKey, inspectedIdentity, inspectedLabels, unique(errors));
       }
       return {
         id: entryId(inspectedIdentity, sourceKey),
@@ -116,10 +157,11 @@ export class InstalledCatalog {
         launchable: true,
         errors: [],
         sourceKey,
+        manifestPath,
       };
     } catch (error) {
       signal?.throwIfAborted();
-      return invalidCandidate(sourceKey, identity, labels, [
+      return invalidCandidate(manifestPath, sourceKey, identity, labels, [
         redactPath(errorMessage(error), this.#root),
       ]);
     }
@@ -217,6 +259,7 @@ function labelsFromPath(sourceKey: string): Pick<
 }
 
 function invalidCandidate(
+  manifestPath: string,
   sourceKey: string,
   identity: ModelIdentity | null,
   labels: Pick<InstalledCatalogEntrySummary, "characterName" | "skinName" | "modelType">,
@@ -230,6 +273,7 @@ function invalidCandidate(
     launchable: false,
     errors: unique(errors),
     sourceKey,
+    manifestPath,
   };
 }
 
@@ -266,8 +310,8 @@ function deduplicate(candidates: Candidate[]): Candidate[] {
   return entries;
 }
 
-function stripSourceKey(candidate: Candidate): InstalledCatalogEntrySummary {
-  const { sourceKey: _sourceKey, ...summary } = candidate;
+function stripInternalFields(candidate: Candidate): InstalledCatalogEntrySummary {
+  const { sourceKey: _sourceKey, manifestPath: _manifestPath, ...summary } = candidate;
   return summary;
 }
 

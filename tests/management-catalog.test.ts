@@ -35,6 +35,8 @@ describe("management installed catalog view model", () => {
         validityLabel: "有效",
         validityKind: "valid",
         failureReason: "—",
+        identity: { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/基建" },
+        launchable: true,
       },
       {
         id: "invalid:broken",
@@ -44,6 +46,8 @@ describe("management installed catalog view model", () => {
         validityLabel: "校验失败",
         validityKind: "invalid",
         failureReason: "model.skel SHA-256 不符；runtime 校验失败",
+        identity: null,
+        launchable: false,
       },
     ]);
   });

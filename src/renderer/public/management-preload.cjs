@@ -12,4 +12,7 @@ contextBridge.exposeInMainWorld("spinePetProduct", {
   requestExit() {
     return ipcRenderer.invoke("product:command", { command: "exit" });
   },
+  activate(identity) {
+    return ipcRenderer.invoke("product:command", { command: "activate", identity });
+  },
 });

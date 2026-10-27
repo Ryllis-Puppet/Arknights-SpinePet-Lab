@@ -14,6 +14,7 @@ describe("product IPC", () => {
     const state = new ProductStateStore("legacy");
     const sender = { isDestroyed: () => false, send: vi.fn() };
     const exit = vi.fn();
+    const activate = vi.fn(() => ({ accepted: true, outcome: "activated" }));
     const dispose = installProductIpc({
       ipcMain: {
         handle: (channel, handler) => { handlers.set(channel, handler); },
@@ -22,6 +23,7 @@ describe("product IPC", () => {
       state,
       getAuthorizedSender: () => sender,
       requestExit: exit,
+      activate,
     });
 
     const getSnapshot = handlers.get(PRODUCT_GET_SNAPSHOT_CHANNEL)!;
@@ -31,6 +33,19 @@ describe("product IPC", () => {
 
     const command = handlers.get(PRODUCT_COMMAND_CHANNEL)!;
     expect(() => command({ sender }, { command: "launch" })).toThrow("Invalid product command");
+    expect(() => command({ sender }, {
+      command: "activate",
+      identity: { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/基建", path: "C:/escape" },
+    })).toThrow("Invalid product command");
+    expect(command({ sender }, {
+      command: "activate",
+      identity: { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/基建" },
+    })).toEqual({ accepted: true, outcome: "activated" });
+    expect(activate).toHaveBeenCalledWith({
+      characterId: "char_a",
+      skinId: "skin_a",
+      modelId: "skin_a/基建",
+    });
     expect(command({ sender }, { command: "exit" })).toEqual({ accepted: true });
     expect(exit).toHaveBeenCalledOnce();
 

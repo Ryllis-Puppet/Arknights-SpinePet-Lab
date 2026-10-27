@@ -17,7 +17,7 @@
         <div class="pet-mark" aria-hidden="true">SP</div>
         <div>
           <h2 id="empty-title">当前没有运行中的桌宠</h2>
-          <p>角色安装与启动将在后续产品切片开放。现在可以安全关闭此窗口；SpinePet 会留在系统托盘中。</p>
+          <p id="session-summary">请选择下方已校验的本地模型启动桌宠。关闭管理中心不会停止运行中的桌宠。</p>
         </div>
       </section>
 
@@ -44,6 +44,11 @@
             <tbody id="catalog-body"></tbody>
           </table>
         </div>
+      </section>
+
+      <section class="session-actions" aria-label="桌宠操作">
+        <p>请选择一个校验有效的本地模型。</p>
+        <button id="activate-button" type="button" disabled>启动桌宠</button>
       </section>
 
       <section class="diagnostics" aria-label="应用状态">

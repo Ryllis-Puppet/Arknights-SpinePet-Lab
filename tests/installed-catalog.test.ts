@@ -58,6 +58,47 @@ describe("InstalledCatalog", () => {
     expect(JSON.stringify(snapshot)).not.toContain(root);
   });
 
+  it("revalidates the committed files immediately before preparing a launch", async () => {
+    const root = await temporaryRoot();
+    const target = join(root, "银灰", "默认", "基建");
+    await cp(
+      join(process.cwd(), "assets", "characters", "银灰", "默认", "基建"),
+      target,
+      { recursive: true },
+    );
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root });
+    const snapshot = await catalog.scan();
+    const identity = snapshot.entries[0]?.identity;
+    expect(identity).toBeTruthy();
+    await expect(catalog.prepareInstalled(identity!)).resolves.toMatchObject({
+      request: { ...identity, characterName: "银灰", skinName: "默认", modelType: "基建" },
+      localPackage: { modelDir: target },
+    });
+
+    const manifest = JSON.parse(await readFile(join(target, "manifest.json"), "utf8")) as CharacterManifest;
+    await writeFile(join(target, manifest.skeleton), "tampered after scan", "utf8");
+
+    await expect(catalog.prepareInstalled(identity!)).rejects.toThrow(/SHA-256|校验失败/);
+  });
+
+  it("never prepares an identity that is absent or conflicted in the current scan", async () => {
+    const root = await temporaryRoot();
+    const duplicate = manifest("char_dup", "重复角色", "skin", "皮肤", "基建");
+    await writeManifest(root, duplicate, "copy-a");
+    await writeManifest(root, duplicate, "copy-b");
+    const catalog = new InstalledCatalog({
+      characterPackagesRoot: root,
+      inspectPackage: fakeInspector(),
+    });
+    await catalog.scan();
+
+    await expect(catalog.prepareInstalled({
+      characterId: "char_dup",
+      skinId: "skin",
+      modelId: "skin/基建",
+    })).rejects.toThrow(/不可启动|冲突|不存在/);
+  });
+
   it("sorts multiple characters, skins, and models by stable identity", async () => {
     const root = await temporaryRoot();
     const manifests = [

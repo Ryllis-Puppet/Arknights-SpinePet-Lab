@@ -87,6 +87,11 @@ th { color: #66717b; font-size: 12px; font-weight: 600; white-space: nowrap; }
 td[data-kind="valid"] { color: #27734a; font-weight: 700; }
 td[data-kind="invalid"] { color: #b52f32; font-weight: 700; }
 .failure-reason { min-width: 220px; color: #626d77; line-height: 1.5; }
+tr[data-selectable="true"] { cursor: pointer; }
+tr[data-selectable="true"]:hover { background: #f3f6f8; }
+tr[data-selected="true"] { background: #e8eef3; outline: 2px solid #687b8d; outline-offset: -2px; }
+.session-actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.session-actions p { margin: 0; color: #66717b; }
 
 .diagnostics dl {
   display: grid;

@@ -1,4 +1,5 @@
 import type { InstalledCatalogEntrySummary } from "../main/product/installed-catalog";
+import type { ModelIdentity } from "../main/types";
 
 export interface InstalledCatalogRow {
   id: string;
@@ -8,6 +9,8 @@ export interface InstalledCatalogRow {
   validityLabel: string;
   validityKind: "valid" | "invalid";
   failureReason: string;
+  identity: ModelIdentity | null;
+  launchable: boolean;
 }
 
 export function toInstalledCatalogRows(
@@ -21,5 +24,7 @@ export function toInstalledCatalogRows(
     validityLabel: entry.validity === "VALID" ? "有效" : "校验失败",
     validityKind: entry.validity === "VALID" ? "valid" : "invalid",
     failureReason: entry.errors.length ? entry.errors.join("；") : "—",
+    identity: entry.identity ? { ...entry.identity } : null,
+    launchable: entry.launchable,
   }));
 }

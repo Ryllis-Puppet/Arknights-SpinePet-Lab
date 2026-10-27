@@ -72,6 +72,7 @@ describe("ProductApplication", () => {
         reportError: vi.fn(),
       },
       installIpc: () => disposeIpc,
+      disposeSession: vi.fn(),
     });
 
     await application.start();
@@ -142,6 +143,7 @@ describe("ProductApplication", () => {
         reportError,
       },
       installIpc: () => vi.fn(),
+      disposeSession: vi.fn(),
     });
 
     await application.start();
@@ -192,6 +194,7 @@ describe("ProductApplication", () => {
       }), vi.fn(), vi.fn()),
       host: { onSecondInstance: () => vi.fn(), quit: vi.fn(), reportError: vi.fn() },
       installIpc: () => vi.fn(),
+      disposeSession: vi.fn(),
     });
 
     await application.start();
