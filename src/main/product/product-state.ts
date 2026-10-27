@@ -22,7 +22,7 @@ export interface ProductSessionSelection {
 }
 
 export interface ProductSessionError {
-  code: "ACTIVATION_FAILED" | "SWITCH_FAILED" | "ROLLBACK_FAILED";
+  code: "ACTIVATION_FAILED" | "SWITCH_FAILED" | "ROLLBACK_FAILED" | "SETTINGS_WRITE_FAILED";
   message: string;
 }
 

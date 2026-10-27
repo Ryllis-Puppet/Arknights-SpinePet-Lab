@@ -22,6 +22,10 @@ export interface DesktopSessionCoordinatorFactory {
   create(prepared: PreparedDesktopModel): Promise<SwitchableDesktopSession<PreparedDesktopModel>>;
 }
 
+export interface DesktopSessionCoordinatorPersistence {
+  saveLastActiveModel(identity: ModelIdentity): Promise<void>;
+}
+
 export type SessionCommandResult =
   | { accepted: true; outcome: "activated" | "switched" }
   | { accepted: false; reason: Extract<ModelSwitchResult, { switched: false }>["reason"] };
@@ -30,6 +34,7 @@ export interface DesktopSessionCoordinatorOptions {
   state: ProductStateStore;
   catalog: DesktopSessionCoordinatorCatalog;
   factory: DesktopSessionCoordinatorFactory;
+  persistence?: DesktopSessionCoordinatorPersistence;
   reportError?(error: unknown): void;
 }
 
@@ -79,6 +84,7 @@ export class DesktopSessionCoordinator {
         target: null,
         error: null,
       }));
+      await this.#persistLastActiveModel(prepared.request);
       return { accepted: true, outcome: "activated" };
     } catch (error) {
       if (this.#stale(commandRevision) || controller.signal.aborted) {
@@ -151,6 +157,7 @@ export class DesktopSessionCoordinator {
           target: null,
           error: null,
         }));
+        await this.#persistLastActiveModel(transaction.current.prepared.request);
         return { accepted: true, outcome: "switched" };
       }
       if (result.reason === "rollback-failed") {
@@ -199,6 +206,29 @@ export class DesktopSessionCoordinator {
 
   #stale(commandRevision: number): boolean {
     return this.#disposed || commandRevision !== this.#commandRevision;
+  }
+
+  async #persistLastActiveModel(identity: ModelIdentity): Promise<void> {
+    if (!this.options.persistence) return;
+    const stableIdentity: ModelIdentity = {
+      characterId: identity.characterId,
+      skinId: identity.skinId,
+      modelId: identity.modelId,
+    };
+    try {
+      await this.options.persistence.saveLastActiveModel(stableIdentity);
+    } catch (error) {
+      const persistenceError = new Error(
+        `无法保存最近启动的模型：${errorMessage(error)}`,
+        { cause: error },
+      );
+      this.options.reportError?.(persistenceError);
+      if (this.#disposed) return;
+      this.options.state.update((current) => updateSession(current, {
+        ...current.session,
+        error: { code: "SETTINGS_WRITE_FAILED", message: persistenceError.message },
+      }));
+    }
   }
 }
 

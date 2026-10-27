@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { productPathsFromUserData } from "../src/main/product/product-paths.js";
 import { ProductSettingsStore } from "../src/main/product/product-settings.js";
+import type { ModelIdentity } from "../src/main/types.js";
 
 const created: string[] = [];
 
@@ -61,5 +62,56 @@ describe("ProductSettingsStore", () => {
       managementWindowBounds: { x: 10, y: 20, width: 900, height: 640 },
     });
     expect(await readdir(root)).toEqual(["product-settings.json"]);
+  });
+
+  it("stores only a stable ModelIdentity for the last active model", async () => {
+    const { store, settingsFile } = await createStore();
+    const identity: ModelIdentity = {
+      characterId: "char_1037_amiya3",
+      skinId: "默认",
+      modelId: "默认/基建",
+    };
+
+    await store.saveLastActiveModel(identity);
+
+    await expect(store.load()).resolves.toEqual({
+      status: "valid",
+      settings: { version: 1, lastActiveModel: identity },
+    });
+    const source = await readFile(settingsFile, "utf8");
+    expect(source).not.toContain("modelDir");
+    expect(source).not.toContain("desktop-positions");
+    expect(source).not.toContain("homeAnchor");
+  });
+
+  it("serializes successful identity writes so an older async commit cannot win", async () => {
+    const cacheRoot = join(process.cwd(), ".cache");
+    await mkdir(cacheRoot, { recursive: true });
+    const root = await mkdtemp(join(cacheRoot, "product-settings-ordered-"));
+    created.push(root);
+    const paths = productPathsFromUserData(root);
+    const commits: Array<{ value: unknown; release(): void }> = [];
+    const commit = vi.fn((_path: string, value: unknown) => new Promise<void>((resolve) => {
+      commits.push({ value, release: resolve });
+    }));
+    const store = new ProductSettingsStore(paths, { commit });
+    const first = store.saveLastActiveModel({
+      characterId: "char_old", skinId: "skin_old", modelId: "old/基建",
+    });
+    const latest = store.saveLastActiveModel({
+      characterId: "char_new", skinId: "skin_new", modelId: "new/正面",
+    });
+
+    await vi.waitFor(() => expect(commits).toHaveLength(1));
+    commits[0]!.release();
+    await vi.waitFor(() => expect(commits).toHaveLength(2));
+    expect(commits[1]!.value).toEqual({
+      version: 1,
+      lastActiveModel: {
+        characterId: "char_new", skinId: "skin_new", modelId: "new/正面",
+      },
+    });
+    commits[1]!.release();
+    await expect(Promise.all([first, latest])).resolves.toEqual([undefined, undefined]);
   });
 });

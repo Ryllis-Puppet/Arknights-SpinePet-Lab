@@ -64,6 +64,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     state,
     catalog,
     factory: desktopFactory,
+    persistence: settings,
     reportError: (error) => console.error("[product] desktop session failed", error),
   });
   const managementWindow = new ManagementWindowController({

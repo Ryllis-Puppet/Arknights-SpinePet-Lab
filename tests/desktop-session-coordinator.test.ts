@@ -20,6 +20,48 @@ const identityB: ModelIdentity = {
 };
 
 describe("DesktopSessionCoordinator initial activation", () => {
+  it("persists the stable identity only after a real session activates", async () => {
+    const state = new ProductStateStore("legacy");
+    const prepared = preparedModel(identityA, "角色 A", "皮肤 A");
+    const saveLastActiveModel = vi.fn(async () => undefined);
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: { prepareInstalled: async () => prepared },
+      factory: { create: async () => fakeRuntime(prepared) },
+      persistence: { saveLastActiveModel },
+    });
+
+    await expect(coordinator.activate(identityA)).resolves.toEqual({
+      accepted: true, outcome: "activated",
+    });
+    expect(saveLastActiveModel).toHaveBeenCalledWith(identityA);
+  });
+
+  it("reports settings write failure without stopping the activated pet", async () => {
+    const state = new ProductStateStore("legacy");
+    const prepared = preparedModel(identityA, "角色 A", "皮肤 A");
+    const runtime = fakeRuntime(prepared);
+    const reportError = vi.fn();
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: { prepareInstalled: async () => prepared },
+      factory: { create: async () => runtime },
+      persistence: { saveLastActiveModel: async () => { throw new Error("disk full"); } },
+      reportError,
+    });
+
+    await expect(coordinator.activate(identityA)).resolves.toEqual({
+      accepted: true, outcome: "activated",
+    });
+    expect(coordinator.current).toBe(runtime);
+    expect(state.snapshot().session).toMatchObject({
+      phase: "ACTIVE",
+      active: { identity: identityA },
+      error: { code: "SETTINGS_WRITE_FAILED", message: "无法保存最近启动的模型：disk full" },
+    });
+    expect(reportError).toHaveBeenCalledOnce();
+  });
+
   it("publishes NONE -> ACTIVATING -> ACTIVE and owns the one active session", async () => {
     const state = new ProductStateStore("legacy");
     const phases: string[] = [];
@@ -124,6 +166,58 @@ describe("DesktopSessionCoordinator initial activation", () => {
 });
 
 describe("DesktopSessionCoordinator installed-model switch", () => {
+  it("updates persistence only when the target switch commits", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+    const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+    const saveLastActiveModel = vi.fn(async () => undefined);
+    const runtimes = [fakeRuntime(preparedA), fakeRuntime(preparedB)];
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: catalogFor(preparedA, preparedB),
+      factory: { create: async () => runtimes.shift()! },
+      persistence: { saveLastActiveModel },
+    });
+    await coordinator.activate(identityA);
+
+    await coordinator.activate(identityB);
+
+    expect(saveLastActiveModel.mock.calls).toEqual([[identityA], [identityB]]);
+  });
+
+  it.each(["prepare-failed", "activation-failed", "rollback-failed"] as const)(
+    "does not overwrite the committed identity when switching ends in %s",
+    async (failure) => {
+      const state = new ProductStateStore("legacy");
+      const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+      const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+      const saveLastActiveModel = vi.fn(async () => undefined);
+      const create = vi.fn().mockResolvedValueOnce(fakeRuntime(preparedA));
+      if (failure !== "prepare-failed") {
+        create.mockRejectedValueOnce(new Error("target failed"));
+        if (failure === "activation-failed") create.mockResolvedValueOnce(fakeRuntime(preparedA));
+        else create.mockRejectedValueOnce(new Error("rollback failed"));
+      }
+      const coordinator = new DesktopSessionCoordinator({
+        state,
+        catalog: {
+          prepareInstalled: async (identity) => {
+            if (identity.characterId === identityA.characterId) return preparedA;
+            if (failure === "prepare-failed") throw new Error("prepare failed");
+            return preparedB;
+          },
+        },
+        factory: { create },
+        persistence: { saveLastActiveModel },
+      });
+      await coordinator.activate(identityA);
+
+      await coordinator.activate(identityB);
+
+      expect(saveLastActiveModel.mock.calls).toEqual([[identityA]]);
+    },
+  );
+
   it("switches character, skin, and model through the production transaction", async () => {
     const state = new ProductStateStore("legacy");
     const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
