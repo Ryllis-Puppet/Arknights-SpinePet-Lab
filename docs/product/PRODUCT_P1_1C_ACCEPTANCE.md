@@ -183,3 +183,32 @@ P1.1C 已实现最后一次成功激活模型的持久化，以及产品模式�
 - 持久化、启动恢复为两个独立提交；本报告作为第三个独立验收提交。
 
 提交本报告后停止，等待 owner 执行第 10 节的真实拖动复验并进行 P1.1C 人工验收。不自动创建 `product-p1.1c` tag，不冻结 P1.1C，不进入 P1.2。
+
+## 12. Owner 最终人工验收与冻结结论
+
+确认日期：2026-10-28。
+
+第 10 节记录的是 Codex 自动化验收当时的真实限制：Windows 安全自动化无法穿过透明桌宠的 mouse-passthrough 命中角色像素，因此没有自动执行真实鼠标拖动。该历史记录原样保留，不回写为自动化通过，也不以系统窗口移动、截图、PID、日志或推测代替人工证据。
+
+Owner 随后在真实 Windows 环境中完成并确认：
+
+1. 鼠标可以直接拖动透明桌宠。
+2. `NEARBY` 模式下拖拽会正确更新 Home Anchor。
+3. 正常退出后重新启动，会自动恢复上次成功角色。
+4. 桌宠位置及活动中心能够正确恢复。
+5. 退出后没有本项目进程残留。
+
+以上五项为 owner 人工确认，不是 Codex 自动化观察。由此，第 10 节的真实 Drag 阻断项已由 owner 人工验证通过，P1.1C 最终 Windows 人工验收结论为 PASS。
+
+冻结前 Codex 另行执行完整 `npm run verify`，自动化证据为：
+
+- Vitest：49 个测试文件、397 项测试全部通过。
+- strict TypeScript main/renderer：通过。
+- production build：通过。
+- runtime acceptance：2 个测试文件、3 项测试通过。
+- player、默认 desktop、Special、non-Amiya 和生产 switch Electron/WebGL acceptance：全部通过。
+- Scheduler 默认值与实际 acceptance 状态保持 `legacy`。
+- 原 CLI 桌宠入口及角色/皮肤切换 acceptance 未回归。
+- acceptance 完成并等待 3 秒后，以仓库路径过滤 Electron Main、Renderer、GPU 与 Helper，残留进程数为 0。
+
+本轮最终冻结只修改本验收文档，不修改正式生产功能代码。正式冻结提交将创建 annotated tag `product-p1.1c`；既有 `product-p1.1b`、`product-p1.1a`、`product-p1.0` 和 `debt-convergence-v2-final` 保持不变。冻结完成后停止，等待下一阶段指令，不进入 P1.2。
