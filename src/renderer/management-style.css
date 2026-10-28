@@ -89,10 +89,14 @@ h2 { margin: 0 0 8px; font-size: 22px; }
 .search-skin { padding: 14px 16px; border-radius: 10px; background: #f3f6f8; }
 .search-skin h4 { margin: 0 0 10px; font-size: 14px; }
 .search-models { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.search-models li { display: grid; grid-template-columns: minmax(100px, 0.7fr) minmax(150px, 1fr) minmax(180px, 1.4fr); gap: 12px; font-size: 13px; }
+.search-models li { display: grid; grid-template-columns: minmax(90px, 0.6fr) minmax(140px, 1fr) minmax(160px, 1.2fr) minmax(190px, 1.4fr); gap: 12px; align-items: start; font-size: 13px; }
 .search-models [data-kind="valid"] { color: #27734a; font-weight: 700; }
 .search-models [data-kind="invalid"] { color: #b52f32; font-weight: 700; }
 .search-models [data-kind="missing"] { color: #66717b; }
+.search-model-action { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.search-model-action button { padding: 6px 11px; font-size: 12px; }
+.search-model-action small { flex-basis: 100%; color: #66717b; line-height: 1.45; }
+.search-model-action small[data-kind="error"] { color: #b52f32; }
 
 .section-heading {
   display: flex;

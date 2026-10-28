@@ -142,6 +142,36 @@ describe("DownloadJobCoordinator", () => {
     await exit;
     expect(state.snapshot().download.phase).toBe("INSTALLED");
   });
+
+  it("coalesces bursty byte progress before publishing revisioned snapshots", async () => {
+    const state = activeState();
+    const selection = trustedSelection();
+    const phases: string[] = [];
+    state.subscribe((snapshot) => phases.push(snapshot.download.phase));
+    const coordinator = new DownloadJobCoordinator({
+      state,
+      resolveSelection: () => selection,
+      install: async (_selection, _signal, report) => {
+        for (let index = 1; index <= 20; index += 1) {
+          report({
+            phase: "DOWNLOADING",
+            filesCompleted: 0,
+            filesTotal: 3,
+            bytesReceived: index * 1024,
+            bytesTotal: null,
+          });
+        }
+        return selection.modelIdentity;
+      },
+      createJobId: () => "job-coalesced",
+    });
+
+    expect(coordinator.start("install-coalesced", "search-1", selection.modelIdentity))
+      .toMatchObject({ accepted: true });
+    await vi.waitFor(() => expect(state.snapshot().download.phase).toBe("INSTALLED"));
+
+    expect(phases.filter((phase) => phase === "DOWNLOADING").length).toBeLessThanOrEqual(2);
+  });
 });
 
 function activeState(): ProductStateStore {

@@ -44,6 +44,9 @@ interface ActiveJob {
   jobId: string;
   controller: AbortController;
   settled?: Promise<void>;
+  progressPublished: boolean;
+  pendingProgress: DownloadJobProgress | undefined;
+  progressTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 export class DownloadJobCoordinator {
@@ -64,6 +67,9 @@ export class DownloadJobCoordinator {
       requestId,
       jobId: (this.options.createJobId ?? randomUUID)(),
       controller: new AbortController(),
+      progressPublished: false,
+      pendingProgress: undefined,
+      progressTimer: undefined,
     };
     this.#active = active;
     this.#publish({
@@ -112,16 +118,11 @@ export class DownloadJobCoordinator {
         active.controller.signal,
         (progress) => {
           if (this.#active !== active) return;
-          this.#publish({
-            ...this.options.state.snapshot().download,
-            ...progress,
-            identity: { ...selection.modelIdentity },
-            error: null,
-            canCancel: progress.phase !== "COMMITTING",
-          });
+          this.#reportProgress(active, selection, progress);
         },
       );
       if (this.#active !== active) return;
+      this.#flushProgress(active, selection);
       const current = this.options.state.snapshot().download;
       this.#publish({
         ...current,
@@ -132,6 +133,7 @@ export class DownloadJobCoordinator {
       });
     } catch (error) {
       if (this.#active !== active) return;
+      this.#flushProgress(active, selection);
       if (active.controller.signal.aborted) {
         const current = this.options.state.snapshot().download;
         this.#publish({ ...current, phase: "CANCELLED", error: null, canCancel: false });
@@ -146,8 +148,52 @@ export class DownloadJobCoordinator {
         });
       }
     } finally {
+      if (active.progressTimer) clearTimeout(active.progressTimer);
       if (this.#active === active) this.#active = undefined;
     }
+  }
+
+  #reportProgress(
+    active: ActiveJob,
+    selection: TrustedDownloadSelection,
+    progress: DownloadJobProgress,
+  ): void {
+    if (progress.phase !== "DOWNLOADING") {
+      this.#flushProgress(active, selection);
+      this.#publishProgress(selection, progress);
+      return;
+    }
+    if (!active.progressPublished) {
+      active.progressPublished = true;
+      this.#publishProgress(selection, progress);
+      return;
+    }
+    active.pendingProgress = progress;
+    if (active.progressTimer) return;
+    active.progressTimer = setTimeout(() => {
+      active.progressTimer = undefined;
+      if (this.#active === active) this.#flushProgress(active, selection);
+    }, 50);
+  }
+
+  #flushProgress(active: ActiveJob, selection: TrustedDownloadSelection): void {
+    if (active.progressTimer) {
+      clearTimeout(active.progressTimer);
+      active.progressTimer = undefined;
+    }
+    const pending = active.pendingProgress;
+    active.pendingProgress = undefined;
+    if (pending) this.#publishProgress(selection, pending);
+  }
+
+  #publishProgress(selection: TrustedDownloadSelection, progress: DownloadJobProgress): void {
+    this.#publish({
+      ...this.options.state.snapshot().download,
+      ...progress,
+      identity: { ...selection.modelIdentity },
+      error: null,
+      canCancel: progress.phase !== "COMMITTING",
+    });
   }
 
   #publish(download: ProductDownloadState): void {

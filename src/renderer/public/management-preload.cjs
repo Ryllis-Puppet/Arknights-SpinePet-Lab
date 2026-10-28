@@ -21,4 +21,10 @@ contextBridge.exposeInMainWorld("spinePetProduct", {
   cancelSearch(requestId) {
     return ipcRenderer.invoke("product:command", { command: "cancel-search", requestId });
   },
+  install(requestId, searchId, identity) {
+    return ipcRenderer.invoke("product:command", { command: "install", requestId, searchId, identity });
+  },
+  cancelInstall(jobId) {
+    return ipcRenderer.invoke("product:command", { command: "cancel-install", jobId });
+  },
 });

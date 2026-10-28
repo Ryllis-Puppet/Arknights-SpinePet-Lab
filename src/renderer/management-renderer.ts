@@ -16,6 +16,12 @@ interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
   }>;
   search(requestId: string, name: string): Promise<{ accepted: boolean; reason?: string }>;
   cancelSearch(requestId: string): Promise<{ accepted: boolean; reason?: string }>;
+  install(
+    requestId: string,
+    searchId: string,
+    identity: NonNullable<ProductSnapshot["download"]["identity"]>,
+  ): Promise<{ accepted: boolean; jobId?: string; reason?: string }>;
+  cancelInstall(jobId: string): Promise<{ accepted: boolean; reason?: string }>;
 }
 
 declare global {
@@ -86,14 +92,7 @@ searchCancel.addEventListener("click", () => {
 
 activateButton.addEventListener("click", () => {
   if (!selectedIdentity || !latestSnapshot) return;
-  activateButton.disabled = true;
-  status.textContent = latestSnapshot.session.active ? "正在切换桌宠…" : "正在启动桌宠…";
-  void window.spinePetProduct.activate(selectedIdentity).then((result) => {
-    if (!result.accepted) status.textContent = `操作未完成：${result.reason ?? "未知错误"}`;
-  }).catch((error: unknown) => {
-    status.textContent = `启动请求失败：${String(error)}`;
-    activateButton.disabled = false;
-  });
+  requestActivation(selectedIdentity, activateButton);
 });
 
 exitButton.addEventListener("click", () => {
@@ -143,10 +142,17 @@ function render(snapshot: ProductSnapshot): void {
 }
 
 function renderSearch(snapshot: ProductSnapshot): void {
-  const view = toManagementSearchView(snapshot.search);
+  const view = toManagementSearchView(
+    snapshot.search,
+    snapshot.catalog.entries,
+    snapshot.download,
+    snapshot.session.active !== null,
+  );
   searchStatus.textContent = view.message;
   searchStatus.dataset.kind = view.phase === "FAILED" || view.phase === "NOT_FOUND" ? "error" : "status";
-  searchButton.disabled = view.phase === "SEARCHING" || snapshot.app.phase === "EXITING";
+  searchButton.disabled = view.phase === "SEARCHING"
+    || installBusy(snapshot)
+    || snapshot.app.phase === "EXITING";
   searchCancel.hidden = !view.canCancel;
   searchCancel.disabled = !view.canCancel;
   if (view.phase === "SUCCEEDED") searchName.value = snapshot.search.query;
@@ -175,12 +181,104 @@ function renderSearch(snapshot: ProductSnapshot): void {
       installation.dataset.kind = model.installationKind;
       const capabilities = document.createElement("span");
       capabilities.textContent = model.capabilityLabel;
-      item.append(type, installation, capabilities);
+      const actionArea = document.createElement("div");
+      actionArea.className = "search-model-action";
+      const action = document.createElement("button");
+      action.type = "button";
+      action.textContent = model.actionLabel;
+      action.disabled = model.actionDisabled || snapshot.app.phase === "EXITING"
+        || (model.action === "activate" && sessionTransitioning(snapshot));
+      if (model.action === "download" || model.action === "retry") {
+        action.addEventListener("click", () => requestInstall(model.identity, action));
+      } else if (model.action === "activate") {
+        action.addEventListener("click", () => requestActivation(model.identity, action));
+      }
+      actionArea.append(action);
+      if (model.canCancel && model.jobId) {
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "secondary";
+        cancel.textContent = "取消";
+        cancel.addEventListener("click", () => requestInstallCancellation(model.jobId!, cancel));
+        actionArea.append(cancel);
+      }
+      if (model.progressLabel) {
+        const progress = document.createElement("small");
+        progress.textContent = model.progressLabel;
+        progress.dataset.kind = snapshot.download.phase === "FAILED" ? "error" : "status";
+        actionArea.append(progress);
+      }
+      item.append(type, installation, capabilities, actionArea);
       return item;
     }));
     section.append(heading, models);
     return section;
   }));
+}
+
+function requestInstall(
+  identity: NonNullable<ProductSnapshot["download"]["identity"]>,
+  button: HTMLButtonElement,
+): void {
+  const searchId = latestSnapshot?.search.searchId;
+  if (!searchId) return;
+  button.disabled = true;
+  searchStatus.textContent = "正在创建受控安装任务…";
+  void window.spinePetProduct.install(crypto.randomUUID(), searchId, identity).then((result) => {
+    if (!result.accepted) {
+      searchStatus.textContent = `安装请求未接受：${result.reason ?? "未知错误"}`;
+      searchStatus.dataset.kind = "error";
+      button.disabled = false;
+    }
+  }).catch((error: unknown) => {
+    searchStatus.textContent = `安装请求失败：${String(error)}`;
+    searchStatus.dataset.kind = "error";
+    button.disabled = false;
+  });
+}
+
+function requestInstallCancellation(jobId: string, button: HTMLButtonElement): void {
+  button.disabled = true;
+  void window.spinePetProduct.cancelInstall(jobId).then((result) => {
+    if (!result.accepted) {
+      searchStatus.textContent = `取消未接受：${result.reason ?? "未知错误"}`;
+      searchStatus.dataset.kind = "error";
+      button.disabled = false;
+    }
+  }).catch((error: unknown) => {
+    searchStatus.textContent = `取消请求失败：${String(error)}`;
+    searchStatus.dataset.kind = "error";
+    button.disabled = false;
+  });
+}
+
+function requestActivation(
+  identity: NonNullable<ProductSnapshot["catalog"]["entries"][number]["identity"]>,
+  button: HTMLButtonElement,
+): void {
+  if (!latestSnapshot) return;
+  button.disabled = true;
+  status.textContent = latestSnapshot.session.active ? "正在切换桌宠…" : "正在启动桌宠…";
+  void window.spinePetProduct.activate(identity).then((result) => {
+    if (!result.accepted) status.textContent = `操作未完成：${result.reason ?? "未知错误"}`;
+  }).catch((error: unknown) => {
+    status.textContent = `启动请求失败：${String(error)}`;
+    button.disabled = false;
+  });
+}
+
+function sessionTransitioning(snapshot: ProductSnapshot): boolean {
+  return snapshot.session.phase === "ACTIVATING"
+    || snapshot.session.phase === "SWITCH_PREPARING"
+    || snapshot.session.phase === "SWITCH_ACTIVATING"
+    || snapshot.session.phase === "ROLLING_BACK";
+}
+
+function installBusy(snapshot: ProductSnapshot): boolean {
+  return snapshot.download.phase === "QUEUED"
+    || snapshot.download.phase === "DOWNLOADING"
+    || snapshot.download.phase === "VERIFYING"
+    || snapshot.download.phase === "COMMITTING";
 }
 
 function renderCatalog(snapshot: ProductSnapshot): void {
