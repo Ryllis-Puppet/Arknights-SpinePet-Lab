@@ -21,6 +21,26 @@
         </div>
       </section>
 
+      <section class="character-search" aria-labelledby="search-title">
+        <div class="section-heading">
+          <div>
+            <p class="section-kicker">PRTS 在线目录</p>
+            <h2 id="search-title">添加角色</h2>
+          </div>
+          <p>仅查询目录；本阶段不会下载或安装资源。</p>
+        </div>
+        <form id="search-form" class="search-form" novalidate>
+          <label for="search-name">角色准确名称</label>
+          <div class="search-controls">
+            <input id="search-name" name="character-name" type="text" maxlength="80" autocomplete="off" placeholder="例如：阿米娅(医疗)" />
+            <button id="search-button" type="submit">查找</button>
+            <button id="search-cancel" type="button" class="secondary" hidden>取消</button>
+          </div>
+          <p id="search-status" class="search-status">输入 PRTS 中的准确角色名称。</p>
+        </form>
+        <div id="search-results" class="search-results" hidden></div>
+      </section>
+
       <section class="catalog" aria-labelledby="catalog-title">
         <div class="section-heading">
           <div>

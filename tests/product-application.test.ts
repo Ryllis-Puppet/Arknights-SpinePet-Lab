@@ -372,6 +372,19 @@ describe("ProductApplication", () => {
       phase: "ACTIVE",
       active: { characterName: "角色一" },
     });
+    state.update((current) => ({
+      ...current,
+      app: { ...current.app },
+      session: { ...current.session },
+      search: {
+        phase: "NOT_FOUND",
+        requestId: "request-persisted",
+        query: "不存在的角色",
+        searchId: null,
+        result: null,
+        error: { code: "NOT_FOUND", message: "没有找到" },
+      },
+    }));
 
     window.close();
     destroyed = false;
@@ -383,6 +396,11 @@ describe("ProductApplication", () => {
     expect(state.snapshot().session).toMatchObject({
       phase: "ACTIVE",
       active: { characterName: "角色一" },
+    });
+    expect(state.snapshot().search).toMatchObject({
+      phase: "NOT_FOUND",
+      requestId: "request-persisted",
+      query: "不存在的角色",
     });
     application.dispose();
   });

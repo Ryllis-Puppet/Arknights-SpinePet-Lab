@@ -72,4 +72,42 @@ describe("ProductStateStore", () => {
       identity: { characterId: "char_test" },
     });
   });
+
+  it("protects nested search results from renderer mutation", () => {
+    const store = new ProductStateStore("legacy");
+    const changed = store.update((current) => ({
+      ...current,
+      app: { ...current.app },
+      session: { ...current.session },
+      search: {
+        phase: "SUCCEEDED",
+        requestId: "request-1",
+        query: "测试角色",
+        searchId: "search-1",
+        error: null,
+        result: {
+          characterId: "char_test",
+          characterName: "测试角色",
+          skins: [{
+            skinId: "默认",
+            skinName: "默认",
+            models: [{
+              identity: { characterId: "char_test", skinId: "默认", modelId: "默认/基建" },
+              modelType: "基建",
+              installation: "NOT_INSTALLED",
+              capabilitySummary: ["move"],
+            }],
+          }],
+        },
+      },
+    }));
+
+    changed.search.result!.skins[0]!.models[0]!.identity.characterId = "renderer mutation";
+    changed.search.result!.skins[0]!.models[0]!.capabilitySummary.push("special");
+
+    expect(store.snapshot().search.result!.skins[0]!.models[0]).toMatchObject({
+      identity: { characterId: "char_test" },
+      capabilitySummary: ["move"],
+    });
+  });
 });

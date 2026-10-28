@@ -15,6 +15,8 @@ describe("product IPC", () => {
     const sender = { isDestroyed: () => false, send: vi.fn() };
     const exit = vi.fn();
     const activate = vi.fn(() => ({ accepted: true, outcome: "activated" }));
+    const search = vi.fn(() => ({ accepted: true }));
+    const cancelSearch = vi.fn(() => ({ accepted: true }));
     const dispose = installProductIpc({
       ipcMain: {
         handle: (channel, handler) => { handlers.set(channel, handler); },
@@ -24,6 +26,8 @@ describe("product IPC", () => {
       getAuthorizedSender: () => sender,
       requestExit: exit,
       activate,
+      search,
+      cancelSearch,
     });
 
     const getSnapshot = handlers.get(PRODUCT_GET_SNAPSHOT_CHANNEL)!;
@@ -48,6 +52,33 @@ describe("product IPC", () => {
     });
     expect(command({ sender }, { command: "exit" })).toEqual({ accepted: true });
     expect(exit).toHaveBeenCalledOnce();
+    expect(command({ sender }, {
+      command: "search",
+      requestId: "request-1",
+      name: "阿米娅(医疗)",
+    })).toEqual({ accepted: true });
+    expect(search).toHaveBeenCalledWith("request-1", "阿米娅(医疗)");
+    expect(command({ sender }, {
+      command: "cancel-search",
+      requestId: "request-1",
+    })).toEqual({ accepted: true });
+    expect(cancelSearch).toHaveBeenCalledWith("request-1");
+
+    for (const invalid of [
+      { command: "search", requestId: "request-2", name: "" },
+      { command: "search", requestId: "request-3", name: "https://evil.invalid/role" },
+      { command: "search", requestId: "request-4", name: "C:\\secret\\role" },
+      { command: "search", requestId: "request-5", name: "a".repeat(81) },
+      { command: "search", requestId: "bad request id", name: "阿米娅" },
+      { command: "cancel-search", requestId: "../escape" },
+    ]) {
+      expect(() => command({ sender }, invalid)).toThrow("Invalid product command");
+    }
+    expect(() => command({ sender: {} }, {
+      command: "search",
+      requestId: "request-unauthorized",
+      name: "阿米娅",
+    })).toThrow("Unauthorized");
 
     state.update((current) => ({
       ...current,

@@ -57,9 +57,12 @@ export async function hydrateResolved(
   sourcePage: string,
   internalId: string,
   assetsRoot: string,
+  signal?: AbortSignal,
 ): Promise<ResolvedCharacter> {
+  signal?.throwIfAborted();
   const metaUrl = spineMetaUrl(internalId);
-  const meta = validateMeta(await fetchJson(metaUrl));
+  const meta = validateMeta(await fetchJson(metaUrl, signal));
+  signal?.throwIfAborted();
   return normalizePrtsCharacter(
     characterName,
     sourcePage,

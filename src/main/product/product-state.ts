@@ -28,6 +28,43 @@ export interface ProductSessionError {
 
 export type ProductSettingsStatus = "LOADING" | "MISSING" | "VALID" | "CORRUPT";
 export type ProductCatalogStatus = "LOADING" | "READY" | "ERROR";
+export type ProductSearchPhase =
+  | "IDLE"
+  | "SEARCHING"
+  | "SUCCEEDED"
+  | "NOT_FOUND"
+  | "FAILED"
+  | "CANCELLED";
+
+export type ProductSearchInstallation = "VALID" | "INVALID" | "NOT_INSTALLED";
+
+export interface ProductSearchModel {
+  identity: ModelIdentity;
+  modelType: ModelKind;
+  installation: ProductSearchInstallation;
+  capabilitySummary: string[];
+}
+
+export interface ProductSearchSkin {
+  skinId: string;
+  skinName: string;
+  models: ProductSearchModel[];
+}
+
+export interface ProductSearchResult {
+  characterId: string;
+  characterName: string;
+  skins: ProductSearchSkin[];
+}
+
+export interface ProductSearchState {
+  phase: ProductSearchPhase;
+  requestId: string | null;
+  query: string;
+  searchId: string | null;
+  result: ProductSearchResult | null;
+  error: { code: "NOT_FOUND" | "FAILED"; message: string } | null;
+}
 
 export interface ProductState {
   app: {
@@ -46,6 +83,7 @@ export interface ProductState {
     entries: InstalledCatalogEntrySummary[];
     scanErrors: string[];
   };
+  search: ProductSearchState;
   scheduler: SchedulerMode;
 }
 
@@ -69,6 +107,7 @@ export class ProductStateStore {
       },
       session: { phase: "NONE", active: null, target: null, error: null },
       catalog: { status: "LOADING", entries: [], scanErrors: [] },
+      search: idleSearchState(),
       scheduler,
     };
   }
@@ -113,6 +152,7 @@ function cloneState(state: ProductState): ProductState {
       })),
       scanErrors: [...state.catalog.scanErrors],
     },
+    search: cloneSearchState(state.search),
     scheduler: state.scheduler,
   };
 }
@@ -127,5 +167,35 @@ function sameState(left: ProductState, right: ProductState): boolean {
     && left.app.settingsStatus === right.app.settingsStatus
     && JSON.stringify(left.session) === JSON.stringify(right.session)
     && JSON.stringify(left.catalog) === JSON.stringify(right.catalog)
+    && JSON.stringify(left.search) === JSON.stringify(right.search)
     && left.scheduler === right.scheduler;
+}
+
+function idleSearchState(): ProductSearchState {
+  return {
+    phase: "IDLE",
+    requestId: null,
+    query: "",
+    searchId: null,
+    result: null,
+    error: null,
+  };
+}
+
+function cloneSearchState(search: ProductSearchState): ProductSearchState {
+  return {
+    ...search,
+    result: search.result ? {
+      ...search.result,
+      skins: search.result.skins.map((skin) => ({
+        ...skin,
+        models: skin.models.map((model) => ({
+          ...model,
+          identity: { ...model.identity },
+          capabilitySummary: [...model.capabilitySummary],
+        })),
+      })),
+    } : null,
+    error: search.error ? { ...search.error } : null,
+  };
 }

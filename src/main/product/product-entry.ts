@@ -26,6 +26,10 @@ import {
   type ProductTrayHandle,
   type ProductTrayMenuItem,
 } from "./product-tray.js";
+import {
+  ProductSearchController,
+  type ProductCharacterResolver,
+} from "./product-search-controller.js";
 
 export interface ProductModeOptions {
   projectRoot: string;
@@ -36,6 +40,7 @@ export interface ProductModeOptions {
   setExitRequest(request: () => void): void;
   setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
   setDesktopMenu(controller: ProductDesktopMenuController): void;
+  createCharacterResolver(characterPackagesRoot: string): ProductCharacterResolver;
   acceptanceActivationFaultAtCreate?: number;
 }
 
@@ -49,6 +54,11 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
   const settings = new ProductSettingsStore(paths);
   const catalog = new InstalledCatalog({ characterPackagesRoot: paths.characterPackagesRoot });
+  const search = new ProductSearchController({
+    state,
+    resolver: options.createCharacterResolver(paths.characterPackagesRoot),
+    reportError: (error) => console.error("[product] PRTS search failed", error),
+  });
   let activationCreateCount = 0;
   const desktopFactory: DesktopSessionCoordinatorFactory = {
     create: (prepared) => {
@@ -107,9 +117,14 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       getAuthorizedSender: () => managementWindow.sender,
       requestExit: () => productApplication?.requestExit(),
       activate: (identity) => session.activate(identity),
+      search: (requestId, name) => search.search(requestId, name),
+      cancelSearch: (requestId) => search.cancel(requestId),
     }),
     restoreLastActiveModel: (identity) => session.activate(identity),
-    exitDesktop: () => options.requestDesktopExit(),
+    exitDesktop: () => {
+      search.dispose();
+      return options.requestDesktopExit();
+    },
   });
   const activeApplication = productApplication;
   options.setDesktopMenu(new ProductDesktopMenuController({
@@ -121,7 +136,10 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   options.setExitRequest(() => { void activeApplication.requestExit(); });
   options.setSessionExitStop(() => session.beginExit());
   options.setRecoveryRequest(() => session.rebuildCurrent());
-  app.once("will-quit", () => activeApplication.dispose());
+  app.once("will-quit", () => {
+    search.dispose();
+    activeApplication.dispose();
+  });
   await activeApplication.start();
   console.log(`[product] ready; settings=${paths.settingsFile}; packages=${paths.characterPackagesRoot}; scheduler=${state.snapshot().scheduler}`);
   return activeApplication;

@@ -15,8 +15,12 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 import { loadLocalCharacterPackage, localManifestPath } from "./local-package.js";
-import { characterPageUrl, parseCharacterPage } from "./prts.js";
-import { downloadCharacter, hydrateResolved, selectModel } from "./package-manager.js";
+import { assertPrtsUrl } from "./prts.js";
+import { downloadCharacter, selectModel } from "./package-manager.js";
+import {
+  PrtsCharacterResolver,
+  type PrtsCharacterPageLoader,
+} from "./prts-character-resolver.js";
 import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "./runtime-validator.js";
 import { validateManifestFile } from "./validator.js";
 import {
@@ -150,30 +154,52 @@ const productSingleInstanceAcquired = startupOptions.command !== "product"
     quit: () => app.quit(),
   });
 
-async function resolveViaPage(name: string): Promise<{ internalId: string; title: string; sourcePage: string }> {
-  const sourcePage = characterPageUrl(name);
+const loadPrtsCharacterPage: PrtsCharacterPageLoader = async (sourcePage, signal) => {
+  signal?.throwIfAborted();
+  assertPrtsUrl(sourcePage);
   const probe = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+  let redirectError: Error | undefined;
+  const onRedirect = (event: Electron.Event, url: string) => {
+    try {
+      assertPrtsUrl(url);
+    } catch (error) {
+      event.preventDefault();
+      redirectError = error instanceof Error ? error : new Error(String(error));
+      probe.webContents.stop();
+    }
+  };
+  const onAbort = () => probe.webContents.stop();
+  probe.webContents.on("will-redirect", onRedirect);
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     await probe.loadURL(sourcePage);
+    if (redirectError) throw redirectError;
+    signal?.throwIfAborted();
+    const finalUrl = probe.webContents.getURL();
+    assertPrtsUrl(finalUrl);
     const html = await probe.webContents.executeJavaScript("document.documentElement.outerHTML", true);
-    const parsed = parseCharacterPage(String(html), name);
-    return { ...parsed, sourcePage };
+    signal?.throwIfAborted();
+    return { html: String(html), finalUrl };
+  } catch (error) {
+    if (redirectError) throw redirectError;
+    signal?.throwIfAborted();
+    throw error;
   } finally {
+    signal?.removeEventListener("abort", onAbort);
+    probe.webContents.removeListener("will-redirect", onRedirect);
     probe.destroy();
   }
-}
+};
+
+const cliCharacterResolver = new PrtsCharacterResolver({
+  assetsRoot: join(projectRoot, "assets", "characters"),
+  loadPage: loadPrtsCharacterPage,
+});
 
 async function discover(name: string): Promise<ResolvedCharacter> {
-  const assetsRoot = join(projectRoot, "assets", "characters");
-  console.log(`[resolve] PRTS 角色页: ${characterPageUrl(name)}`);
-  const page = await resolveViaPage(name);
-  console.log(`[resolve] ${page.title} -> ${page.internalId}`);
-  const resolved = await hydrateResolved(
-    page.title,
-    page.sourcePage,
-    page.internalId,
-    assetsRoot,
-  );
+  const resolved = await cliCharacterResolver.resolve(name);
+  console.log(`[resolve] PRTS 角色页: ${resolved.sourcePage}`);
+  console.log(`[resolve] ${resolved.name} -> ${resolved.id}`);
   for (const skin of resolved.skins) {
     console.log(`[resolve] skin ${skin.name} (${skin.id})`);
     for (const model of skin.models) {
@@ -2768,6 +2794,10 @@ async function main(): Promise<void> {
           setExitRequest,
           setRecoveryRequest,
           setDesktopMenu,
+          createCharacterResolver: (assetsRoot) => new PrtsCharacterResolver({
+            assetsRoot,
+            loadPage: loadPrtsCharacterPage,
+          }),
           ...(acceptanceActivationFaultAtCreate !== undefined
             ? { acceptanceActivationFaultAtCreate }
             : {}),

@@ -23,6 +23,8 @@ export interface ProductIpcOptions {
   getAuthorizedSender(): ManagementWindowSender | undefined;
   requestExit(): void | Promise<void>;
   activate(identity: ModelIdentity): unknown | Promise<unknown>;
+  search(requestId: string, name: string): unknown | Promise<unknown>;
+  cancelSearch(requestId: string): unknown | Promise<unknown>;
 }
 
 export function installProductIpc(options: ProductIpcOptions): () => void {
@@ -46,6 +48,10 @@ export function installProductIpc(options: ProductIpcOptions): () => void {
       return { accepted: true };
     }
     if (isActivateCommand(payload)) return options.activate(payload.identity);
+    const search = parseSearchCommand(payload);
+    if (search) return options.search(search.requestId, search.name);
+    const cancel = parseCancelSearchCommand(payload);
+    if (cancel) return options.cancelSearch(cancel.requestId);
     throw new Error("Invalid product command");
   });
 
@@ -86,4 +92,43 @@ function isExitCommand(value: unknown): value is { command: "exit" } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value);
   return entries.length === 1 && entries[0]?.[0] === "command" && entries[0][1] === "exit";
+}
+
+function parseSearchCommand(value: unknown): {
+  command: "search";
+  requestId: string;
+  name: string;
+} | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 3 || record.command !== "search") return undefined;
+  if (!validRequestId(record.requestId) || !validCharacterName(record.name)) return undefined;
+  return { command: "search", requestId: record.requestId, name: record.name };
+}
+
+function parseCancelSearchCommand(value: unknown): {
+  command: "cancel-search";
+  requestId: string;
+} | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 2 || record.command !== "cancel-search") return undefined;
+  if (!validRequestId(record.requestId)) return undefined;
+  return { command: "cancel-search", requestId: record.requestId };
+}
+
+function validRequestId(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length >= 1
+    && value.length <= 64
+    && /^[a-zA-Z0-9_-]+$/.test(value);
+}
+
+function validCharacterName(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length >= 1
+    && value.length <= 80
+    && value === value.trim()
+    && !/[\u0000-\u001f\\/:]/.test(value)
+    && !value.includes("..");
 }

@@ -4,6 +4,7 @@ import {
   type SnapshotTransport,
 } from "./management-snapshot";
 import { toInstalledCatalogRows } from "./management-catalog";
+import { toManagementSearchView } from "./management-search";
 import "./management-style.css";
 
 interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
@@ -13,6 +14,8 @@ interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
     outcome?: string;
     reason?: string;
   }>;
+  search(requestId: string, name: string): Promise<{ accepted: boolean; reason?: string }>;
+  cancelSearch(requestId: string): Promise<{ accepted: boolean; reason?: string }>;
 }
 
 declare global {
@@ -35,8 +38,51 @@ const exitButton = required<HTMLButtonElement>("#exit-button");
 const activateButton = required<HTMLButtonElement>("#activate-button");
 const sessionTitle = required<HTMLElement>("#empty-title");
 const sessionSummary = required<HTMLElement>("#session-summary");
+const searchForm = required<HTMLFormElement>("#search-form");
+const searchName = required<HTMLInputElement>("#search-name");
+const searchButton = required<HTMLButtonElement>("#search-button");
+const searchCancel = required<HTMLButtonElement>("#search-cancel");
+const searchStatus = required<HTMLElement>("#search-status");
+const searchResults = required<HTMLElement>("#search-results");
 let selectedIdentity: ProductSnapshot["catalog"]["entries"][number]["identity"] = null;
 let latestSnapshot: ProductSnapshot | undefined;
+
+searchForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = searchName.value.trim();
+  if (!name) {
+    searchStatus.textContent = "请输入角色名称。";
+    searchStatus.dataset.kind = "error";
+    searchName.focus();
+    return;
+  }
+  const requestId = crypto.randomUUID();
+  searchButton.disabled = true;
+  searchStatus.textContent = `正在提交“${name}”的查询…`;
+  delete searchStatus.dataset.kind;
+  void window.spinePetProduct.search(requestId, name).then((result) => {
+    if (!result.accepted) {
+      searchStatus.textContent = `查询未接受：${result.reason ?? "未知错误"}`;
+      searchStatus.dataset.kind = "error";
+      searchButton.disabled = false;
+    }
+  }).catch((error: unknown) => {
+    searchStatus.textContent = `查询请求失败：${String(error)}`;
+    searchStatus.dataset.kind = "error";
+    searchButton.disabled = false;
+  });
+});
+
+searchCancel.addEventListener("click", () => {
+  const requestId = latestSnapshot?.search.requestId;
+  if (!requestId) return;
+  searchCancel.disabled = true;
+  void window.spinePetProduct.cancelSearch(requestId).catch((error: unknown) => {
+    searchStatus.textContent = `取消请求失败：${String(error)}`;
+    searchStatus.dataset.kind = "error";
+    searchCancel.disabled = false;
+  });
+});
 
 activateButton.addEventListener("click", () => {
   if (!selectedIdentity || !latestSnapshot) return;
@@ -71,6 +117,7 @@ function render(snapshot: ProductSnapshot): void {
   settings.textContent = settingsLabel(snapshot.app.settingsStatus);
   revision.textContent = String(snapshot.revision);
   renderCatalog(snapshot);
+  renderSearch(snapshot);
   if (snapshot.app.phase === "EXITING") {
     status.textContent = "正在安全退出…";
     exitButton.disabled = true;
@@ -93,6 +140,47 @@ function render(snapshot: ProductSnapshot): void {
     || snapshot.session.phase === "SWITCH_ACTIVATING"
     || snapshot.session.phase === "ROLLING_BACK";
   if (snapshot.session.error) status.textContent = snapshot.session.error.message;
+}
+
+function renderSearch(snapshot: ProductSnapshot): void {
+  const view = toManagementSearchView(snapshot.search);
+  searchStatus.textContent = view.message;
+  searchStatus.dataset.kind = view.phase === "FAILED" || view.phase === "NOT_FOUND" ? "error" : "status";
+  searchButton.disabled = view.phase === "SEARCHING" || snapshot.app.phase === "EXITING";
+  searchCancel.hidden = !view.canCancel;
+  searchCancel.disabled = !view.canCancel;
+  if (view.phase === "SUCCEEDED") searchName.value = snapshot.search.query;
+
+  searchResults.replaceChildren();
+  searchResults.hidden = view.skins.length === 0;
+  if (!view.skins.length) return;
+  const character = document.createElement("h3");
+  character.className = "search-character";
+  character.textContent = view.characterName;
+  searchResults.append(character, ...view.skins.map((skin) => {
+    const section = document.createElement("section");
+    section.className = "search-skin";
+    section.dataset.skinId = skin.skinId;
+    const heading = document.createElement("h4");
+    heading.textContent = skin.skinName;
+    const models = document.createElement("ul");
+    models.className = "search-models";
+    models.append(...skin.models.map((model) => {
+      const item = document.createElement("li");
+      item.dataset.modelId = model.key;
+      const type = document.createElement("span");
+      type.textContent = model.modelType;
+      const installation = document.createElement("span");
+      installation.textContent = model.installationLabel;
+      installation.dataset.kind = model.installationKind;
+      const capabilities = document.createElement("span");
+      capabilities.textContent = model.capabilityLabel;
+      item.append(type, installation, capabilities);
+      return item;
+    }));
+    section.append(heading, models);
+    return section;
+  }));
 }
 
 function renderCatalog(snapshot: ProductSnapshot): void {

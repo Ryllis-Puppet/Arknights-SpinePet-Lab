@@ -12,7 +12,7 @@ body { margin: 0; min-width: 680px; min-height: 480px; }
 .shell {
   min-height: 100vh;
   display: grid;
-  grid-template-rows: auto auto 1fr auto auto;
+  grid-template-rows: auto auto auto minmax(180px, 1fr) auto auto auto;
   gap: 24px;
   padding: 42px 48px 32px;
   background:
@@ -60,13 +60,39 @@ h1 { margin: 0; font-size: 36px; letter-spacing: -0.03em; }
 h2 { margin: 0 0 8px; font-size: 22px; }
 .empty-state p { margin: 0; max-width: 580px; color: #66717b; line-height: 1.7; }
 
-.catalog {
+.catalog,
+.character-search {
   min-width: 0;
   padding: 22px 24px;
   border: 1px solid #d8dee4;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.9);
 }
+
+.search-form label { display: block; margin-bottom: 8px; color: #4d5964; font-size: 13px; font-weight: 600; }
+.search-controls { display: flex; gap: 10px; }
+.search-controls input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid #c9d0d7;
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: inherit;
+  background: white;
+  font: inherit;
+}
+.search-controls input:focus { outline: 2px solid #687b8d; outline-offset: 1px; }
+.search-status { margin: 10px 0 0; color: #66717b; font-size: 13px; }
+.search-status[data-kind="error"] { color: #b52f32; }
+.search-results { display: grid; gap: 12px; margin-top: 18px; }
+.search-character { margin: 0; font-size: 18px; }
+.search-skin { padding: 14px 16px; border-radius: 10px; background: #f3f6f8; }
+.search-skin h4 { margin: 0 0 10px; font-size: 14px; }
+.search-models { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.search-models li { display: grid; grid-template-columns: minmax(100px, 0.7fr) minmax(150px, 1fr) minmax(180px, 1.4fr); gap: 12px; font-size: 13px; }
+.search-models [data-kind="valid"] { color: #27734a; font-weight: 700; }
+.search-models [data-kind="invalid"] { color: #b52f32; font-weight: 700; }
+.search-models [data-kind="missing"] { color: #66717b; }
 
 .section-heading {
   display: flex;
@@ -123,3 +149,5 @@ button {
 
 button:hover { background: #1f262d; }
 button:disabled { cursor: default; opacity: 0.5; }
+button.secondary { color: #303943; background: #dfe5ea; }
+button.secondary:hover { background: #d2dae1; }
