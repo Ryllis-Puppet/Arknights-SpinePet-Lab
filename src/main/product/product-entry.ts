@@ -9,6 +9,7 @@ import {
 } from "electron";
 import { join } from "node:path";
 import { schedulerModeFromEnvironment } from "../scheduler-mode.js";
+import type { DownloadOptions } from "../fetcher.js";
 import { InstalledCatalog } from "./installed-catalog.js";
 import { ManagementWindowController, type ManagementWindowHandle } from "./management-window.js";
 import { ProductApplication } from "./product-application.js";
@@ -45,6 +46,7 @@ export interface ProductModeOptions {
   setDesktopMenu(controller: ProductDesktopMenuController): void;
   createCharacterResolver(characterPackagesRoot: string): ProductCharacterResolver;
   acceptanceActivationFaultAtCreate?: number;
+  acceptanceDownloadFetch?: DownloadOptions["fetchResponse"];
 }
 
 export async function startProductMode(options: ProductModeOptions): Promise<ProductApplication> {
@@ -72,6 +74,9 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     state,
     store: generationStore,
     catalog,
+    ...(options.acceptanceDownloadFetch
+      ? { downloadOptions: { fetchResponse: options.acceptanceDownloadFetch } }
+      : {}),
   });
   const downloads = new DownloadJobCoordinator({
     state,

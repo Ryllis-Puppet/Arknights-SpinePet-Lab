@@ -1,7 +1,7 @@
 import { readFile, mkdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseAtlasPages } from "./atlas.js";
-import { downloadCached, fetchJson } from "./fetcher.js";
+import { downloadCached, fetchJson, type DownloadOptions } from "./fetcher.js";
 import { assertPrtsUrl, spineMetaUrl, validateMeta } from "./prts.js";
 import { readSpineVersion } from "./spine-binary.js";
 import {
@@ -107,6 +107,7 @@ export interface DownloadCharacterOptions {
   signal?: AbortSignal;
   onProgress?(progress: DownloadCharacterProgress): void;
   timeoutMs?: number;
+  fetchResponse?: DownloadOptions["fetchResponse"];
 }
 
 export async function downloadResolvedModel(
@@ -172,6 +173,7 @@ async function downloadSelectedModel(
     const info = await downloadCached(url, path, expected, {
       ...(signal ? { signal } : {}),
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+      ...(options.fetchResponse ? { fetchResponse: options.fetchResponse } : {}),
       onProgress: ({ receivedBytes }) => {
         currentBytes = receivedBytes;
         options.onProgress?.({

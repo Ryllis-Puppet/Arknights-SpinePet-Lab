@@ -118,6 +118,7 @@ import {
 import { DesktopWindowTransactionGuard } from "./desktop-window-transaction.js";
 import { startProductMode } from "./product/product-entry.js";
 import { claimProductSingleInstance } from "./product/product-single-instance.js";
+import { createAcceptanceDownloadFetch } from "./product/acceptance-download-proxy.js";
 import type { ProductDesktopMenuController } from "./product/product-desktop-menu.js";
 import type { PreparedDesktopModel } from "./prepared-desktop-model.js";
 
@@ -2777,6 +2778,9 @@ async function main(): Promise<void> {
     const acceptanceActivationFaultAtCreate = positiveInteger(
       process.env.SPINEPET_PRODUCT_ACCEPTANCE_FAIL_CREATE_AT,
     );
+    const acceptanceDownloadFetch = createAcceptanceDownloadFetch(
+      process.env.SPINEPET_PRODUCT_ACCEPTANCE_DOWNLOAD_BASE_URL,
+    );
     await openSwitchableDesktopPreview("", undefined, undefined, undefined, {
       start: async ({
         factory,
@@ -2801,6 +2805,7 @@ async function main(): Promise<void> {
           ...(acceptanceActivationFaultAtCreate !== undefined
             ? { acceptanceActivationFaultAtCreate }
             : {}),
+          ...(acceptanceDownloadFetch ? { acceptanceDownloadFetch } : {}),
           ...(process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT
             ? { characterPackagesRoot: process.env.SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT }
             : {}),

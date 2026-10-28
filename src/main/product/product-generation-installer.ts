@@ -40,6 +40,7 @@ export interface ProductGenerationInstallerOptions {
   store: GenerationStoreInstaller;
   catalog: CatalogRefresher;
   downloadToStaging?: DownloadToGenerationStaging;
+  downloadOptions?: Pick<DownloadCharacterOptions, "fetchResponse">;
 }
 
 export class ProductGenerationInstaller {
@@ -61,6 +62,7 @@ export class ProductGenerationInstaller {
       selection.modelIdentity,
       async (stagingDirectory, stagingSignal) => {
         await download(selection, stagingDirectory, {
+          ...this.options.downloadOptions,
           ...(stagingSignal ? { signal: stagingSignal } : {}),
           onProgress: (value) => {
             Object.assign(progress, value);
