@@ -2,7 +2,7 @@
 
 确认日期：2026-10-28（Asia/Shanghai）
 
-范围：P1.2A Generation Store、InstalledCatalog 集成、last-known-good 保护与 Windows 真实产品验收。本文不冻结 P1.2A，也不包含 P1.2B/P1.2C、在线搜索或下载 UI。
+范围：P1.2A Generation Store、InstalledCatalog 集成、last-known-good 保护与 Windows 真实产品验收。工程验收阶段没有自动冻结；owner 最终批准后由本轮独立文档提交与 annotated tag 完成冻结。本文不包含 P1.2B/P1.2C、在线搜索或下载 UI。
 
 ## 1. 基线与提交
 
@@ -12,7 +12,8 @@
 - 开发分支：`codex/product-p1.2`。
 - Generation Store 实现与确定性测试：`3ad94b3cd309d5377393ebc8d9cd62103395d76b`（`feat(product): add generation store`）。
 - Windows 路径预算修复：`ba43ed37a21c8e3b4842b695a23ed1efe20da541`（`fix(product): keep generation paths Windows-safe`）。
-- 验收文档单独提交；本文不创建 P1.2A tag。
+- 工程验收文档：`3f7842a37b6232efbec62eae723b263ac8e00999`（`docs(product): record P1.2A acceptance`）。
+- owner 最终验收记录由本轮独立文档提交承载；annotated tag `product-p1.2a` 必须指向该最终提交。
 
 既有 `product-p1.1b`、`product-p1.1a`、`product-p1.0` 与 `debt-convergence-v2-final` tag object 和 peeled commit 均未修改。
 
@@ -181,6 +182,20 @@ pointer 只允许安全 generation id，并要求 pointer identity、identity �
 
 没有把截图、PID 或未采集的耗时写成验收证据。
 
+### 8.1 Owner 最终验收批准
+
+Owner 于 2026-10-28 明确批准 P1.2A 工程验收，并确认以下最终记录可作为冻结依据：
+
+- 51 个测试文件、417 项测试通过。
+- strict TypeScript、production build 与 Electron/WebGL acceptance 通过。
+- 真实 Windows committed generation 启动通过。
+- pointer 故障提交后旧 committed generation 恢复通过。
+- Session switch、真实 rollback 与 P1.1C 自动恢复不回归。
+- Scheduler 默认保持 `legacy`。
+- 冻结前 working tree clean。
+
+以上是 owner 的最终批准结论；第 6、7、8、9 节中的测试输出、隔离环境、真实 Windows 操作与进程清理是 Codex 执行并记录的工程证据。首次 Windows 长路径失败及其 `ERR_FILE_NOT_FOUND` 证据继续保留在第 8 节，没有因最终通过而覆盖或删除。
+
 ## 9. 进程清理
 
 - 每次真实产品验收均通过既有管理中心“退出 SpinePet”入口进入 `DesktopExitController`。
@@ -199,11 +214,11 @@ pointer 只允许安全 generation id，并要求 pointer identity、identity �
 
 本阶段没有修改 Scheduler、Spine Renderer、桌宠动画行为、SingleDesktopSessionGuard、生产 activation 顺序、lastActiveModel schema、Windows Installer 或 UI 设计；没有创建第二套 SessionFactory。
 
-验收文档编写前：
+工程验收文档编写前：
 
 - 分支：`codex/product-p1.2`。
 - HEAD：`ba43ed37a21c8e3b4842b695a23ed1efe20da541`。
 - working tree：clean。
 - 未创建 `product-p1.2a` tag。
 
-文档将作为独立提交写入；完成后停止，等待 owner 验收，不进入 P1.2B。
+本轮 owner 最终验收记录将作为独立冻结提交写入，并由 annotated tag `product-p1.2a` 指向。冻结完成后停止，不进入 P1.2B。
