@@ -3,8 +3,12 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 const port = Number(process.argv[2] ?? 38191);
+const intervalMs = Number(process.argv[3] ?? 100);
 if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) {
-  throw new Error("usage: node scripts/p1-2c-acceptance-server.mjs <port>");
+  throw new Error("usage: node scripts/p1-2c-acceptance-server.mjs <port> [interval-ms]");
+}
+if (!Number.isSafeInteger(intervalMs) || intervalMs < 10 || intervalMs > 5_000) {
+  throw new Error("interval-ms must be an integer from 10 to 5000");
 }
 
 const fixtureRoot = join(process.cwd(), "assets", "characters", "银灰", "默认", "基建");
@@ -45,7 +49,7 @@ const server = createServer((request, response) => {
     const next = Math.min(offset + 1024, data.byteLength);
     response.write(data.subarray(offset, next));
     offset = next;
-  }, 100);
+  }, intervalMs);
   request.once("close", () => {
     if (offset < data.byteLength) {
       clearInterval(timer);
@@ -58,4 +62,4 @@ server.listen(port, "127.0.0.1", () => {
   process.stdout.write(`[fixture] ready http://127.0.0.1:${port}/\n`);
 });
 
-setTimeout(() => server.close(), 120_000).unref();
+setTimeout(() => server.close(), 600_000).unref();
