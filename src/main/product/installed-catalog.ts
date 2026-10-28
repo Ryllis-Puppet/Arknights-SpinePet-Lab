@@ -8,6 +8,7 @@ import type { PreparedDesktopModel } from "../prepared-desktop-model.js";
 import type { CharacterManifest, ModelIdentity, ModelKind } from "../types.js";
 import { validateManifestFile } from "../validator.js";
 import { readJsonFile } from "../manifest-store.js";
+import { GenerationStore, type GenerationStoreSnapshot } from "./generation-store.js";
 
 export type InstalledCatalogValidity = "VALID" | "INVALID";
 
@@ -40,11 +41,13 @@ export type InstalledPackageInspector = (
 export interface InstalledCatalogOptions {
   characterPackagesRoot: string;
   inspectPackage?: InstalledPackageInspector;
+  generationStore?: { scan(signal?: AbortSignal): Promise<GenerationStoreSnapshot> };
 }
 
 interface Candidate extends InstalledCatalogEntrySummary {
   sourceKey: string;
   manifestPath: string;
+  source: "legacy" | "generation";
 }
 
 interface DiscoveredManifests {
@@ -55,19 +58,30 @@ interface DiscoveredManifests {
 export class InstalledCatalog {
   readonly #root: string;
   readonly #inspectPackage: InstalledPackageInspector;
+  readonly #generationStore: { scan(signal?: AbortSignal): Promise<GenerationStoreSnapshot> };
   #launchableManifests = new Map<string, string>();
 
   constructor(options: InstalledCatalogOptions) {
     this.#root = resolve(options.characterPackagesRoot);
     this.#inspectPackage = options.inspectPackage ?? inspectInstalledPackage;
+    this.#generationStore = options.generationStore ?? new GenerationStore({
+      characterPackagesRoot: this.#root,
+    });
   }
 
   async scan(signal?: AbortSignal): Promise<InstalledCatalogSnapshot> {
-    const discovered = await discoverManifests(this.#root, signal);
+    const [discovered, generations] = await Promise.all([
+      discoverManifests(this.#root, signal),
+      this.#generationStore.scan(signal),
+    ]);
     const candidates: Candidate[] = [];
     for (const manifestPath of discovered.manifestPaths) {
       signal?.throwIfAborted();
-      candidates.push(await this.#scanOne(manifestPath, signal));
+      candidates.push(await this.#scanOne(manifestPath, "legacy", signal));
+    }
+    for (const generation of generations.committed) {
+      signal?.throwIfAborted();
+      candidates.push(await this.#scanOne(generation.manifestPath, "generation", signal));
     }
     candidates.sort((left, right) => compareText(left.sourceKey, right.sourceKey));
     const deduplicated = deduplicate(candidates)
@@ -80,7 +94,8 @@ export class InstalledCatalog {
     const entries = deduplicated.map(stripInternalFields);
     return {
       entries,
-      scanErrors: discovered.scanErrors.map((error) => redactPath(error, this.#root)),
+      scanErrors: [...discovered.scanErrors, ...generations.issues]
+        .map((error) => redactPath(error, this.#root)),
     };
   }
 
@@ -116,7 +131,11 @@ export class InstalledCatalog {
     };
   }
 
-  async #scanOne(manifestPath: string, signal?: AbortSignal): Promise<Candidate> {
+  async #scanOne(
+    manifestPath: string,
+    source: Candidate["source"],
+    signal?: AbortSignal,
+  ): Promise<Candidate> {
     const sourceKey = normalizedRelativePath(this.#root, manifestPath);
     const fallback = labelsFromPath(sourceKey);
     let json;
@@ -124,12 +143,12 @@ export class InstalledCatalog {
       json = await readJsonFile(manifestPath, signal);
     } catch (error) {
       signal?.throwIfAborted();
-      return invalidCandidate(manifestPath, sourceKey, null, fallback, [
+      return invalidCandidate(manifestPath, sourceKey, source, null, fallback, [
         redactPath(`manifest 无法读取: ${errorMessage(error)}`, this.#root),
       ]);
     }
     if (json.status !== "valid") {
-      return invalidCandidate(manifestPath, sourceKey, null, fallback, [
+      return invalidCandidate(manifestPath, sourceKey, source, null, fallback, [
         json.status === "corrupt"
           ? `manifest JSON 无法解析: ${json.error.message}`
           : "manifest 不存在",
@@ -147,7 +166,14 @@ export class InstalledCatalog {
       if (!inspectedSummary) errors.unshift("manifest 结构无效");
       if (errors.length || !inspectedIdentity) {
         if (!inspectedIdentity) errors.unshift("manifest 缺少可用 ModelIdentity");
-        return invalidCandidate(manifestPath, sourceKey, inspectedIdentity, inspectedLabels, unique(errors));
+        return invalidCandidate(
+          manifestPath,
+          sourceKey,
+          source,
+          inspectedIdentity,
+          inspectedLabels,
+          unique(errors),
+        );
       }
       return {
         id: entryId(inspectedIdentity, sourceKey),
@@ -158,10 +184,11 @@ export class InstalledCatalog {
         errors: [],
         sourceKey,
         manifestPath,
+        source,
       };
     } catch (error) {
       signal?.throwIfAborted();
-      return invalidCandidate(manifestPath, sourceKey, identity, labels, [
+      return invalidCandidate(manifestPath, sourceKey, source, identity, labels, [
         redactPath(errorMessage(error), this.#root),
       ]);
     }
@@ -261,6 +288,7 @@ function labelsFromPath(sourceKey: string): Pick<
 function invalidCandidate(
   manifestPath: string,
   sourceKey: string,
+  source: Candidate["source"],
   identity: ModelIdentity | null,
   labels: Pick<InstalledCatalogEntrySummary, "characterName" | "skinName" | "modelType">,
   errors: string[],
@@ -274,6 +302,7 @@ function invalidCandidate(
     errors: unique(errors),
     sourceKey,
     manifestPath,
+    source,
   };
 }
 
@@ -297,6 +326,11 @@ function deduplicate(candidates: Candidate[]): Candidate[] {
       entries.push(first);
       continue;
     }
+    const committed = group.filter((entry) => entry.source === "generation");
+    if (committed.length === 1) {
+      entries.push(committed[0]!);
+      continue;
+    }
     entries.push({
       ...first,
       validity: "INVALID",
@@ -311,7 +345,12 @@ function deduplicate(candidates: Candidate[]): Candidate[] {
 }
 
 function stripInternalFields(candidate: Candidate): InstalledCatalogEntrySummary {
-  const { sourceKey: _sourceKey, manifestPath: _manifestPath, ...summary } = candidate;
+  const {
+    sourceKey: _sourceKey,
+    manifestPath: _manifestPath,
+    source: _source,
+    ...summary
+  } = candidate;
   return summary;
 }
 

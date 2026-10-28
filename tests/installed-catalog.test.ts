@@ -6,6 +6,8 @@ import {
   InstalledCatalog,
   type InstalledPackageInspection,
 } from "../src/main/product/installed-catalog.js";
+import { GenerationStore } from "../src/main/product/generation-store.js";
+import { modelIdentityFromManifest } from "../src/main/model-descriptor.js";
 import type { CharacterManifest } from "../src/main/types.js";
 
 const temporaryRoots: string[] = [];
@@ -56,6 +58,93 @@ describe("InstalledCatalog", () => {
       }),
     ]);
     expect(JSON.stringify(snapshot)).not.toContain(root);
+  });
+
+  it("launches only the committed generation and ignores staging leftovers", async () => {
+    const root = await temporaryRoot();
+    const source = join(process.cwd(), "assets", "characters", "银灰", "默认", "基建");
+    const sourceManifest = JSON.parse(
+      await readFile(join(source, "manifest.json"), "utf8"),
+    ) as CharacterManifest;
+    const identity = modelIdentityFromManifest(sourceManifest);
+    const store = new GenerationStore({ characterPackagesRoot: root });
+    const first = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
+    const second = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
+    await mkdir(join(root, ".generation-store", "leftover", "staging", "partial"), { recursive: true });
+    await writeFile(
+      join(root, ".generation-store", "leftover", "staging", "partial", "manifest.json"),
+      JSON.stringify(sourceManifest),
+      "utf8",
+    );
+
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root });
+    const snapshot = await catalog.scan();
+    const prepared = await catalog.prepareInstalled(identity);
+
+    expect(snapshot.entries).toEqual([
+      expect.objectContaining({ identity, validity: "VALID", launchable: true }),
+    ]);
+    expect(prepared.localPackage.modelDir).toBe(dirname(second.manifestPath));
+    expect(prepared.localPackage.modelDir).not.toBe(dirname(first.manifestPath));
+  });
+
+  it("prefers an explicit committed generation over a legacy package with the same identity", async () => {
+    const root = await temporaryRoot();
+    const source = join(process.cwd(), "assets", "characters", "银灰", "默认", "基建");
+    const legacy = join(root, "银灰", "默认", "基建");
+    await cp(source, legacy, { recursive: true });
+    const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8")) as CharacterManifest;
+    const identity = modelIdentityFromManifest(manifest);
+    const committed = await new GenerationStore({ characterPackagesRoot: root })
+      .install(identity, (staging) => cp(source, staging, { recursive: true }));
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root });
+
+    const snapshot = await catalog.scan();
+    const prepared = await catalog.prepareInstalled(identity);
+
+    expect(snapshot.entries).toHaveLength(1);
+    expect(snapshot.entries[0]).toMatchObject({ identity, validity: "VALID", launchable: true });
+    expect(prepared.localPackage.modelDir).toBe(dirname(committed.manifestPath));
+  });
+
+  it("surfaces a corrupt committed pointer without selecting an arbitrary generation", async () => {
+    const root = await temporaryRoot();
+    const source = join(process.cwd(), "assets", "characters", "银灰", "默认", "基建");
+    const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8")) as CharacterManifest;
+    const identity = modelIdentityFromManifest(manifest);
+    const committed = await new GenerationStore({ characterPackagesRoot: root })
+      .install(identity, (staging) => cp(source, staging, { recursive: true }));
+    await writeFile(
+      join(dirname(dirname(dirname(committed.manifestPath))), "committed.json"),
+      "{broken",
+      "utf8",
+    );
+
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root });
+    const snapshot = await catalog.scan();
+
+    expect(snapshot.entries).toEqual([]);
+    expect(snapshot.scanErrors.join("\n")).toMatch(/committed pointer.*损坏/i);
+    await expect(catalog.prepareInstalled(identity)).rejects.toThrow(/不可启动/);
+  });
+
+  it("keeps the old committed model launchable after a replacement install fails", async () => {
+    const root = await temporaryRoot();
+    const source = join(process.cwd(), "assets", "characters", "银灰", "默认", "基建");
+    const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8")) as CharacterManifest;
+    const identity = modelIdentityFromManifest(manifest);
+    const store = new GenerationStore({ characterPackagesRoot: root });
+    const first = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
+    await expect(store.install(identity, async (staging) => {
+      await cp(source, staging, { recursive: true });
+      await writeFile(join(staging, "manifest.json"), "{broken", "utf8");
+    })).rejects.toThrow();
+    const restartedCatalog = new InstalledCatalog({ characterPackagesRoot: root });
+
+    await restartedCatalog.scan();
+    const prepared = await restartedCatalog.prepareInstalled(identity);
+
+    expect(prepared.localPackage.modelDir).toBe(dirname(first.manifestPath));
   });
 
   it("revalidates the committed files immediately before preparing a launch", async () => {
