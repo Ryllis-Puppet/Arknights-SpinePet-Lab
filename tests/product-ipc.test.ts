@@ -17,6 +17,8 @@ describe("product IPC", () => {
     const activate = vi.fn(() => ({ accepted: true, outcome: "activated" }));
     const search = vi.fn(() => ({ accepted: true }));
     const cancelSearch = vi.fn(() => ({ accepted: true }));
+    const install = vi.fn(() => ({ accepted: true, jobId: "job-1" }));
+    const cancelInstall = vi.fn(() => ({ accepted: true, jobId: "job-1" }));
     const dispose = installProductIpc({
       ipcMain: {
         handle: (channel, handler) => { handlers.set(channel, handler); },
@@ -28,6 +30,8 @@ describe("product IPC", () => {
       activate,
       search,
       cancelSearch,
+      install,
+      cancelInstall,
     });
 
     const getSnapshot = handlers.get(PRODUCT_GET_SNAPSHOT_CHANNEL)!;
@@ -63,6 +67,21 @@ describe("product IPC", () => {
       requestId: "request-1",
     })).toEqual({ accepted: true });
     expect(cancelSearch).toHaveBeenCalledWith("request-1");
+    const installIdentity = {
+      characterId: "char_1037_amiya3",
+      skinId: "默认",
+      modelId: "默认/基建",
+    };
+    expect(command({ sender }, {
+      command: "install",
+      requestId: "install-1",
+      searchId: "search-trusted-1",
+      identity: installIdentity,
+    })).toEqual({ accepted: true, jobId: "job-1" });
+    expect(install).toHaveBeenCalledWith("install-1", "search-trusted-1", installIdentity);
+    expect(command({ sender }, { command: "cancel-install", jobId: "job-1" }))
+      .toEqual({ accepted: true, jobId: "job-1" });
+    expect(cancelInstall).toHaveBeenCalledWith("job-1");
 
     for (const invalid of [
       { command: "search", requestId: "request-2", name: "" },
@@ -71,6 +90,10 @@ describe("product IPC", () => {
       { command: "search", requestId: "request-5", name: "a".repeat(81) },
       { command: "search", requestId: "bad request id", name: "阿米娅" },
       { command: "cancel-search", requestId: "../escape" },
+      { command: "install", requestId: "install-2", searchId: "search-1", identity: installIdentity, url: "https://evil.invalid" },
+      { command: "install", requestId: "install-3", searchId: "../escape", identity: installIdentity },
+      { command: "install", requestId: "install-4", searchId: "search-1", identity: { ...installIdentity, characterId: "" } },
+      { command: "cancel-install", jobId: "C:\\escape" },
     ]) {
       expect(() => command({ sender }, invalid)).toThrow("Invalid product command");
     }

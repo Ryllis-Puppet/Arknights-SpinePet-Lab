@@ -66,6 +66,30 @@ export interface ProductSearchState {
   error: { code: "NOT_FOUND" | "FAILED"; message: string } | null;
 }
 
+export type ProductDownloadPhase =
+  | "IDLE"
+  | "QUEUED"
+  | "DOWNLOADING"
+  | "VERIFYING"
+  | "COMMITTING"
+  | "INSTALLED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface ProductDownloadState {
+  phase: ProductDownloadPhase;
+  requestId: string | null;
+  jobId: string | null;
+  searchId: string | null;
+  identity: ModelIdentity | null;
+  filesCompleted: number;
+  filesTotal: number;
+  bytesReceived: number;
+  bytesTotal: number | null;
+  error: { code: "FAILED"; message: string } | null;
+  canCancel: boolean;
+}
+
 export interface ProductState {
   app: {
     phase: ProductAppPhase;
@@ -84,6 +108,7 @@ export interface ProductState {
     scanErrors: string[];
   };
   search: ProductSearchState;
+  download: ProductDownloadState;
   scheduler: SchedulerMode;
 }
 
@@ -108,6 +133,7 @@ export class ProductStateStore {
       session: { phase: "NONE", active: null, target: null, error: null },
       catalog: { status: "LOADING", entries: [], scanErrors: [] },
       search: idleSearchState(),
+      download: idleDownloadState(),
       scheduler,
     };
   }
@@ -153,6 +179,11 @@ function cloneState(state: ProductState): ProductState {
       scanErrors: [...state.catalog.scanErrors],
     },
     search: cloneSearchState(state.search),
+    download: {
+      ...state.download,
+      identity: state.download.identity ? { ...state.download.identity } : null,
+      error: state.download.error ? { ...state.download.error } : null,
+    },
     scheduler: state.scheduler,
   };
 }
@@ -168,6 +199,7 @@ function sameState(left: ProductState, right: ProductState): boolean {
     && JSON.stringify(left.session) === JSON.stringify(right.session)
     && JSON.stringify(left.catalog) === JSON.stringify(right.catalog)
     && JSON.stringify(left.search) === JSON.stringify(right.search)
+    && JSON.stringify(left.download) === JSON.stringify(right.download)
     && left.scheduler === right.scheduler;
 }
 
@@ -179,6 +211,22 @@ function idleSearchState(): ProductSearchState {
     searchId: null,
     result: null,
     error: null,
+  };
+}
+
+function idleDownloadState(): ProductDownloadState {
+  return {
+    phase: "IDLE",
+    requestId: null,
+    jobId: null,
+    searchId: null,
+    identity: null,
+    filesCompleted: 0,
+    filesTotal: 0,
+    bytesReceived: 0,
+    bytesTotal: null,
+    error: null,
+    canCancel: false,
   };
 }
 

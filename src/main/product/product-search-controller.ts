@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { PrtsCharacterNotFoundError } from "../prts-character-resolver.js";
 import type { ResolvedCharacter } from "../types.js";
+import type { ModelIdentity } from "../types.js";
+import type { TrustedDownloadSelection } from "./download-job-coordinator.js";
 import type {
   ProductSearchInstallation,
   ProductSearchResult,
@@ -83,6 +85,29 @@ export class ProductSearchController {
 
   trustedResult(searchId: string): ResolvedCharacter | undefined {
     return this.#trustedResults.get(searchId);
+  }
+
+  trustedSelection(
+    searchId: string,
+    identity: ModelIdentity,
+  ): TrustedDownloadSelection | undefined {
+    const resolved = this.#trustedResults.get(searchId);
+    if (!resolved) return undefined;
+    const model = resolved.skins
+      .flatMap((skin) => skin.models)
+      .find((candidate) => candidate.characterId === identity.characterId
+        && candidate.skinId === identity.skinId
+        && candidate.id === identity.modelId);
+    if (!model) return undefined;
+    return {
+      resolved,
+      model,
+      modelIdentity: {
+        characterId: model.characterId,
+        skinId: model.skinId,
+        modelId: model.id,
+      },
+    };
   }
 
   dispose(): void {

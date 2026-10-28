@@ -40,6 +40,9 @@ export async function fetchJson(url: string, signal?: AbortSignal): Promise<unkn
 
 export interface DownloadOptions {
   signal?: AbortSignal;
+  timeoutMs?: number;
+  onProgress?(progress: { receivedBytes: number; totalBytes: number | null }): void;
+  fetchResponse?(url: string, signal: AbortSignal): Promise<Response>;
 }
 
 export async function downloadCached(
@@ -52,7 +55,7 @@ export async function downloadCached(
   sha256: string;
   cacheHit: boolean;
 }> {
-  const { signal } = options;
+  const signal = downloadSignal(options.signal, options.timeoutMs ?? 30_000);
   signal?.throwIfAborted();
   try {
     const existing = await readFile(destination);
@@ -64,7 +67,11 @@ export async function downloadCached(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const data = new Uint8Array(await (await fetchPrts(url, signal)).arrayBuffer());
+  const response = await (options.fetchResponse
+    ? options.fetchResponse(url, signal)
+    : fetchPrts(url, signal));
+  if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
+  const data = await readDownloadBody(response, signal, options.onProgress);
   signal?.throwIfAborted();
   await mkdir(dirname(destination), { recursive: true });
   const temporary = join(
@@ -85,6 +92,54 @@ export async function downloadCached(
       });
     }
   }
+}
+
+async function readDownloadBody(
+  response: Response,
+  signal: AbortSignal,
+  onProgress?: DownloadOptions["onProgress"],
+): Promise<Uint8Array> {
+  const declared = response.headers.get("content-length");
+  const parsedTotal = declared === null ? null : Number(declared);
+  const totalBytes = parsedTotal !== null && Number.isSafeInteger(parsedTotal) && parsedTotal >= 0
+    ? parsedTotal
+    : null;
+  if (!response.body) {
+    const data = new Uint8Array(await response.arrayBuffer());
+    signal.throwIfAborted();
+    onProgress?.({ receivedBytes: data.byteLength, totalBytes });
+    return data;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let receivedBytes = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      chunks.push(chunk.value);
+      receivedBytes += chunk.value.byteLength;
+      onProgress?.({ receivedBytes, totalBytes });
+      signal.throwIfAborted();
+    }
+  } finally {
+    if (signal.aborted) await reader.cancel(signal.reason).catch(() => undefined);
+    reader.releaseLock();
+  }
+  const data = new Uint8Array(receivedBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return data;
+}
+
+function downloadSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Invalid download timeout");
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 export async function digestFile(

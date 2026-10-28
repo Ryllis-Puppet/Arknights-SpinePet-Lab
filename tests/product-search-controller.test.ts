@@ -68,6 +68,20 @@ describe("ProductSearchController", () => {
     expect(JSON.stringify(state.snapshot().search)).not.toContain("https://");
     expect(JSON.stringify(state.snapshot().search)).not.toContain("C:/controlled");
     expect(controller.trustedResult("search-trusted-1")).toBe(resolved);
+    expect(controller.trustedSelection("search-trusted-1", {
+      characterId: "char_test",
+      skinId: "默认",
+      modelId: "默认/基建",
+    })).toMatchObject({
+      resolved,
+      model: { id: "默认/基建", modelType: "基建" },
+      modelIdentity: { characterId: "char_test", skinId: "默认", modelId: "默认/基建" },
+    });
+    expect(controller.trustedSelection("expired", {
+      characterId: "char_test",
+      skinId: "默认",
+      modelId: "默认/基建",
+    })).toBeUndefined();
   });
 
   it("cancels the active search through its AbortSignal", async () => {

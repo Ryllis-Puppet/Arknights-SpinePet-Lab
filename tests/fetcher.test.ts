@@ -1,12 +1,17 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { digestFile, downloadCached } from "../src/main/fetcher.js";
 
 const created: string[] = [];
+const servers: Server[] = [];
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  })));
   await Promise.all(created.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
@@ -85,5 +90,61 @@ describe("verified asset download cache", () => {
     await expect(downloading).rejects.toMatchObject({ name: "AbortError" });
     expect(await readFile(destination, "utf8")).toBe("verified-old-data");
     expect(await readdir(directory)).toEqual(["test.bin"]);
+  });
+
+  it("cancels a real throttled HTTP stream and removes partial output", async () => {
+    const directory = await temporaryDirectory();
+    const destination = join(directory, "stream.bin");
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-length": "12" });
+      response.write("first-");
+      setTimeout(() => response.end("second"), 500);
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("HTTP fixture did not expose a port");
+    const controller = new AbortController();
+    const progress: number[] = [];
+
+    const downloading = downloadCached(
+      `http://127.0.0.1:${address.port}/slow.bin`,
+      destination,
+      undefined,
+      {
+        signal: controller.signal,
+        fetchResponse: (url, signal) => fetch(url, { signal }),
+        onProgress: ({ receivedBytes }) => {
+          progress.push(receivedBytes);
+          controller.abort(new DOMException("cancelled by user", "AbortError"));
+        },
+      },
+    );
+
+    await expect(downloading).rejects.toMatchObject({ name: "AbortError" });
+    expect(progress[0]).toBeGreaterThan(0);
+    await expect(readFile(destination)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it("times out a stalled real HTTP request", async () => {
+    const directory = await temporaryDirectory();
+    const destination = join(directory, "timeout.bin");
+    const server = createServer(() => undefined);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("HTTP fixture did not expose a port");
+
+    await expect(downloadCached(
+      `http://127.0.0.1:${address.port}/never.bin`,
+      destination,
+      undefined,
+      {
+        timeoutMs: 30,
+        fetchResponse: (url, signal) => fetch(url, { signal }),
+      },
+    )).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(await readdir(directory)).toEqual([]);
   });
 });
