@@ -14,7 +14,9 @@ import { inspectAndExerciseRuntime } from "../runtime-validator.js";
 import type { CharacterManifest, ModelIdentity } from "../types.js";
 import { validateManifestFile } from "../validator.js";
 
-const STORE_DIRECTORY = ".generation-store";
+const STORE_DIRECTORY = ".gs";
+const STAGING_DIRECTORY = "s";
+const GENERATIONS_DIRECTORY = "g";
 const POINTER_FILE = "committed.json";
 const POINTER_VERSION = 1;
 const activeInstallKeys = new Set<string>();
@@ -145,11 +147,11 @@ export class GenerationStore {
     await ensureRealDirectory(this.#root);
     const identityDirectory = join(this.#root, identityDirectoryName(identity));
     await ensureRealDirectory(identityDirectory);
-    const stagingRoot = join(identityDirectory, "staging");
-    const generationsRoot = join(identityDirectory, "generations");
+    const stagingRoot = join(identityDirectory, STAGING_DIRECTORY);
+    const generationsRoot = join(identityDirectory, GENERATIONS_DIRECTORY);
     await ensureRealDirectory(stagingRoot);
     await ensureRealDirectory(generationsRoot);
-    const generationId = randomUUID();
+    const generationId = randomUUID().replaceAll("-", "");
     const stagingDirectory = join(stagingRoot, generationId);
     const generationDirectory = join(generationsRoot, generationId);
     await mkdir(stagingDirectory);
@@ -209,7 +211,10 @@ export class GenerationStore {
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        const orphaned = await hasGenerationDirectories(join(identityDirectory, "generations"));
+        const orphaned = await hasGenerationDirectories(join(
+          identityDirectory,
+          GENERATIONS_DIRECTORY,
+        ));
         return orphaned
           ? `generation identity ${directoryName}: 存在未提交 generation，但缺少 committed pointer`
           : undefined;
@@ -230,7 +235,11 @@ export class GenerationStore {
     if (identityDirectoryName(pointer.identity) !== directoryName) {
       return `generation identity ${directoryName}: committed pointer identity 与目录不匹配`;
     }
-    const generationDirectory = join(identityDirectory, "generations", pointer.generationId);
+    const generationDirectory = join(
+      identityDirectory,
+      GENERATIONS_DIRECTORY,
+      pointer.generationId,
+    );
     try {
       await assertRealDirectory(generationDirectory);
       await assertNoSymbolicLinks(generationDirectory, signal);
@@ -366,7 +375,7 @@ function parseIdentity(value: unknown): ModelIdentity {
 }
 
 function identityDirectoryName(identity: ModelIdentity): string {
-  return createHash("sha256").update(identityKey(identity)).digest("hex");
+  return createHash("sha256").update(identityKey(identity)).digest("base64url");
 }
 
 function identityKey(identity: ModelIdentity): string {

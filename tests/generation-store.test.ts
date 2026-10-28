@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { cp, lstat, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GenerationStore,
@@ -34,7 +34,7 @@ describe("GenerationStore", () => {
     expect(snapshot.committed).toEqual([committed]);
     expect(committed.identity).toEqual(identity);
     expect(await lstat(committed.manifestPath)).toMatchObject({});
-    expect(committed.manifestPath).toContain(join("generations", committed.generationId));
+    expect(relative(root, committed.manifestPath).length).toBeLessThanOrEqual(100);
   });
 
   it("atomically advances one identity while retaining its last-known-good generation", async () => {
@@ -137,15 +137,15 @@ describe("GenerationStore", () => {
   it("ignores staging and a finalized generation left before pointer commit after restart", async () => {
     const root = await temporaryRoot();
     const storeRoot = generationStoreRoot(root);
-    await mkdir(join(storeRoot, "untrusted-identity", "staging", "leftover"), { recursive: true });
+    await mkdir(join(storeRoot, "untrusted-identity", "s", "leftover"), { recursive: true });
     await writeFile(
-      join(storeRoot, "untrusted-identity", "staging", "leftover", "manifest.json"),
+      join(storeRoot, "untrusted-identity", "s", "leftover", "manifest.json"),
       JSON.stringify(await sourceManifest()),
       "utf8",
     );
-    await mkdir(join(storeRoot, "untrusted-identity", "generations", "orphan"), { recursive: true });
+    await mkdir(join(storeRoot, "untrusted-identity", "g", "orphan"), { recursive: true });
     await writeFile(
-      join(storeRoot, "untrusted-identity", "generations", "orphan", "manifest.json"),
+      join(storeRoot, "untrusted-identity", "g", "orphan", "manifest.json"),
       JSON.stringify(await sourceManifest()),
       "utf8",
     );

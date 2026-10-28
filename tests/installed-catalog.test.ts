@@ -6,7 +6,10 @@ import {
   InstalledCatalog,
   type InstalledPackageInspection,
 } from "../src/main/product/installed-catalog.js";
-import { GenerationStore } from "../src/main/product/generation-store.js";
+import {
+  GenerationStore,
+  generationStoreRoot,
+} from "../src/main/product/generation-store.js";
 import { modelIdentityFromManifest } from "../src/main/model-descriptor.js";
 import type { CharacterManifest } from "../src/main/types.js";
 
@@ -70,9 +73,10 @@ describe("InstalledCatalog", () => {
     const store = new GenerationStore({ characterPackagesRoot: root });
     const first = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
     const second = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
-    await mkdir(join(root, ".generation-store", "leftover", "staging", "partial"), { recursive: true });
+    const storeRoot = generationStoreRoot(root);
+    await mkdir(join(storeRoot, "leftover", "s", "partial"), { recursive: true });
     await writeFile(
-      join(root, ".generation-store", "leftover", "staging", "partial", "manifest.json"),
+      join(storeRoot, "leftover", "s", "partial", "manifest.json"),
       JSON.stringify(sourceManifest),
       "utf8",
     );
