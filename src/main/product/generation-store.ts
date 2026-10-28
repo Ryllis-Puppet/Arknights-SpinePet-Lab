@@ -53,6 +53,11 @@ export type GenerationWriter = (
   signal?: AbortSignal,
 ) => Promise<void>;
 
+export interface GenerationInstallHooks {
+  onVerifying?(): void;
+  onCommitting?(): void;
+}
+
 export interface GenerationStoreOptions {
   characterPackagesRoot: string;
   inspectPackage?: GenerationPackageInspector;
@@ -80,6 +85,7 @@ export class GenerationStore {
     identity: ModelIdentity,
     populate: GenerationWriter,
     signal?: AbortSignal,
+    hooks: GenerationInstallHooks = {},
   ): Promise<CommittedGeneration> {
     const stableIdentity = parseIdentity(identity);
     const key = `${this.#root.toLowerCase()}\0${identityKey(stableIdentity)}`;
@@ -88,7 +94,7 @@ export class GenerationStore {
     }
     activeInstallKeys.add(key);
     try {
-      return await this.#install(stableIdentity, populate, signal);
+      return await this.#install(stableIdentity, populate, signal, hooks);
     } finally {
       activeInstallKeys.delete(key);
     }
@@ -142,6 +148,7 @@ export class GenerationStore {
     identity: ModelIdentity,
     populate: GenerationWriter,
     signal?: AbortSignal,
+    hooks: GenerationInstallHooks = {},
   ): Promise<CommittedGeneration> {
     signal?.throwIfAborted();
     await ensureRealDirectory(this.#root);
@@ -159,6 +166,7 @@ export class GenerationStore {
     try {
       await populate(stagingDirectory, signal);
       signal?.throwIfAborted();
+      hooks.onVerifying?.();
       await assertNoSymbolicLinks(stagingDirectory, signal);
       const manifestPath = join(stagingDirectory, "manifest.json");
       const manifest = await readTrustedManifest(manifestPath, stagingDirectory, signal);
@@ -175,9 +183,9 @@ export class GenerationStore {
         throw new Error("校验后的 manifest ModelIdentity 与安装目标不一致");
       }
       signal?.throwIfAborted();
+      hooks.onCommitting?.();
       await rename(stagingDirectory, generationDirectory);
       promoted = true;
-      signal?.throwIfAborted();
       const pointer: GenerationPointerV1 = {
         version: POINTER_VERSION,
         identity,
@@ -186,7 +194,7 @@ export class GenerationStore {
       await this.#commitPointer(
         join(identityDirectory, POINTER_FILE),
         pointer,
-        signal ? { signal } : {},
+        {},
       );
       return {
         identity: { ...identity },

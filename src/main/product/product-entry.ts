@@ -16,6 +16,9 @@ import { installProductIpc } from "./product-ipc.js";
 import { productPathsFromUserData } from "./product-paths.js";
 import { ProductSettingsStore } from "./product-settings.js";
 import { ProductStateStore, type ProductState } from "./product-state.js";
+import { DownloadJobCoordinator } from "./download-job-coordinator.js";
+import { GenerationStore } from "./generation-store.js";
+import { ProductGenerationInstaller } from "./product-generation-installer.js";
 import {
   DesktopSessionCoordinator,
   type DesktopSessionCoordinatorFactory,
@@ -53,11 +56,28 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   );
   const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
   const settings = new ProductSettingsStore(paths);
-  const catalog = new InstalledCatalog({ characterPackagesRoot: paths.characterPackagesRoot });
+  const generationStore = new GenerationStore({
+    characterPackagesRoot: paths.characterPackagesRoot,
+  });
+  const catalog = new InstalledCatalog({
+    characterPackagesRoot: paths.characterPackagesRoot,
+    generationStore,
+  });
   const search = new ProductSearchController({
     state,
     resolver: options.createCharacterResolver(paths.characterPackagesRoot),
     reportError: (error) => console.error("[product] PRTS search failed", error),
+  });
+  const generationInstaller = new ProductGenerationInstaller({
+    state,
+    store: generationStore,
+    catalog,
+  });
+  const downloads = new DownloadJobCoordinator({
+    state,
+    resolveSelection: (searchId, identity) => search.trustedSelection(searchId, identity),
+    install: generationInstaller.install,
+    reportError: (error) => console.error("[product] generation install failed", error),
   });
   let activationCreateCount = 0;
   const desktopFactory: DesktopSessionCoordinatorFactory = {
@@ -119,11 +139,14 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       activate: (identity) => session.activate(identity),
       search: (requestId, name) => search.search(requestId, name),
       cancelSearch: (requestId) => search.cancel(requestId),
+      install: (requestId, searchId, identity) => downloads.start(requestId, searchId, identity),
+      cancelInstall: (jobId) => downloads.cancel(jobId),
     }),
     restoreLastActiveModel: (identity) => session.activate(identity),
-    exitDesktop: () => {
+    exitDesktop: async () => {
       search.dispose();
-      return options.requestDesktopExit();
+      await downloads.dispose();
+      await options.requestDesktopExit();
     },
   });
   const activeApplication = productApplication;
@@ -138,6 +161,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   options.setRecoveryRequest(() => session.rebuildCurrent());
   app.once("will-quit", () => {
     search.dispose();
+    void downloads.dispose();
     activeApplication.dispose();
   });
   await activeApplication.start();

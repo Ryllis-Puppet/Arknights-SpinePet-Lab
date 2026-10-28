@@ -52,6 +52,25 @@ describe("GenerationStore", () => {
     await expect(readFile(second.manifestPath, "utf8")).resolves.toContain('"schemaVersion"');
   });
 
+  it("publishes validation and non-cancellable commit boundaries", async () => {
+    const root = await temporaryRoot();
+    const store = new GenerationStore({ characterPackagesRoot: root });
+    const identity = await sourceIdentity();
+    const controller = new AbortController();
+    const phases: string[] = [];
+
+    const committed = await store.install(identity, copySourcePackage, controller.signal, {
+      onVerifying: () => phases.push("VERIFYING"),
+      onCommitting: () => {
+        phases.push("COMMITTING");
+        controller.abort(new DOMException("too late", "AbortError"));
+      },
+    });
+
+    expect(phases).toEqual(["VERIFYING", "COMMITTING"]);
+    expect((await store.scan()).committed).toEqual([committed]);
+  });
+
   it.each([
     ["download interruption", new DOMException("network interrupted", "AbortError")],
     ["file write failure", Object.assign(new Error("disk write failed"), { code: "EIO" })],

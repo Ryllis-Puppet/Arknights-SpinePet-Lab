@@ -16,6 +16,7 @@ import type {
   AssetFile,
   CharacterManifest,
   ModelDescriptor,
+  ModelIdentity,
   ModelKind,
   ResolvedCharacter,
 } from "./types.js";
@@ -78,7 +79,61 @@ export async function downloadCharacter(
   assetsRoot: string,
   requestedSkin?: string,
   requestedKind?: ModelKind,
-  options: { signal?: AbortSignal } = {},
+  options: DownloadCharacterOptions = {},
+): Promise<{
+  manifest: CharacterManifest;
+  manifestPath: string;
+  cacheHits: number;
+  model: ModelDescriptor;
+}> {
+  const selected = selectModel(resolved, requestedSkin, requestedKind);
+  const root = resolve(assetsRoot);
+  const modelDir = resolve(selected.localPackagePath);
+  const fromAssetsRoot = relative(root, modelDir);
+  if (!fromAssetsRoot || fromAssetsRoot.startsWith("..") || isAbsolute(fromAssetsRoot)) {
+    throw new Error(`模型本地路径不在 assets root 内: ${selected.localPackagePath}`);
+  }
+  return downloadSelectedModel(resolved, selected, selected.localPackagePath, options);
+}
+
+export interface DownloadCharacterProgress {
+  filesCompleted: number;
+  filesTotal: number;
+  bytesReceived: number;
+  bytesTotal: number | null;
+}
+
+export interface DownloadCharacterOptions {
+  signal?: AbortSignal;
+  onProgress?(progress: DownloadCharacterProgress): void;
+  timeoutMs?: number;
+}
+
+export async function downloadResolvedModel(
+  resolved: ResolvedCharacter,
+  identity: ModelIdentity,
+  targetDirectory: string,
+  options: DownloadCharacterOptions = {},
+): Promise<{
+  manifest: CharacterManifest;
+  manifestPath: string;
+  cacheHits: number;
+  model: ModelDescriptor;
+}> {
+  const selected = resolved.skins
+    .flatMap((skin) => skin.models)
+    .find((model) => model.characterId === identity.characterId
+      && model.skinId === identity.skinId
+      && model.id === identity.modelId);
+  if (!selected) throw new Error("可信 PRTS descriptor 中不存在目标 ModelIdentity");
+  return downloadSelectedModel(resolved, selected, targetDirectory, options);
+}
+
+async function downloadSelectedModel(
+  resolved: ResolvedCharacter,
+  selected: ModelDescriptor,
+  targetDirectory: string,
+  options: DownloadCharacterOptions,
 ): Promise<{
   manifest: CharacterManifest;
   manifestPath: string;
@@ -87,15 +142,9 @@ export async function downloadCharacter(
 }> {
   const { signal } = options;
   signal?.throwIfAborted();
-  const selected = selectModel(resolved, requestedSkin, requestedKind);
   const baseUrl = new URL(`${selected.assetPath}.skel`, resolved.resourcePrefix).href;
   assertPrtsUrl(baseUrl);
-  const root = resolve(assetsRoot);
-  const modelDir = resolve(selected.localPackagePath);
-  const fromAssetsRoot = relative(root, modelDir);
-  if (!fromAssetsRoot || fromAssetsRoot.startsWith("..") || isAbsolute(fromAssetsRoot)) {
-    throw new Error(`模型本地路径不在 assets root 内: ${selected.localPackagePath}`);
-  }
+  const modelDir = resolve(targetDirectory);
   const stem = basename(selected.assetPath);
   const skeletonName = `${stem}.skel`;
   const atlasName = `${stem}.atlas`;
@@ -114,7 +163,36 @@ export async function downloadCharacter(
     }
   }
   const previousByUrl = new Map(previous?.files.map((file) => [file.sourceUrl, file]) ?? []);
-  const downloadOptions = signal ? { signal } : {};
+  let filesCompleted = 0;
+  let filesTotal = 2;
+  let bytesReceived = 0;
+  const completedBytes: number[] = [];
+  const downloadOne = async (url: string, path: string, expected?: AssetFile) => {
+    let currentBytes = 0;
+    const info = await downloadCached(url, path, expected, {
+      ...(signal ? { signal } : {}),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+      onProgress: ({ receivedBytes }) => {
+        currentBytes = receivedBytes;
+        options.onProgress?.({
+          filesCompleted,
+          filesTotal,
+          bytesReceived: completedBytes.reduce((sum, value) => sum + value, 0) + currentBytes,
+          bytesTotal: null,
+        });
+      },
+    });
+    filesCompleted += 1;
+    completedBytes.push(info.bytes);
+    bytesReceived += info.bytes;
+    options.onProgress?.({
+      filesCompleted,
+      filesTotal,
+      bytesReceived,
+      bytesTotal: filesCompleted === filesTotal ? bytesReceived : null,
+    });
+    return info;
+  };
   let cacheHits = 0;
 
   await mkdir(modelDir, { recursive: true });
@@ -123,7 +201,7 @@ export async function downloadCharacter(
     [new URL(`${selected.assetPath}.atlas`, resolved.resourcePrefix).href, atlasPath],
   ] as const) {
     const expected = previousByUrl.get(url);
-    const info = await downloadCached(url, path, expected, downloadOptions);
+    const info = await downloadOne(url, path, expected);
     if (info.cacheHit) cacheHits++;
     files.push({ file: relative(modelDir, path), sourceUrl: url, bytes: info.bytes, sha256: info.sha256 });
   }
@@ -136,6 +214,7 @@ export async function downloadCharacter(
   signal?.throwIfAborted();
   const textureNames = parseAtlasPages(atlasText);
   if (!textureNames.length) throw new Error("atlas 未声明任何 texture page");
+  filesTotal = 2 + textureNames.length;
   for (const textureName of textureNames) {
     if (textureName.includes("..") || /[\\/]/.test(textureName)) {
       throw new Error(`atlas texture page 路径非法: ${textureName}`);
@@ -144,7 +223,7 @@ export async function downloadCharacter(
     assertPrtsUrl(url);
     const path = join(modelDir, textureName);
     const expected = previousByUrl.get(url);
-    const info = await downloadCached(url, path, expected, downloadOptions);
+    const info = await downloadOne(url, path, expected);
     if (info.cacheHit) cacheHits++;
     files.push({ file: relative(modelDir, path), sourceUrl: url, bytes: info.bytes, sha256: info.sha256 });
   }
