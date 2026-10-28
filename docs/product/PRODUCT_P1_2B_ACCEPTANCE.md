@@ -154,6 +154,18 @@ P1.2B 新增或扩展测试覆盖：
 
 未编造或引用截图、PID、测试时长作为验收证据。
 
+## Owner 最终批准与冻结结论
+
+Owner 于 2026-10-28 确认 P1.2B 工程验收通过，并批准创建正式冻结提交与 annotated tag。
+
+该批准属于 owner 人工决策；上文的 Vitest、TypeScript、production build、Electron/WebGL acceptance、真实 PRTS 查询及进程清理记录属于 Codex 自动化或受控 Windows 验收证据，两者不混同。
+
+真实网络取消竞速的历史结论继续保留为 **INCONCLUSIVE**：验收时 PRTS 响应先于手工取消完成，未取得一次“手工取消先于真实网络完成”的证据。该项不改写为 PASS。
+
+Owner 确认上述 INCONCLUSIVE 不阻断 P1.2B 冻结，原因是 P1.2B 只管理查询任务与内存中的可信搜索结果，不下载、不安装，也不写入 Generation Store；取消、AbortSignal、迟到结果抑制和退出清理由确定性测试覆盖。
+
+P1.2C 必须补充真实下载进行中的取消验收，并验证 staging、临时文件、lease、网络任务及其他资源均被正确清理；不得仅以 P1.2B 的查询取消测试替代下载取消与资源清理证据。
+
 ## 已知风险与未完成事项
 
 - 解析仍依赖 PRTS 当前 `#spine-root` 与 meta 结构；结构变化会进入明确失败状态。
@@ -169,4 +181,4 @@ P1.2B 新增或扩展测试覆盖：
 - 验收文档使用独立提交。
 - 文档提交后复查 working tree clean。
 - `product-p1.2a` 及此前所有产品化与技术债冻结标签未修改。
-- 未创建 `product-p1.2b` 标签；P1.2B 未自动冻结。
+- 工程验收提交时尚未创建 `product-p1.2b`；最终冻结仅在 owner 批准、完整 verify 与进程清理复查通过后执行。
