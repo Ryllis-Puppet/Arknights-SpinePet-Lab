@@ -2,6 +2,8 @@
 
 确认日期：2026-10-29（Asia/Shanghai）
 
+> 历史说明：第 1–13 节保留 P1.2C 第一版工程交付及其原始验收记录。Owner 随后确认第一版“按单模型下载、展示正面/背面”的产品定义不符合实际需求；该结论不被删除或改写。第 14 节起记录本轮 Owner Requirement Correction，并在与旧结论冲突时作为当前产品行为与最终工程证据。
+
 ## 1. 范围与基线
 
 - 开发分支：`codex/product-p1.2`。
@@ -208,3 +210,122 @@ P1.2C 新增或扩展的测试覆盖：
 - 验收文档将作为独立提交。
 - `product-p1.2b` 及此前所有产品化和技术债冻结标签未修改。
 - 本阶段完成后不自动创建 `product-p1.2c` tag，不冻结 P1.2C，不进入下一阶段，等待 owner 验收。
+
+## 14. Owner Requirement Correction
+
+### 14.1 修正原因与产品约束
+
+Owner 人工验收确认 SpinePet 当前产品只使用《明日方舟》基建 Spine 模型；第一版让用户逐个选择“正面 / 背面 / 基建”并按单模型下载，与“以整个干员为下载单位”的实际产品流程不符。因此本轮将当前产品流程修正为：
+
+`搜索干员 → 查看全部时装 → 一次下载该干员全部可用基建模型 → 安装完成 → 用户选择时装并主动启动/切换`。
+
+当前产品约束如下：
+
+- `ProductSearchController` 仍保存 PRTS 原始 `ResolvedCharacter`，但向产品 snapshot、管理中心 catalog、桌宠时装菜单和手动 activation 入口只投影 descriptor 中 `modelType === "基建"` 的模型。
+- 判断依据是既有可信 `ModelDescriptor.modelType`，不解析显示文案、文件名或路径。
+- 每套时装收集全部基建 descriptor，并按稳定 `ModelIdentity` 去重；不存在“每套时装只有一个基建模型”的假设。
+- 没有基建模型的时装仍显示，但明确标记“该时装没有可用基建模型”，不伪造资源。
+- 同一时装存在多个基建模型时，UI 使用稳定 `modelId` 显式区分；不会隐式选择其中一个。
+- 底层 PRTS 解析器、CLI resolve/fetch/desktop 仍能解析正面和背面模型；既有正面/背面资源不移动、不删除、不改写。
+- 旧 `lastActiveModel` 若指向非基建模型，产品启动恢复仍把原 identity 原样交给既有 Session 恢复路径，不删除配置，也不自动覆盖 identity；只是当前产品目录不再提供新的非基建手动选择。
+
+### 14.2 角色级批量安装契约
+
+代码提交：`e5e8ca62d5cf357bbc1a940bb09a79f8d2869ed6` — `fix(product): install complete base-model character sets`。
+
+- 新增 Main-owned `CharacterInstallCoordinator`，其外层以干员为任务单位，内层继续逐个调用既有 `ProductGenerationInstaller`；没有重新实现下载器，也没有绕过 Generation Store。
+- Renderer 的安装命令精确为 `requestId + searchId`。Renderer 不再提交 `ModelIdentity`、URL、路径、manifest 或 generation id；Main 从 P1.2B 的可信 searchId registry 重新取得该干员全部基建 descriptor。
+- Main 在任务开始与每个执行单元之前查询 InstalledCatalog：校验有效且 launchable 的 identity 标记为 `ALREADY_INSTALLED` 并跳过；缺失或损坏项进入顺序安装。
+- 批量 snapshot 同时记录干员、模型总数、已安装数、已完成数、失败数、当前时装、文件数与字节进度，以及每个稳定 identity 的状态。
+- 终态严格区分 `INSTALLED`、`PARTIAL`、`FAILED` 和 `CANCELLED`。某个时装提交成功后，后续失败不会回滚或隐藏该 committed generation；部分成功不会显示为全部成功。
+- 取消会 abort 当前可取消的下载/校验并停止后续模型；当前模型进入 `COMMITTING` 后不 abort pointer transaction，而是在该模型提交完成后停止剩余项。
+- 重试重新查询 Catalog，只处理仍缺失、损坏或失败的 identity。
+- 批量安装从不调用 `DesktopSessionCoordinator.activate()`，因此不会自动启动/切换，也不会修改 `lastActiveModel`。真实手动 Session 激活成功后才沿用 P1.1C 写入语义。
+
+真实 Windows 验收还发现 Generation Store 中绝对路径超过 Windows `MAX_PATH` 时，Chromium `net.fetch(file:)` 会对存在且已通过 Node/Runtime 校验的资源返回 `ERR_FILE_NOT_FOUND`。该历史失败保留：银灰“探寻者 SKm01”可启动，而“不融冰”的 skel/atlas/png 在 260–262 字符绝对路径下稳定失败。最小 Electron 探针连续两次复现；同一文件由 Node 原路径读取成功，复制到短路径后 Electron 读取成功。修复仅位于 Main 的受控 `spine-asset` protocol：改由 Node `readFile()` 构造带确定 MIME 的 `Response`，未修改 Spine Renderer、Generation Store 布局或 pointer 契约。新增超过 260 字符路径的回归测试后，“不融冰”真实切换通过。
+
+## 15. 修正后的确定性测试
+
+本轮新增或修改的确定性覆盖包括：
+
+- 产品投影只包含基建模型；正面/背面不能通过可信产品 selection 或手动 activation 入口。
+- 多时装基建收集、稳定 identity 去重、无基建时装和同一时装多个基建模型。
+- 有效安装自动跳过，损坏安装重新进入任务，角色级单请求顺序安装全部缺失模型。
+- 中途失败后的 `PARTIAL`、成功 generation 保留、逐项错误脱敏和后续模型继续处理。
+- 下载阶段取消会 abort 真实 signal 并停止剩余项；COMMITTING 取消等待当前提交完成后停止。
+- Exit abort 未完成任务并拒绝新请求；高频字节进度以 50 ms 合并。
+- 重试只处理缺失、损坏或失败 identity。
+- 下载期间 Session snapshot 保持不变，安装过程不调用 activation、不修改 settings。
+- 管理中心按“干员 → 时装”展示，唯一基建模型直接启动/切换，多基建模型显式展示 stable modelId。
+- IPC 只接受 Main-owned searchId，不接受 Renderer 提交 identity、URL 或路径。
+- 旧非基建 `lastActiveModel` 自动恢复兼容性。
+- Windows 超长 committed generation 资源由 Main protocol 正确读取。
+- P1.2A Generation Store、P1.2B PRTS 安全、P1.1C 自动恢复/位置与 P1.1B switch/rollback 回归。
+
+## 16. 修正后的最终自动验证
+
+2026-10-29 在代码提交前执行完整 `npm run verify`，退出码为 0：
+
+- Vitest：**59 files / 459 tests PASS**。
+- strict TypeScript：PASS。
+- production build：PASS。
+- runtime acceptance：2 files / 4 tests PASS。
+- Electron/WebGL player、默认 desktop、Special、non-Amiya acceptance：全部 PASS。
+- 生产模型 switch / rollback acceptance：PASS。
+- 原 CLI resolve/fetch/desktop：PASS；acceptance 日志仍显示正面、背面与基建的底层解析兼容。
+- Scheduler 默认值和真实产品日志均保持 `legacy`。
+
+## 17. 修正后的真实 Windows 产品验收
+
+### 17.1 隔离环境与真实联网目录
+
+验收使用三个独立 `.cache` 根，均通过独立 `--user-data-dir` 与 `SPINEPET_PRODUCT_CHARACTER_PACKAGES_ROOT` 注入，没有修改日常设置或已安装资源：
+
+- `.cache/p1.2c-owner-correction-acceptance-20261029-1331`：真实 PRTS 查询、整干员在线安装、时装切换和超长路径修复复验。
+- `.cache/p1.2c-owner-correction-batch-20261029-1348`：有效 legacy 模型跳过、真实流式取消和完整批量成功。
+- `.cache/p1.2c-owner-correction-partial-20261029-1505`：确定性部分成功、缺失项重试、主动切换与重启恢复。
+
+真实产品查询“银灰”返回 **4 套时装 / 4 个可用基建模型 / 0 套无基建模型**。管理中心正常目录只显示基建，没有显示正面或背面。一次点击“下载该干员全部基建时装”后，探寻者 SKm01、不融冰、约克的寒风和默认四套均进入 InstalledCatalog 并显示有效；没有自动启动桌宠。用户先主动启动探寻者，再主动切换不融冰，修复后两次真实 Session activation 均为 `ACTIVE`，日志确认 Spine `3.8.99`。
+
+### 17.2 跳过、取消、部分成功与重试
+
+受控流式验收使用真实 Electron 产品、真实 PRTS searchId/descriptor 和 Main-only loopback 资源源；fixture 只替代资源 bytes，不作为真实联网成功证据。
+
+1. 在隔离资源根预置一个有效 legacy“银灰 / 默认 / 基建”，启动该旧桌宠后执行整干员批量任务。UI 计数为 4 个 identity，默认模型标记“已校验有效，本次自动跳过”，仅处理其余三套。
+2. 下载探寻者时，`.skel` 82,974 bytes 与 `.atlas` 5,292 bytes 完成，`.png` 在 56,320 / 133,890 bytes 处由用户取消；fixture 记录 client-aborted。UI 进入 `CANCELLED`、已安装 1/4、失败 0，后续两套未启动，旧默认桌宠保持 `ACTIVE`。三个 identity 的 `s/` 目录为空，没有 partial staging generation。
+3. 重新执行后，三套缺失时装全部提交，管理中心显示 4 个有效模型和“全部基建时装已安装”；旧默认桌宠仍保持 `ACTIVE`，证明批量成功不自动切换。
+4. 另一隔离根使用 `fail-after-completed=3`：探寻者的 skel/atlas/png 完成并提交后，后两套首个请求得到受控 HTTP 503。UI 准确显示 `PARTIAL`、已安装 2/4、失败 2；探寻者与默认保持有效，旧默认桌宠仍为 `ACTIVE`。
+5. 恢复无故障 fixture 后点击重试，只产生 **6 个完成请求**（两套 × 三个文件），没有重新请求默认或已成功的探寻者。最终 4/4 有效。
+
+这组证据分别证明用户取消、部分成功、失败计数、成功 generation 保留、后续任务停止和“只重试未成功项”；没有用单模型成功冒充角色级批量成功。
+
+### 17.3 主动启动、lastActiveModel 与位置恢复
+
+- 批量安装结束时当前桌宠仍是“银灰 / 默认 / 基建”，settings 没有被批量任务覆盖。
+- 用户主动选择“不融冰”后，Session activation 成功，隔离 `product-settings.json` 才更新为 `char_172_svrash / 不融冰 / 不融冰/基建`。
+- 统一退出后，位置文件保存不融冰位置 `{ x: 1274, y: 367 }`。重启时当前主工作区宽度只能容纳 600px 窗口到最大 X=304，因此既有 `restoreDesktopPosition()` 可见性规则将 X 夹到 304，Y=367 保持；桌宠没有出现在屏幕外。该结果记录为“受控可见恢复”，不宣称像素坐标未发生 clamp。
+- 同一隔离根重启后自动恢复“银灰 / 不融冰 / 基建”，Session 为 `ACTIVE`，Catalog 仍有 4 个有效基建模型，Scheduler 为 `legacy`，管理中心不需要用户再次下载或启动。
+
+### 17.4 退出与进程清理
+
+每组真实产品实例均通过管理中心“退出 SpinePet”进入既有 `DesktopExitController`。最终完整 verify 后使用精确命令行过滤复查：
+
+- 本项目 Electron Main、Renderer、GPU、Utility/Helper：0。
+- `p1-2c-acceptance-server` fixture：0。
+- `run-local-acceptance`、Vitest 与项目 Electron CLI Node：0。
+
+宽泛工作目录过滤仍会匹配 Codex 自身 `cua_node` / node-repl 进程；它们不是本项目进程，未计为残留。本文不编造截图、PID 或测试时长。
+
+## 18. 向后兼容、风险与停止点
+
+- 原始 PRTS descriptor 与旧 CLI 仍支持正面/背面；产品层过滤不删除任何现有资源。
+- 旧非基建 `lastActiveModel` 保留原值并允许既有恢复路径尝试启动；只有用户之后成功激活新的基建时装才会按既有语义覆盖。
+- legacy 单目录有效模型与 generation committed 模型均可被 Catalog 读取；本轮没有资源迁移或 GC。
+- 真实银灰四套时装各有一个基建模型；“同一时装多个基建模型”的区分由确定性 descriptor 测试覆盖，未伪造为真实 PRTS 联网证据。
+- Windows 长路径修复读取已通过受控路径与真实“不融冰”切换；没有改变 Generation Store 目录长度或 pointer 格式。
+- 下载历史、断点续传、后台队列、旧 generation GC、Windows Installer 均不在本轮范围。
+- 当前分支：`codex/product-p1.2`。
+- Owner 修正代码提交：`e5e8ca62d5cf357bbc1a940bb09a79f8d2869ed6`。
+- 验收文档使用独立提交；提交后要求 working tree clean。
+- `product-p1.2a`、`product-p1.2b` 及此前所有冻结标签未修改。
+- **未创建 `product-p1.2c` tag；P1.2C 仍未冻结；未进入 P1.3。**
