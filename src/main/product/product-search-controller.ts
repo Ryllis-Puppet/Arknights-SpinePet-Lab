@@ -3,6 +3,11 @@ import { PrtsCharacterNotFoundError } from "../prts-character-resolver.js";
 import type { ResolvedCharacter } from "../types.js";
 import type { ModelIdentity } from "../types.js";
 import type { TrustedDownloadSelection } from "./download-job-coordinator.js";
+import {
+  isProductModel,
+  modelIdentityKey,
+  stableModelIdentity,
+} from "./product-model-policy.js";
 import type {
   ProductSearchInstallation,
   ProductSearchResult,
@@ -13,6 +18,13 @@ import type {
 
 export interface ProductCharacterResolver {
   resolve(name: string, signal?: AbortSignal): Promise<ResolvedCharacter>;
+}
+
+export interface TrustedCharacterSelection {
+  resolved: ResolvedCharacter;
+  characterId: string;
+  characterName: string;
+  models: TrustedDownloadSelection[];
 }
 
 export interface ProductSearchControllerOptions {
@@ -91,22 +103,19 @@ export class ProductSearchController {
     searchId: string,
     identity: ModelIdentity,
   ): TrustedDownloadSelection | undefined {
+    return this.trustedCharacterSelection(searchId)?.models.find((selection) => (
+      sameIdentity(selection.modelIdentity, identity)
+    ));
+  }
+
+  trustedCharacterSelection(searchId: string): TrustedCharacterSelection | undefined {
     const resolved = this.#trustedResults.get(searchId);
     if (!resolved) return undefined;
-    const model = resolved.skins
-      .flatMap((skin) => skin.models)
-      .find((candidate) => candidate.characterId === identity.characterId
-        && candidate.skinId === identity.skinId
-        && candidate.id === identity.modelId);
-    if (!model) return undefined;
     return {
       resolved,
-      model,
-      modelIdentity: {
-        characterId: model.characterId,
-        skinId: model.skinId,
-        modelId: model.id,
-      },
+      characterId: resolved.id,
+      characterName: resolved.name,
+      models: trustedProductModels(resolved),
     };
   }
 
@@ -180,36 +189,53 @@ function toPublicResult(
   resolved: ResolvedCharacter,
   installed: ProductState["catalog"]["entries"],
 ): ProductSearchResult {
+  const trustedModels = trustedProductModels(resolved);
   return {
     characterId: resolved.id,
     characterName: resolved.name,
-    skins: resolved.skins.map((skin) => ({
-      skinId: skin.id,
-      skinName: skin.name,
-      models: skin.models.map((model) => {
-        const identity = {
-          characterId: model.characterId,
-          skinId: model.skinId,
-          modelId: model.id,
-        };
-        const matches = installed.filter((entry) => entry.identity
-          && sameIdentity(entry.identity, identity));
-        const installation: ProductSearchInstallation = matches.some((entry) => (
-          entry.validity === "VALID" && entry.launchable
-        ))
-          ? "VALID"
-          : matches.length ? "INVALID" : "NOT_INSTALLED";
-        return {
-          identity,
-          modelType: model.modelType,
-          installation,
-          capabilitySummary: Object.entries(model.capabilities)
-            .filter(([, capability]) => capability.status === "available")
-            .map(([capability]) => capability),
-        };
-      }),
-    })),
+    skins: resolved.skins.map((skin) => {
+      const models = trustedModels
+        .filter((selection) => selection.model.skinId === skin.id)
+        .map((selection) => selection.model);
+      return {
+        skinId: skin.id,
+        skinName: skin.name,
+        availability: models.length ? "AVAILABLE" as const : "UNAVAILABLE" as const,
+        models: models.map((model) => {
+          const identity = stableModelIdentity(model);
+          const matches = installed.filter((entry) => entry.identity
+            && sameIdentity(entry.identity, identity));
+          const installation: ProductSearchInstallation = matches.some((entry) => (
+            entry.validity === "VALID" && entry.launchable
+          ))
+            ? "VALID"
+            : matches.length ? "INVALID" : "NOT_INSTALLED";
+          return {
+            identity,
+            modelType: model.modelType,
+            installation,
+            capabilitySummary: Object.entries(model.capabilities)
+              .filter(([, capability]) => capability.status === "available")
+              .map(([capability]) => capability),
+          };
+        }),
+      };
+    }),
   };
+}
+
+function trustedProductModels(resolved: ResolvedCharacter): TrustedDownloadSelection[] {
+  const seen = new Set<string>();
+  const selections: TrustedDownloadSelection[] = [];
+  for (const model of resolved.skins.flatMap((skin) => skin.models)) {
+    if (!isProductModel(model)) continue;
+    const modelIdentity = stableModelIdentity(model);
+    const key = modelIdentityKey(modelIdentity);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    selections.push({ resolved, model, modelIdentity });
+  }
+  return selections;
 }
 
 function sameIdentity(

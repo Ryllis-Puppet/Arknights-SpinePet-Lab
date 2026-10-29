@@ -25,7 +25,7 @@ export interface ProductIpcOptions {
   activate(identity: ModelIdentity): unknown | Promise<unknown>;
   search(requestId: string, name: string): unknown | Promise<unknown>;
   cancelSearch(requestId: string): unknown | Promise<unknown>;
-  install?(requestId: string, searchId: string, identity: ModelIdentity): unknown | Promise<unknown>;
+  installCharacter?(requestId: string, searchId: string): unknown | Promise<unknown>;
   cancelInstall?(jobId: string): unknown | Promise<unknown>;
 }
 
@@ -54,10 +54,10 @@ export function installProductIpc(options: ProductIpcOptions): () => void {
     if (search) return options.search(search.requestId, search.name);
     const cancel = parseCancelSearchCommand(payload);
     if (cancel) return options.cancelSearch(cancel.requestId);
-    const install = parseInstallCommand(payload);
+    const install = parseInstallCharacterCommand(payload);
     if (install) {
-      if (!options.install) throw new Error("Install command is unavailable");
-      return options.install(install.requestId, install.searchId, install.identity);
+      if (!options.installCharacter) throw new Error("Install command is unavailable");
+      return options.installCharacter(install.requestId, install.searchId);
     }
     const cancelInstall = parseCancelInstallCommand(payload);
     if (cancelInstall) {
@@ -145,19 +145,16 @@ function validCharacterName(value: unknown): value is string {
     && !value.includes("..");
 }
 
-function parseInstallCommand(value: unknown): {
-  command: "install";
+function parseInstallCharacterCommand(value: unknown): {
+  command: "install-character";
   requestId: string;
   searchId: string;
-  identity: ModelIdentity;
 } | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 4 || record.command !== "install") return undefined;
+  if (Object.keys(record).length !== 3 || record.command !== "install-character") return undefined;
   if (!validRequestId(record.requestId) || !validRequestId(record.searchId)) return undefined;
-  const identity = parseBoundedIdentity(record.identity);
-  if (!identity) return undefined;
-  return { command: "install", requestId: record.requestId, searchId: record.searchId, identity };
+  return { command: "install-character", requestId: record.requestId, searchId: record.searchId };
 }
 
 function parseCancelInstallCommand(value: unknown): {
@@ -169,25 +166,4 @@ function parseCancelInstallCommand(value: unknown): {
   if (Object.keys(record).length !== 2 || record.command !== "cancel-install") return undefined;
   if (!validRequestId(record.jobId)) return undefined;
   return { command: "cancel-install", jobId: record.jobId };
-}
-
-function parseBoundedIdentity(value: unknown): ModelIdentity | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 3) return undefined;
-  if (!boundedIdentityPart(record.characterId)
-    || !boundedIdentityPart(record.skinId)
-    || !boundedIdentityPart(record.modelId)) return undefined;
-  return {
-    characterId: record.characterId,
-    skinId: record.skinId,
-    modelId: record.modelId,
-  };
-}
-
-function boundedIdentityPart(value: unknown): value is string {
-  return typeof value === "string"
-    && value.length >= 1
-    && value.length <= 256
-    && !/[\u0000-\u001f]/.test(value);
 }

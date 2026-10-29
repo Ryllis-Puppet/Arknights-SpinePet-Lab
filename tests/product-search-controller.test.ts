@@ -5,7 +5,7 @@ import { ProductStateStore } from "../src/main/product/product-state.js";
 import type { ResolvedCharacter } from "../src/main/types.js";
 
 describe("ProductSearchController", () => {
-  it("publishes a sanitized trusted result and associates models by stable identity", async () => {
+  it("publishes only trusted base models and never selects front or back resources", async () => {
     const state = new ProductStateStore("legacy");
     state.update((current) => ({
       ...current,
@@ -42,23 +42,12 @@ describe("ProductSearchController", () => {
         skins: [{
           skinId: "默认",
           skinName: "默认",
+          availability: "AVAILABLE",
           models: [
             {
               identity: { characterId: "char_test", skinId: "默认", modelId: "默认/基建" },
               modelType: "基建",
               installation: "VALID",
-              capabilitySummary: [],
-            },
-            {
-              identity: { characterId: "char_test", skinId: "默认", modelId: "默认/正面" },
-              modelType: "正面",
-              installation: "INVALID",
-              capabilitySummary: [],
-            },
-            {
-              identity: { characterId: "char_test", skinId: "默认", modelId: "默认/背面" },
-              modelType: "背面",
-              installation: "NOT_INSTALLED",
               capabilitySummary: [],
             },
           ],
@@ -82,6 +71,60 @@ describe("ProductSearchController", () => {
       skinId: "默认",
       modelId: "默认/基建",
     })).toBeUndefined();
+    expect(controller.trustedSelection("search-trusted-1", {
+      characterId: "char_test",
+      skinId: "默认",
+      modelId: "默认/正面",
+    })).toBeUndefined();
+  });
+
+  it("collects every unique base model across skins and marks skins without one unavailable", async () => {
+    const state = new ProductStateStore("legacy");
+    const resolved = characterFixture();
+    const defaultBase = resolved.skins[0]!.models[0]!;
+    resolved.skins = [
+      {
+        ...resolved.skins[0]!,
+        models: [...resolved.skins[0]!.models, { ...defaultBase }],
+      },
+      {
+        id: "主题",
+        name: "主题时装",
+        models: [
+          modelFixture("主题", "主题/基建-a", "基建"),
+          modelFixture("主题", "主题/基建-b", "基建"),
+        ],
+      },
+      {
+        id: "无基建",
+        name: "无基建时装",
+        models: [modelFixture("无基建", "无基建/正面", "正面")],
+      },
+    ];
+    const controller = new ProductSearchController({
+      state,
+      resolver: { resolve: async () => resolved },
+      createSearchId: () => "search-batch",
+    });
+
+    controller.search("request-batch", "测试角色");
+    await vi.waitFor(() => expect(state.snapshot().search.phase).toBe("SUCCEEDED"));
+
+    expect(state.snapshot().search.result?.skins).toMatchObject([
+      { skinId: "默认", availability: "AVAILABLE", models: [{ identity: { modelId: "默认/基建" } }] },
+      {
+        skinId: "主题",
+        availability: "AVAILABLE",
+        models: [
+          { identity: { modelId: "主题/基建-a" } },
+          { identity: { modelId: "主题/基建-b" } },
+        ],
+      },
+      { skinId: "无基建", availability: "UNAVAILABLE", models: [] },
+    ]);
+    expect(controller.trustedCharacterSelection("search-batch")?.models.map((entry) => (
+      entry.modelIdentity.modelId
+    ))).toEqual(["默认/基建", "主题/基建-a", "主题/基建-b"]);
   });
 
   it("cancels the active search through its AbortSignal", async () => {
@@ -275,5 +318,18 @@ function characterFixture(): ResolvedCharacter {
         },
       })),
     }],
+  };
+}
+
+function modelFixture(skinId: string, id: string, modelType: string) {
+  const template = characterFixture().skins[0]!.models[0]!;
+  return {
+    ...template,
+    id,
+    skinId,
+    skinName: skinId,
+    modelType,
+    assetPath: `${skinId}/${modelType}`,
+    localPackagePath: `C:/controlled/${skinId}/${modelType}`,
   };
 }

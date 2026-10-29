@@ -17,9 +17,10 @@ import { installProductIpc } from "./product-ipc.js";
 import { productPathsFromUserData } from "./product-paths.js";
 import { ProductSettingsStore } from "./product-settings.js";
 import { ProductStateStore, type ProductState } from "./product-state.js";
-import { DownloadJobCoordinator } from "./download-job-coordinator.js";
+import { CharacterInstallCoordinator } from "./character-install-coordinator.js";
 import { GenerationStore } from "./generation-store.js";
 import { ProductGenerationInstaller } from "./product-generation-installer.js";
+import { isProductModel } from "./product-model-policy.js";
 import {
   DesktopSessionCoordinator,
   type DesktopSessionCoordinatorFactory,
@@ -78,11 +79,11 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       ? { downloadOptions: { fetchResponse: options.acceptanceDownloadFetch } }
       : {}),
   });
-  const downloads = new DownloadJobCoordinator({
+  const characterInstall = new CharacterInstallCoordinator({
     state,
-    resolveSelection: (searchId, identity) => search.trustedSelection(searchId, identity),
+    resolveCharacter: (searchId) => search.trustedCharacterSelection(searchId),
     install: generationInstaller.install,
-    reportError: (error) => console.error("[product] generation install failed", error),
+    reportError: (error) => console.error("[product] character install failed", error),
   });
   let activationCreateCount = 0;
   const desktopFactory: DesktopSessionCoordinatorFactory = {
@@ -141,16 +142,26 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       state,
       getAuthorizedSender: () => managementWindow.sender,
       requestExit: () => productApplication?.requestExit(),
-      activate: (identity) => session.activate(identity),
+      activate: (identity) => {
+        const entry = state.snapshot().catalog.entries.find((candidate) => (
+          candidate.identity?.characterId === identity.characterId
+          && candidate.identity.skinId === identity.skinId
+          && candidate.identity.modelId === identity.modelId
+        ));
+        if (!entry || !isProductModel(entry)) {
+          return { accepted: false, reason: "unsupported-product-model" };
+        }
+        return session.activate(identity);
+      },
       search: (requestId, name) => search.search(requestId, name),
       cancelSearch: (requestId) => search.cancel(requestId),
-      install: (requestId, searchId, identity) => downloads.start(requestId, searchId, identity),
-      cancelInstall: (jobId) => downloads.cancel(jobId),
+      installCharacter: (requestId, searchId) => characterInstall.start(requestId, searchId),
+      cancelInstall: (jobId) => characterInstall.cancel(jobId),
     }),
     restoreLastActiveModel: (identity) => session.activate(identity),
     exitDesktop: async () => {
       search.dispose();
-      await downloads.dispose();
+      await characterInstall.dispose();
       await options.requestDesktopExit();
     },
   });
@@ -166,7 +177,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   options.setRecoveryRequest(() => session.rebuildCurrent());
   app.once("will-quit", () => {
     search.dispose();
-    void downloads.dispose();
+    void characterInstall.dispose();
     activeApplication.dispose();
   });
   await activeApplication.start();

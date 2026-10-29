@@ -19,9 +19,9 @@ function updateWindowOpen(current: Readonly<ProductState>, open: boolean): Produ
 }
 
 describe("ProductApplication", () => {
-  it("restores the last active model after catalog initialization without opening management", async () => {
+  it("restores a legacy non-base lastActiveModel without deleting or replacing its identity", async () => {
     const state = new ProductStateStore("legacy");
-    const identity = { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/基建" };
+    const identity = { characterId: "char_a", skinId: "skin_a", modelId: "skin_a/正面" };
     const createWindow = vi.fn((): ManagementWindowHandle => ({
       sender: { isDestroyed: () => false, send: vi.fn() },
       load: vi.fn(async () => undefined),

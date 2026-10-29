@@ -29,6 +29,7 @@ describe("product desktop context menu", () => {
         entries: [
           entry("default", "char_a", "skin_default", "skin_default/基建", "默认", "基建"),
           entry("special-base", "char_a", "skin_special", "skin_special/基建", "寰宇独奏", "基建"),
+          entry("special-base-alt", "char_a", "skin_special", "skin_special/基建-alt", "寰宇独奏", "基建"),
           entry("special-front", "char_a", "skin_special", "skin_special/正面", "寰宇独奏", "正面"),
           entry("other", "char_b", "skin_default", "skin_default/基建", "默认", "基建"),
           { ...entry("invalid", "char_a", "broken", "broken/基建", "损坏", "基建"), launchable: false, validity: "INVALID", errors: ["hash mismatch"] },
@@ -50,8 +51,8 @@ describe("product desktop context menu", () => {
 
     expect(options.map(({ id, label, checked }) => ({ id, label, checked }))).toEqual([
       { id: "default", label: "默认", checked: true },
-      { id: "special-base", label: "寰宇独奏 · 基建", checked: false },
-      { id: "special-front", label: "寰宇独奏 · 正面", checked: false },
+      { id: "special-base", label: "寰宇独奏 · skin_special/基建", checked: false },
+      { id: "special-base-alt", label: "寰宇独奏 · skin_special/基建-alt", checked: false },
     ]);
     await options[1]!.select();
     expect(activate).toHaveBeenCalledWith({

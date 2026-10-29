@@ -1,6 +1,6 @@
 import type { InstalledCatalogEntrySummary } from "../main/product/installed-catalog";
 import type {
-  ProductDownloadState,
+  ProductCharacterInstallState,
   ProductSearchInstallation,
   ProductSearchState,
 } from "../main/product/product-state";
@@ -9,11 +9,26 @@ import type { ModelIdentity } from "../main/types";
 export interface ManagementSearchModelView {
   key: string;
   identity: ModelIdentity;
-  modelType: string;
+  modelLabel: string;
+  showModelChoice: boolean;
   installationLabel: string;
   installationKind: "valid" | "invalid" | "missing";
   capabilityLabel: string;
-  action: "download" | "retry" | "activate" | "progress" | "blocked";
+  taskLabel: string;
+  canActivate: boolean;
+  activationLabel: string;
+}
+
+export interface ManagementSearchSkinView {
+  skinId: string;
+  skinName: string;
+  availability: "AVAILABLE" | "UNAVAILABLE";
+  availabilityLabel: string;
+  models: ManagementSearchModelView[];
+}
+
+export interface ManagementCharacterInstallView {
+  action: "install" | "retry" | "progress" | "complete" | "blocked" | "unavailable";
   actionLabel: string;
   actionDisabled: boolean;
   progressLabel: string;
@@ -21,108 +36,116 @@ export interface ManagementSearchModelView {
   jobId: string | null;
 }
 
-export interface ManagementSearchSkinView {
-  skinId: string;
-  skinName: string;
-  models: ManagementSearchModelView[];
-}
-
 export interface ManagementSearchView {
   phase: ProductSearchState["phase"];
   message: string;
   canCancel: boolean;
   characterName: string;
+  install: ManagementCharacterInstallView;
   skins: ManagementSearchSkinView[];
 }
 
 export function toManagementSearchView(
   search: ProductSearchState,
   catalog: readonly InstalledCatalogEntrySummary[] = [],
-  download: ProductDownloadState = idleDownload(),
+  install: ProductCharacterInstallState = idleCharacterInstall(),
   hasActiveSession = false,
 ): ManagementSearchView {
-  const busy = isBusy(download);
-  const skins = search.result?.skins.map((skin) => ({
-    skinId: skin.skinId,
-    skinName: skin.skinName,
-    models: skin.models.map((model) => {
-      const installation = currentInstallation(model.identity, catalog);
-      const ownJob = sameIdentity(download.identity, model.identity);
-      return {
-        key: model.identity.modelId,
-        identity: { ...model.identity },
-        modelType: model.modelType,
-        ...installationView(installation),
-        capabilityLabel: model.capabilitySummary.length
-          ? model.capabilitySummary.join("、")
-          : "未提供可靠能力摘要",
-        ...actionView(installation, download, ownJob, busy, hasActiveSession),
-      };
-    }),
-  })) ?? [];
+  const skins = search.result?.skins.map((skin) => {
+    const multipleModels = skin.models.length > 1;
+    return {
+      skinId: skin.skinId,
+      skinName: skin.skinName,
+      availability: skin.availability,
+      availabilityLabel: skin.availability === "UNAVAILABLE"
+        ? "该时装没有可用基建模型"
+        : `${skin.models.length} 个基建模型`,
+      models: skin.models.map((model) => {
+        const installation = currentInstallation(model.identity, catalog);
+        const taskItem = install.searchId === search.searchId
+          ? install.items.find((item) => sameIdentity(item.identity, model.identity))
+          : undefined;
+        return {
+          key: model.identity.modelId,
+          identity: { ...model.identity },
+          modelLabel: multipleModels ? `基建 · ${model.identity.modelId}` : "基建",
+          showModelChoice: multipleModels,
+          ...installationView(installation),
+          capabilityLabel: model.capabilitySummary.length
+            ? model.capabilitySummary.join("、")
+            : "未提供可靠能力摘要",
+          taskLabel: taskItemLabel(taskItem),
+          canActivate: installation === "VALID",
+          activationLabel: hasActiveSession ? "切换" : "启动",
+        };
+      }),
+    };
+  }) ?? [];
   return {
     phase: search.phase,
     message: searchMessage(search),
     canCancel: search.phase === "SEARCHING",
     characterName: search.result?.characterName ?? "",
+    install: characterInstallView(search, catalog, install),
     skins,
   };
 }
 
-function actionView(
-  installation: ProductSearchInstallation,
-  download: ProductDownloadState,
-  ownJob: boolean,
-  busy: boolean,
-  hasActiveSession: boolean,
-): Pick<
-  ManagementSearchModelView,
-  "action" | "actionLabel" | "actionDisabled" | "progressLabel" | "canCancel" | "jobId"
-> {
-  if (installation === "VALID") {
-    return {
-      action: "activate",
-      actionLabel: hasActiveSession ? "切换" : "启动",
-      actionDisabled: false,
-      progressLabel: ownJob ? progressText(download) : "",
-      canCancel: false,
-      jobId: null,
-    };
+function taskItemLabel(
+  item: ProductCharacterInstallState["items"][number] | undefined,
+): string {
+  if (!item) return "";
+  if (item.status === "FAILED") return item.error ?? "本次安装失败";
+  if (item.status === "CANCELLED") return "本次批量任务未完成";
+  if (item.status === "INSTALLED") return "本次批量任务已安装";
+  if (item.status === "ALREADY_INSTALLED") return "已校验有效，本次自动跳过";
+  return "";
+}
+
+function characterInstallView(
+  search: ProductSearchState,
+  catalog: readonly InstalledCatalogEntrySummary[],
+  install: ProductCharacterInstallState,
+): ManagementCharacterInstallView {
+  const models = search.result?.skins.flatMap((skin) => skin.models) ?? [];
+  if (!models.length) {
+    return action("unavailable", "没有可安装的基建模型", true);
   }
-  if (ownJob && busy) {
+  const ownJob = install.searchId !== null && install.searchId === search.searchId;
+  if (isBusy(install)) {
+    if (!ownJob) return action("blocked", "等待当前干员安装完成", true);
     return {
       action: "progress",
-      actionLabel: phaseLabel(download.phase),
+      actionLabel: "正在安装全部基建时装",
       actionDisabled: true,
-      progressLabel: progressText(download),
-      canCancel: download.canCancel,
-      jobId: download.jobId,
+      progressLabel: installProgressText(install),
+      canCancel: install.canCancel,
+      jobId: install.jobId,
     };
   }
-  if (ownJob && (download.phase === "FAILED" || download.phase === "CANCELLED")) {
+  const allInstalled = models.every((model) => currentInstallation(model.identity, catalog) === "VALID");
+  if (allInstalled) return action("complete", "全部基建时装已安装", true);
+  if (ownJob && (install.phase === "PARTIAL"
+    || install.phase === "FAILED"
+    || install.phase === "CANCELLED"
+    || install.phase === "INSTALLED")) {
     return {
-      action: "retry",
-      actionLabel: "重试",
-      actionDisabled: false,
-      progressLabel: progressText(download),
-      canCancel: false,
-      jobId: null,
+      ...action("retry", "重试缺失或失败的基建时装", false),
+      progressLabel: terminalInstallText(install),
     };
   }
-  if (busy) {
-    return {
-      action: "blocked",
-      actionLabel: "等待当前安装",
-      actionDisabled: true,
-      progressLabel: "",
-      canCancel: false,
-      jobId: null,
-    };
-  }
+  return action("install", "下载该干员全部基建时装", false);
+}
+
+function action(
+  value: ManagementCharacterInstallView["action"],
+  label: string,
+  disabled: boolean,
+): ManagementCharacterInstallView {
   return {
-    action: "download",
-    actionLabel: installation === "INVALID" ? "重新安装" : "下载",
-    actionDisabled: false,
+    action: value,
+    actionLabel: label,
+    actionDisabled: disabled,
     progressLabel: "",
     canCancel: false,
     jobId: null,
@@ -138,36 +161,62 @@ function currentInstallation(
   return installed.validity === "VALID" && installed.launchable ? "VALID" : "INVALID";
 }
 
-function isBusy(download: ProductDownloadState): boolean {
-  return download.phase === "QUEUED"
-    || download.phase === "DOWNLOADING"
-    || download.phase === "VERIFYING"
-    || download.phase === "COMMITTING";
+function installationView(installation: ProductSearchInstallation): {
+  installationLabel: string;
+  installationKind: "valid" | "invalid" | "missing";
+} {
+  if (installation === "VALID") {
+    return { installationLabel: "已安装（校验有效）", installationKind: "valid" };
+  }
+  if (installation === "INVALID") {
+    return { installationLabel: "本地安装损坏，将在批量任务中重新安装", installationKind: "invalid" };
+  }
+  return { installationLabel: "未安装", installationKind: "missing" };
 }
 
-function progressText(download: ProductDownloadState): string {
-  if (download.phase === "QUEUED") return "等待开始下载";
-  if (download.phase === "VERIFYING") return "正在校验资源完整性与 Runtime";
-  if (download.phase === "COMMITTING") return "正在安全提交，当前不可取消";
-  if (download.phase === "INSTALLED") return "安装完成，请主动启动或切换";
-  if (download.phase === "FAILED") return download.error?.message ?? "安装失败";
-  if (download.phase === "CANCELLED") return "下载已取消，未提交任何新 generation";
-  if (download.phase !== "DOWNLOADING") return "";
-  const files = download.filesTotal > 0
-    ? `${download.filesCompleted}/${download.filesTotal} 个文件`
-    : `${download.filesCompleted} 个文件`;
-  const bytes = download.bytesTotal === null
-    ? `已接收 ${formatBytes(download.bytesReceived)}（总大小未知）`
-    : `${formatBytes(download.bytesReceived)} / ${formatBytes(download.bytesTotal)}`;
-  return `下载中 · ${files} · ${bytes}`;
+function isBusy(install: ProductCharacterInstallState): boolean {
+  return install.phase === "QUEUED"
+    || install.phase === "DOWNLOADING"
+    || install.phase === "VERIFYING"
+    || install.phase === "COMMITTING";
 }
 
-function phaseLabel(phase: ProductDownloadState["phase"]): string {
-  if (phase === "QUEUED") return "排队中";
-  if (phase === "DOWNLOADING") return "下载中";
-  if (phase === "VERIFYING") return "校验中";
-  if (phase === "COMMITTING") return "提交中";
-  return "处理中";
+function installProgressText(install: ProductCharacterInstallState): string {
+  const counts = `已完成 ${install.completedCount}/${install.modelsTotal}，失败 ${install.failedCount}`;
+  const skin = install.currentSkinName ? `${install.currentSkinName} · ` : "";
+  if (install.phase === "QUEUED") return `正在准备安装 · ${counts}`;
+  if (install.phase === "VERIFYING") return `${skin}正在校验资源完整性与 Runtime · ${counts}`;
+  if (install.phase === "COMMITTING") {
+    return `${skin}正在安全提交；取消将于当前时装完成后停止 · ${counts}`;
+  }
+  if (install.phase !== "DOWNLOADING") return counts;
+  const files = install.filesTotal > 0
+    ? `${install.filesCompleted}/${install.filesTotal} 个文件`
+    : `${install.filesCompleted} 个文件`;
+  const bytes = install.bytesTotal === null
+    ? `已接收 ${formatBytes(install.bytesReceived)}（总大小未知）`
+    : `${formatBytes(install.bytesReceived)} / ${formatBytes(install.bytesTotal)}`;
+  return `${skin}下载中 · ${files} · ${bytes} · ${counts}`;
+}
+
+function terminalInstallText(install: ProductCharacterInstallState): string {
+  const summary = `已安装 ${install.installedCount}/${install.modelsTotal}，失败 ${install.failedCount}`;
+  if (install.phase === "CANCELLED") return `批量安装已取消 · ${summary}`;
+  if (install.error) return `${install.error.message} · ${summary}`;
+  return summary;
+}
+
+function searchMessage(search: ProductSearchState): string {
+  if (search.phase === "IDLE") return "输入 PRTS 中的准确角色名称。";
+  if (search.phase === "SEARCHING") return `正在查询“${search.query}”…`;
+  if (search.phase === "CANCELLED") return `已取消查询“${search.query}”。`;
+  if (search.phase === "NOT_FOUND" || search.phase === "FAILED") {
+    return search.error?.message ?? "查询失败";
+  }
+  const skins = search.result?.skins ?? [];
+  const modelCount = skins.reduce((sum, skin) => sum + skin.models.length, 0);
+  const unavailable = skins.filter((skin) => skin.availability === "UNAVAILABLE").length;
+  return `找到 ${search.result?.characterName ?? search.query}，共 ${skins.length} 套时装、${modelCount} 个可用基建模型，${unavailable} 套无基建模型。`;
 }
 
 function formatBytes(value: number): string {
@@ -183,43 +232,27 @@ function sameIdentity(left: ModelIdentity | null, right: ModelIdentity): boolean
     && left.modelId === right.modelId;
 }
 
-function searchMessage(search: ProductSearchState): string {
-  if (search.phase === "IDLE") return "输入 PRTS 中的准确角色名称。";
-  if (search.phase === "SEARCHING") return `正在查询“${search.query}”…`;
-  if (search.phase === "CANCELLED") return `已取消查询“${search.query}”。`;
-  if (search.phase === "NOT_FOUND" || search.phase === "FAILED") {
-    return search.error?.message ?? "查询失败";
-  }
-  const skinCount = search.result?.skins.length ?? 0;
-  const modelCount = search.result?.skins.reduce((sum, skin) => sum + skin.models.length, 0) ?? 0;
-  return `找到 ${search.result?.characterName ?? search.query}，共 ${skinCount} 个皮肤、${modelCount} 个模型。`;
-}
-
-function installationView(installation: ProductSearchInstallation): {
-  installationLabel: string;
-  installationKind: "valid" | "invalid" | "missing";
-} {
-  if (installation === "VALID") {
-    return { installationLabel: "已安装（校验有效）", installationKind: "valid" };
-  }
-  if (installation === "INVALID") {
-    return { installationLabel: "本地安装损坏", installationKind: "invalid" };
-  }
-  return { installationLabel: "未安装", installationKind: "missing" };
-}
-
-function idleDownload(): ProductDownloadState {
+function idleCharacterInstall(): ProductCharacterInstallState {
   return {
     phase: "IDLE",
     requestId: null,
     jobId: null,
     searchId: null,
-    identity: null,
+    characterId: null,
+    characterName: "",
+    modelsTotal: 0,
+    installedCount: 0,
+    completedCount: 0,
+    failedCount: 0,
+    currentIdentity: null,
+    currentSkinName: null,
     filesCompleted: 0,
     filesTotal: 0,
     bytesReceived: 0,
     bytesTotal: null,
     error: null,
     canCancel: false,
+    currentCanCancel: false,
+    items: [],
   };
 }

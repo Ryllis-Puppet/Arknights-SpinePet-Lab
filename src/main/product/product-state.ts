@@ -48,6 +48,7 @@ export interface ProductSearchModel {
 export interface ProductSearchSkin {
   skinId: string;
   skinName: string;
+  availability: "AVAILABLE" | "UNAVAILABLE";
   models: ProductSearchModel[];
 }
 
@@ -90,6 +91,47 @@ export interface ProductDownloadState {
   canCancel: boolean;
 }
 
+export type ProductCharacterInstallPhase = ProductDownloadPhase | "PARTIAL";
+export type ProductCharacterInstallItemStatus =
+  | "PENDING"
+  | "ALREADY_INSTALLED"
+  | "DOWNLOADING"
+  | "VERIFYING"
+  | "COMMITTING"
+  | "INSTALLED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface ProductCharacterInstallItem {
+  identity: ModelIdentity;
+  skinName: string;
+  status: ProductCharacterInstallItemStatus;
+  error: string | null;
+}
+
+export interface ProductCharacterInstallState {
+  phase: ProductCharacterInstallPhase;
+  requestId: string | null;
+  jobId: string | null;
+  searchId: string | null;
+  characterId: string | null;
+  characterName: string;
+  modelsTotal: number;
+  installedCount: number;
+  completedCount: number;
+  failedCount: number;
+  currentIdentity: ModelIdentity | null;
+  currentSkinName: string | null;
+  filesCompleted: number;
+  filesTotal: number;
+  bytesReceived: number;
+  bytesTotal: number | null;
+  error: { code: "FAILED"; message: string } | null;
+  canCancel: boolean;
+  currentCanCancel: boolean;
+  items: ProductCharacterInstallItem[];
+}
+
 export interface ProductState {
   app: {
     phase: ProductAppPhase;
@@ -109,6 +151,7 @@ export interface ProductState {
   };
   search: ProductSearchState;
   download: ProductDownloadState;
+  characterInstall: ProductCharacterInstallState;
   scheduler: SchedulerMode;
 }
 
@@ -134,6 +177,7 @@ export class ProductStateStore {
       catalog: { status: "LOADING", entries: [], scanErrors: [] },
       search: idleSearchState(),
       download: idleDownloadState(),
+      characterInstall: idleCharacterInstallState(),
       scheduler,
     };
   }
@@ -184,6 +228,17 @@ function cloneState(state: ProductState): ProductState {
       identity: state.download.identity ? { ...state.download.identity } : null,
       error: state.download.error ? { ...state.download.error } : null,
     },
+    characterInstall: {
+      ...state.characterInstall,
+      currentIdentity: state.characterInstall.currentIdentity
+        ? { ...state.characterInstall.currentIdentity }
+        : null,
+      error: state.characterInstall.error ? { ...state.characterInstall.error } : null,
+      items: state.characterInstall.items.map((item) => ({
+        ...item,
+        identity: { ...item.identity },
+      })),
+    },
     scheduler: state.scheduler,
   };
 }
@@ -200,6 +255,7 @@ function sameState(left: ProductState, right: ProductState): boolean {
     && JSON.stringify(left.catalog) === JSON.stringify(right.catalog)
     && JSON.stringify(left.search) === JSON.stringify(right.search)
     && JSON.stringify(left.download) === JSON.stringify(right.download)
+    && JSON.stringify(left.characterInstall) === JSON.stringify(right.characterInstall)
     && left.scheduler === right.scheduler;
 }
 
@@ -227,6 +283,31 @@ function idleDownloadState(): ProductDownloadState {
     bytesTotal: null,
     error: null,
     canCancel: false,
+  };
+}
+
+function idleCharacterInstallState(): ProductCharacterInstallState {
+  return {
+    phase: "IDLE",
+    requestId: null,
+    jobId: null,
+    searchId: null,
+    characterId: null,
+    characterName: "",
+    modelsTotal: 0,
+    installedCount: 0,
+    completedCount: 0,
+    failedCount: 0,
+    currentIdentity: null,
+    currentSkinName: null,
+    filesCompleted: 0,
+    filesTotal: 0,
+    bytesReceived: 0,
+    bytesTotal: null,
+    error: null,
+    canCancel: false,
+    currentCanCancel: false,
+    items: [],
   };
 }
 

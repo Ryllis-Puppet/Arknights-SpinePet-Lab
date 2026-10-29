@@ -143,7 +143,7 @@ export class DownloadJobCoordinator {
         this.#publish({
           ...current,
           phase: "FAILED",
-          error: { code: "FAILED", message: publicError(error) },
+          error: { code: "FAILED", message: publicDownloadError(error) },
           canCancel: false,
         });
       }
@@ -210,7 +210,7 @@ function updateDownload(current: Readonly<ProductState>, download: ProductDownlo
   };
 }
 
-function publicError(error: unknown): string {
+export function publicDownloadError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (/HTTP|fetch|network|timeout|ECONN|ENOTFOUND/i.test(message)) return "资源下载失败，请检查网络后重试。";
   if (/generation|pointer|manifest|runtime|atlas|skeleton|texture|校验/i.test(message)) {

@@ -16,10 +16,9 @@ interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
   }>;
   search(requestId: string, name: string): Promise<{ accepted: boolean; reason?: string }>;
   cancelSearch(requestId: string): Promise<{ accepted: boolean; reason?: string }>;
-  install(
+  installCharacter(
     requestId: string,
     searchId: string,
-    identity: NonNullable<ProductSnapshot["download"]["identity"]>,
   ): Promise<{ accepted: boolean; jobId?: string; reason?: string }>;
   cancelInstall(jobId: string): Promise<{ accepted: boolean; reason?: string }>;
 }
@@ -145,7 +144,7 @@ function renderSearch(snapshot: ProductSnapshot): void {
   const view = toManagementSearchView(
     snapshot.search,
     snapshot.catalog.entries,
-    snapshot.download,
+    snapshot.characterInstall,
     snapshot.session.active !== null,
   );
   searchStatus.textContent = view.message;
@@ -163,19 +162,48 @@ function renderSearch(snapshot: ProductSnapshot): void {
   const character = document.createElement("h3");
   character.className = "search-character";
   character.textContent = view.characterName;
-  searchResults.append(character, ...view.skins.map((skin) => {
+  const characterAction = document.createElement("div");
+  characterAction.className = "search-character-action";
+  const installAction = document.createElement("button");
+  installAction.type = "button";
+  installAction.textContent = view.install.actionLabel;
+  installAction.disabled = view.install.actionDisabled || snapshot.app.phase === "EXITING";
+  if (view.install.action === "install" || view.install.action === "retry") {
+    installAction.addEventListener("click", () => requestCharacterInstall(installAction));
+  }
+  characterAction.append(installAction);
+  if (view.install.canCancel && view.install.jobId) {
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "secondary";
+    cancel.textContent = snapshot.characterInstall.currentCanCancel ? "取消" : "完成当前时装后停止";
+    cancel.addEventListener("click", () => requestInstallCancellation(view.install.jobId!, cancel));
+    characterAction.append(cancel);
+  }
+  if (view.install.progressLabel) {
+    const progress = document.createElement("small");
+    progress.textContent = view.install.progressLabel;
+    progress.dataset.kind = snapshot.characterInstall.phase === "FAILED"
+      || snapshot.characterInstall.phase === "PARTIAL" ? "error" : "status";
+    characterAction.append(progress);
+  }
+  searchResults.append(character, characterAction, ...view.skins.map((skin) => {
     const section = document.createElement("section");
     section.className = "search-skin";
     section.dataset.skinId = skin.skinId;
     const heading = document.createElement("h4");
     heading.textContent = skin.skinName;
+    const availability = document.createElement("p");
+    availability.className = "search-skin-availability";
+    availability.textContent = skin.availabilityLabel;
+    availability.dataset.kind = skin.availability === "UNAVAILABLE" ? "error" : "status";
     const models = document.createElement("ul");
     models.className = "search-models";
     models.append(...skin.models.map((model) => {
       const item = document.createElement("li");
       item.dataset.modelId = model.key;
       const type = document.createElement("span");
-      type.textContent = model.modelType;
+      type.textContent = model.modelLabel;
       const installation = document.createElement("span");
       installation.textContent = model.installationLabel;
       installation.dataset.kind = model.installationKind;
@@ -185,46 +213,33 @@ function renderSearch(snapshot: ProductSnapshot): void {
       actionArea.className = "search-model-action";
       const action = document.createElement("button");
       action.type = "button";
-      action.textContent = model.actionLabel;
-      action.disabled = model.actionDisabled || snapshot.app.phase === "EXITING"
-        || (model.action === "activate" && sessionTransitioning(snapshot));
-      if (model.action === "download" || model.action === "retry") {
-        action.addEventListener("click", () => requestInstall(model.identity, action));
-      } else if (model.action === "activate") {
+      action.textContent = model.activationLabel;
+      action.disabled = !model.canActivate || snapshot.app.phase === "EXITING"
+        || sessionTransitioning(snapshot);
+      if (model.canActivate) {
         action.addEventListener("click", () => requestActivation(model.identity, action));
       }
       actionArea.append(action);
-      if (model.canCancel && model.jobId) {
-        const cancel = document.createElement("button");
-        cancel.type = "button";
-        cancel.className = "secondary";
-        cancel.textContent = "取消";
-        cancel.addEventListener("click", () => requestInstallCancellation(model.jobId!, cancel));
-        actionArea.append(cancel);
-      }
-      if (model.progressLabel) {
-        const progress = document.createElement("small");
-        progress.textContent = model.progressLabel;
-        progress.dataset.kind = snapshot.download.phase === "FAILED" ? "error" : "status";
-        actionArea.append(progress);
+      if (model.taskLabel) {
+        const task = document.createElement("small");
+        task.textContent = model.taskLabel;
+        task.dataset.kind = model.installationKind === "valid" ? "status" : "error";
+        actionArea.append(task);
       }
       item.append(type, installation, capabilities, actionArea);
       return item;
     }));
-    section.append(heading, models);
+    section.append(heading, availability, models);
     return section;
   }));
 }
 
-function requestInstall(
-  identity: NonNullable<ProductSnapshot["download"]["identity"]>,
-  button: HTMLButtonElement,
-): void {
+function requestCharacterInstall(button: HTMLButtonElement): void {
   const searchId = latestSnapshot?.search.searchId;
   if (!searchId) return;
   button.disabled = true;
-  searchStatus.textContent = "正在创建受控安装任务…";
-  void window.spinePetProduct.install(crypto.randomUUID(), searchId, identity).then((result) => {
+  searchStatus.textContent = "正在创建干员基建时装安装任务…";
+  void window.spinePetProduct.installCharacter(crypto.randomUUID(), searchId).then((result) => {
     if (!result.accepted) {
       searchStatus.textContent = `安装请求未接受：${result.reason ?? "未知错误"}`;
       searchStatus.dataset.kind = "error";
@@ -275,10 +290,10 @@ function sessionTransitioning(snapshot: ProductSnapshot): boolean {
 }
 
 function installBusy(snapshot: ProductSnapshot): boolean {
-  return snapshot.download.phase === "QUEUED"
-    || snapshot.download.phase === "DOWNLOADING"
-    || snapshot.download.phase === "VERIFYING"
-    || snapshot.download.phase === "COMMITTING";
+  return snapshot.characterInstall.phase === "QUEUED"
+    || snapshot.characterInstall.phase === "DOWNLOADING"
+    || snapshot.characterInstall.phase === "VERIFYING"
+    || snapshot.characterInstall.phase === "COMMITTING";
 }
 
 function renderCatalog(snapshot: ProductSnapshot): void {

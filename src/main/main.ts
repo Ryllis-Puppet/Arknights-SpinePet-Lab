@@ -5,15 +5,14 @@ import {
   ipcMain,
   Menu,
   nativeImage,
-  net,
   protocol,
   screen,
   Tray,
 } from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
+import { assetFileResponse } from "./asset-protocol.js";
 import { loadLocalCharacterPackage, localManifestPath } from "./local-package.js";
 import { assertPrtsUrl } from "./prts.js";
 import { downloadCharacter, selectModel } from "./package-manager.js";
@@ -259,7 +258,7 @@ function installAssetProtocol(modelDir: string): void {
     if (!fromRoot || fromRoot.startsWith("..") || isAbsolute(fromRoot)) {
       return new Response("Forbidden", { status: 403 });
     }
-    return net.fetch(pathToFileURL(target).href);
+    return assetFileResponse(target);
   });
   assetProtocolInstalled = true;
 }

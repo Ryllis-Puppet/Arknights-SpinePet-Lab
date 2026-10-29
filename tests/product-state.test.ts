@@ -91,6 +91,7 @@ describe("ProductStateStore", () => {
           skins: [{
             skinId: "默认",
             skinName: "默认",
+            availability: "AVAILABLE",
             models: [{
               identity: { characterId: "char_test", skinId: "默认", modelId: "默认/基建" },
               modelType: "基建",
@@ -108,6 +109,38 @@ describe("ProductStateStore", () => {
     expect(store.snapshot().search.result!.skins[0]!.models[0]).toMatchObject({
       identity: { characterId: "char_test" },
       capabilitySummary: ["move"],
+    });
+  });
+
+  it("protects character install items from renderer mutation", () => {
+    const store = new ProductStateStore("legacy");
+    const changed = store.update((current) => ({
+      ...current,
+      app: { ...current.app },
+      session: { ...current.session },
+      characterInstall: {
+        ...current.characterInstall,
+        phase: "FAILED",
+        characterId: "char_test",
+        characterName: "测试角色",
+        modelsTotal: 1,
+        completedCount: 1,
+        failedCount: 1,
+        items: [{
+          identity: { characterId: "char_test", skinId: "默认", modelId: "默认/基建" },
+          skinName: "默认",
+          status: "FAILED",
+          error: "网络失败",
+        }],
+      },
+    }));
+
+    changed.characterInstall.items[0]!.identity.characterId = "renderer mutation";
+    changed.characterInstall.items[0]!.error = "renderer mutation";
+
+    expect(store.snapshot().characterInstall.items[0]).toMatchObject({
+      identity: { characterId: "char_test" },
+      error: "网络失败",
     });
   });
 });

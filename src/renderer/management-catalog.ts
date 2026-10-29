@@ -1,5 +1,6 @@
 import type { InstalledCatalogEntrySummary } from "../main/product/installed-catalog";
 import type { ModelIdentity } from "../main/types";
+import { isProductModel } from "../main/product/product-model-policy";
 
 export interface InstalledCatalogRow {
   id: string;
@@ -16,7 +17,7 @@ export interface InstalledCatalogRow {
 export function toInstalledCatalogRows(
   entries: readonly InstalledCatalogEntrySummary[],
 ): InstalledCatalogRow[] {
-  return entries.map((entry) => ({
+  return entries.filter(isProductModel).map((entry) => ({
     id: entry.id,
     characterName: entry.characterName,
     skinName: entry.skinName,

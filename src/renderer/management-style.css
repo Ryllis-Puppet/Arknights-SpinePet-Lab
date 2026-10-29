@@ -86,8 +86,13 @@ h2 { margin: 0 0 8px; font-size: 22px; }
 .search-status[data-kind="error"] { color: #b52f32; }
 .search-results { display: grid; gap: 12px; margin-top: 18px; }
 .search-character { margin: 0; font-size: 18px; }
+.search-character-action { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+.search-character-action small { flex-basis: 100%; color: #66717b; line-height: 1.5; }
+.search-character-action small[data-kind="error"] { color: #b52f32; }
 .search-skin { padding: 14px 16px; border-radius: 10px; background: #f3f6f8; }
-.search-skin h4 { margin: 0 0 10px; font-size: 14px; }
+.search-skin h4 { margin: 0 0 4px; font-size: 14px; }
+.search-skin-availability { margin: 0 0 10px; color: #66717b; font-size: 12px; }
+.search-skin-availability[data-kind="error"] { color: #9b5c24; }
 .search-models { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .search-models li { display: grid; grid-template-columns: minmax(90px, 0.6fr) minmax(140px, 1fr) minmax(160px, 1.2fr) minmax(190px, 1.4fr); gap: 12px; align-items: start; font-size: 13px; }
 .search-models [data-kind="valid"] { color: #27734a; font-weight: 700; }
