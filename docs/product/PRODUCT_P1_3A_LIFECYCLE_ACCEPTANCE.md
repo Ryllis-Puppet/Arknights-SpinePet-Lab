@@ -165,6 +165,8 @@ activation、rollback、Coordinator ACTIVE 提交和 `lastActiveModel` 保存顺
 
 最终验证前的一次沙箱内 `npm test` 预跑有 15 项环境性失败，原因是 Windows 系统临时目录 rename/symlink 返回 `EPERM`，以及本地 loopback 监听返回 `EACCES`；对应失败不指向产品断言。随后在真实验收权限下重新执行单测为 `60 files / 471 tests PASS`，并继续完成上述整套 `npm run verify`。本报告以最终完整重跑的退出码 0 为验收结果，同时保留该预跑历史，不将其改写为代码 PASS。
 
+正式冻结前于 2026-10-30 再次执行完整 `npm run verify`，退出码为 0，结果仍为 `60 files / 471 tests PASS`；strict TypeScript、production build、全部 Electron/WebGL acceptance、Legacy CLI switch/rollback 均通过，Scheduler 默认仍为 `legacy`。本次重跑开始前未发现本项目 Electron/Node 进程；完成后 Electron Main、Renderer、GPU、Helper、Node、Vitest、fixture 与 acceptance 进程残留计数均为 0。
+
 ## 8. 真实 Windows 产品验收
 
 ### 8.1 隔离方式
@@ -203,17 +205,30 @@ activation、rollback、Coordinator ACTIVE 提交和 `lastActiveModel` 保存顺
 
 这些项目状态为 **PENDING OWNER MANUAL ACCEPTANCE**。确定性测试、产品管理中心真实 replacement、受控 activation failure + rollback、重启恢复和统一退出进程清理均已通过，但最终原生菜单手感与 Tray 菜单点击仍需 Owner 人工确认后才能标记为 PASS。
 
+### 8.4 Owner 最终人工验收
+
+上节保留的是 Codex 工程交付时的原始待验收状态。Owner 随后于 2026-10-30 完成真实 Windows 人工操作并确认以下项目全部通过：
+
+- 关闭管理中心、仅保留透明桌宠窗口时，可通过原生右键菜单成功切换角色或皮肤。
+- 旧 Session 正确退出，新 Session 正常创建并运行，应用没有意外退出。
+- 连续使用原生右键菜单切换时，未出现闪退、重复桌宠或异常空白窗口。
+- 切换后的实际角色、时装及运行状态正确。
+- 通过真实 Windows 系统 Tray 菜单选择“退出 SpinePet”可以正常结束应用。
+- 本轮测试相关进程清理正常。
+
+本节是 Owner 人工确认，不是 Codex 自动化或 fixture 证据；未新增或推断截图、PID、具体操作次数、日志或测试时长。结合第 6–8.2 节的确定性测试、Windows 工程验收、受控 activation failure/rollback 和进程清理证据，C1 缺陷已完成修复并通过最终验收。
+
 ## 9. 结果与剩余风险
 
 - C1 的代码根因已消除：产品与 Legacy replacement 共享同一 Main-owned lease 契约，不再依赖入口专属布尔。
 - 产品由 Tray 持有生命周期；关闭/重开管理中心不会重复恢复，也不会决定应用退出。
 - App Exit 保持最高优先级，仍由原有 DesktopExitController 执行。
 - 本轮没有扩大到审查报告 C2/C3、语音、AI 或 UI/UX 重构。
-- Owner 原生右键菜单与真实 Tray 菜单操作尚待人工确认；本阶段未冻结、未创建 tag。
+- 原生右键菜单 replacement 与真实 Tray Exit 已由 Owner 人工确认通过；P1.3A-0 的 C1 修复具备最终冻结条件。
 
 ## 10. Git 状态
 
 - 代码提交：`a7b3e7ca485957e1e14957ebdf7b521c7a7f8aef`。
 - 验收文档：独立文档提交（本提交）。
 - 历史 annotated tag 的 object 与 peeled commit 未修改，包括 `product-p1.2c` 及此前产品化、技术债冻结标签。
-- 完成文档提交后应为 clean working tree；不创建 P1.3A 冻结标签。
+- 完成文档提交后创建 annotated tag `product-p1.3a-lifecycle` 指向该提交；不覆盖或移动任何旧标签。
