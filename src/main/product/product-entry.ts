@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { schedulerModeFromEnvironment } from "../scheduler-mode.js";
 import type { DownloadOptions } from "../fetcher.js";
+import type { DesktopSessionReplacementHost } from "../desktop-switch.js";
 import { InstalledCatalog } from "./installed-catalog.js";
 import { ManagementWindowController, type ManagementWindowHandle } from "./management-window.js";
 import { ProductApplication } from "./product-application.js";
@@ -40,6 +41,7 @@ export interface ProductModeOptions {
   projectRoot: string;
   characterPackagesRoot?: string;
   desktopFactory: DesktopSessionCoordinatorFactory;
+  hostLifecycle: DesktopSessionReplacementHost;
   requestDesktopExit(): Promise<void>;
   setSessionExitStop(stop: () => void): void;
   setExitRequest(request: () => void): void;
@@ -101,6 +103,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     state,
     catalog,
     factory: desktopFactory,
+    hostLifecycle: options.hostLifecycle,
     persistence: settings,
     reportError: (error) => console.error("[product] desktop session failed", error),
   });

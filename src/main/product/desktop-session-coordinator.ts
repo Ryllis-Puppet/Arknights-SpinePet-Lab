@@ -1,5 +1,6 @@
 import type { PreparedDesktopModel } from "../prepared-desktop-model.js";
 import type {
+  DesktopSessionReplacementHost,
   ModelSwitchResult,
   SwitchableDesktopSession,
 } from "../desktop-switch.js";
@@ -34,6 +35,7 @@ export interface DesktopSessionCoordinatorOptions {
   state: ProductStateStore;
   catalog: DesktopSessionCoordinatorCatalog;
   factory: DesktopSessionCoordinatorFactory;
+  hostLifecycle?: DesktopSessionReplacementHost;
   persistence?: DesktopSessionCoordinatorPersistence;
   reportError?(error: unknown): void;
 }
@@ -206,6 +208,7 @@ export class DesktopSessionCoordinator {
         }));
         return this.options.factory.create(prepared);
       },
+      this.options.hostLifecycle,
     );
   }
 

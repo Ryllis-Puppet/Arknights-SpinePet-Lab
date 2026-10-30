@@ -105,6 +105,7 @@ import {
   DesktopExitController,
   type DesktopExitSession,
 } from "./desktop-exit.js";
+import { DesktopHostLifecycle } from "./desktop-host-lifecycle.js";
 import {
   ProductionDesktopSessionFactory,
   type ProductionDesktopSessionRuntime,
@@ -122,9 +123,6 @@ import type { ProductDesktopMenuController } from "./product/product-desktop-men
 import type { PreparedDesktopModel } from "./prepared-desktop-model.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-let quitWhenWindowsClose = false;
-let desktopSwitchInProgress = false;
-let desktopExitInProgress = false;
 let activeAssetRoot = "";
 let assetProtocolInstalled = false;
 const desktopSessionGuard = new SingleDesktopSessionGuard();
@@ -148,6 +146,11 @@ function cliArgs(): string[] {
 }
 
 const startupOptions = parseCliOptions(cliArgs());
+const desktopHostLifecycle = new DesktopHostLifecycle({
+  owner: startupOptions.command === "product" ? "TRAY" : "EXPLICIT",
+  hasOpenWindows: () => BrowserWindow.getAllWindows().length > 0,
+  quit: () => app.quit(),
+});
 const productSingleInstanceAcquired = startupOptions.command !== "product"
   || claimProductSingleInstance({
     requestSingleInstanceLock: () => app.requestSingleInstanceLock(),
@@ -307,7 +310,7 @@ async function openDebugPlayer(
   console.log(`[renderer] WebGL loaded ${rendererDiagnostics.animations.length} animations`);
 
   if (!verifyOnly) {
-    quitWhenWindowsClose = true;
+    desktopHostLifecycle.setOwner("WINDOW");
     win.show();
     return;
   }
@@ -1482,7 +1485,7 @@ async function openSwitchableDesktopPreview(
       productSessionExitStop?.();
       fullscreenOwner.stop();
     },
-    stopListeners: () => { desktopExitInProgress = true; },
+    stopListeners: () => { desktopHostLifecycle.beginExit(); },
     getActiveSession: () => transaction?.current ?? pendingExitSession,
     getPendingSession: () => {
       const active = transaction?.current;
@@ -1562,11 +1565,9 @@ async function openSwitchableDesktopPreview(
 
   const performSwitch = async (request: ModelSwitchRequest) => {
     if (exitController.exiting) return { switched: false, reason: "exiting" } as const;
-    desktopSwitchInProgress = true;
     try {
       return await transaction.switch(request);
     } finally {
-      desktopSwitchInProgress = false;
       if (pendingExitSession === transaction.current) pendingExitSession = undefined;
     }
   };
@@ -1869,7 +1870,7 @@ async function openSwitchableDesktopPreview(
       ));
       console.log(`[desktop] ${desktopDiagnostics.characterName} / ${desktopDiagnostics.skin} / ${desktopDiagnostics.modelType}; ${desktopDiagnostics.animation}; Spine ${desktopDiagnostics.spineVersion}`);
       console.log(`[desktop] userScale=${scaleController.userScale}; identity=${JSON.stringify(prepared.request)}`);
-      quitWhenWindowsClose = true;
+      if (!productBootstrap) desktopHostLifecycle.setOwner("WINDOW");
       await disturbance.whenFullscreenSettled();
       if (exitController.exiting) throw new Error("Desktop application is exiting");
       presence.present();
@@ -1933,7 +1934,12 @@ async function openSwitchableDesktopPreview(
 
   const initial = await loadPreparedDesktopModel(name, skin, modelType);
   const initialRuntime = await activate(initial);
-  transaction = new DesktopModelSwitchTransaction(initialRuntime, prepareSwitch, activate);
+  transaction = new DesktopModelSwitchTransaction(
+    initialRuntime,
+    prepareSwitch,
+    activate,
+    desktopHostLifecycle,
+  );
   if (pendingExitSession === initialRuntime) pendingExitSession = undefined;
   console.log("[desktop] tray: 显示/隐藏桌宠 / 退出 SpinePet");
   console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 活动范围 / 请勿打扰 / 退出");
@@ -2131,7 +2137,7 @@ async function openDesktopPreview(
 
   if (!verifyOnly) {
     console.log("[desktop] size control: right-click the character, then choose 小（75%）/ 中（100%）/ 大（125%）");
-    quitWhenWindowsClose = true;
+    desktopHostLifecycle.setOwner("WINDOW");
     await disturbance.whenFullscreenSettled();
     presence.present();
     return;
@@ -2801,6 +2807,7 @@ async function main(): Promise<void> {
             assetsRoot,
             loadPage: loadPrtsCharacterPage,
           }),
+          hostLifecycle: desktopHostLifecycle,
           ...(acceptanceActivationFaultAtCreate !== undefined
             ? { acceptanceActivationFaultAtCreate }
             : {}),
@@ -2888,6 +2895,6 @@ if (productSingleInstanceAcquired) {
 }
 
 app.on("window-all-closed", () => {
-  if (quitWhenWindowsClose && !desktopSwitchInProgress && !desktopExitInProgress) app.quit();
+  desktopHostLifecycle.onWindowAllClosed();
 });
 

@@ -23,6 +23,14 @@ export interface SwitchableDesktopSession<TPrepared> {
   dispose(): void;
 }
 
+export interface DesktopSessionReplacementLease {
+  release(): void;
+}
+
+export interface DesktopSessionReplacementHost {
+  beginSessionReplacement(): DesktopSessionReplacementLease;
+}
+
 export type ModelSwitchResult = {
   switched: true;
 } | {
@@ -46,6 +54,7 @@ export class DesktopModelSwitchTransaction<TPrepared> {
     private readonly activate: (
       prepared: TPrepared,
     ) => Promise<SwitchableDesktopSession<TPrepared>>,
+    private readonly hostLifecycle?: DesktopSessionReplacementHost,
   ) {
     this.#current = initial;
   }
@@ -100,31 +109,36 @@ export class DesktopModelSwitchTransaction<TPrepared> {
 
       if (this.#stopped) return { switched: false, reason: "exiting" };
 
-      previous.dispose();
-      paused = false;
+      const replacementLease = this.hostLifecycle?.beginSessionReplacement();
       try {
-        const activated = await this.activate(prepared);
-        if (this.#stopped) {
-          activated.dispose();
-          return { switched: false, reason: "exiting" };
-        }
-        this.#current = activated;
-        return { switched: true };
-      } catch (error) {
-        if (this.#stopped) return { switched: false, reason: "exiting" };
+        previous.dispose();
+        paused = false;
         try {
-          this.#current = await this.activate(previous.prepared);
-        } catch (rollbackError) {
-          return {
-            switched: false,
-            reason: "rollback-failed",
-            error: new AggregateError(
-              [error, rollbackError],
-              "Desktop session activation and rollback both failed",
-            ),
-          };
+          const activated = await this.activate(prepared);
+          if (this.#stopped) {
+            activated.dispose();
+            return { switched: false, reason: "exiting" };
+          }
+          this.#current = activated;
+          return { switched: true };
+        } catch (error) {
+          if (this.#stopped) return { switched: false, reason: "exiting" };
+          try {
+            this.#current = await this.activate(previous.prepared);
+          } catch (rollbackError) {
+            return {
+              switched: false,
+              reason: "rollback-failed",
+              error: new AggregateError(
+                [error, rollbackError],
+                "Desktop session activation and rollback both failed",
+              ),
+            };
+          }
+          return { switched: false, reason: "activation-failed", error };
         }
-        return { switched: false, reason: "activation-failed", error };
+      } finally {
+        replacementLease?.release();
       }
     } finally {
       if (paused && !this.#stopped) await previous.cancelSwitch();

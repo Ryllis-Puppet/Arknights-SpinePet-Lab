@@ -100,6 +100,112 @@ describe("desktop model switch transaction", () => {
     expect(transaction.current.prepared.id).toBe("cello");
   });
 
+  it("keeps the host alive across the zero-window replacement gap", async () => {
+    const events: string[] = [];
+    let openWindows = 1;
+    let replacementActive = false;
+    const quit = vi.fn();
+    const windowAllClosed = (): void => {
+      if (!replacementActive && openWindows === 0) quit();
+    };
+    const initial = fakeSession({ id: "amiya" }, events);
+    initial.dispose = () => {
+      events.push("dispose:amiya");
+      openWindows = 0;
+      windowAllClosed();
+    };
+    const hostLifecycle = {
+      beginSessionReplacement: vi.fn(() => {
+        replacementActive = true;
+        let released = false;
+        return {
+          release: () => {
+            if (released) return;
+            released = true;
+            replacementActive = false;
+          },
+        };
+      }),
+    };
+    const transaction = new DesktopModelSwitchTransaction(
+      initial,
+      async () => ({ id: "cello" }),
+      async (prepared) => {
+        openWindows = 1;
+        return fakeSession(prepared, events);
+      },
+      hostLifecycle,
+    );
+
+    await expect(transaction.switch(request)).resolves.toEqual({ switched: true });
+    windowAllClosed(); // delayed delivery from the old window must also be harmless
+
+    expect(hostLifecycle.beginSessionReplacement).toHaveBeenCalledOnce();
+    expect(quit).not.toHaveBeenCalled();
+  });
+
+  it("does not acquire a replacement lease when preparation fails", async () => {
+    const hostLifecycle = {
+      beginSessionReplacement: vi.fn(() => ({ release: vi.fn() })),
+    };
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, []),
+      async () => { throw new Error("hash mismatch"); },
+      async (prepared) => fakeSession(prepared, []),
+      hostLifecycle,
+    );
+
+    await expect(transaction.switch(request)).resolves.toMatchObject({
+      switched: false,
+      reason: "prepare-failed",
+    });
+    expect(hostLifecycle.beginSessionReplacement).not.toHaveBeenCalled();
+  });
+
+  it.each(["activation-failed", "rollback-failed"] as const)(
+    "releases the replacement lease after %s",
+    async (failure) => {
+      const release = vi.fn();
+      const hostLifecycle = {
+        beginSessionReplacement: vi.fn(() => ({ release })),
+      };
+      let activation = 0;
+      const transaction = new DesktopModelSwitchTransaction(
+        fakeSession({ id: "amiya" }, []),
+        async () => ({ id: "cello" }),
+        async (prepared) => {
+          activation += 1;
+          if (activation === 1 || failure === "rollback-failed") {
+            throw new Error(`activation ${activation} failed`);
+          }
+          return fakeSession(prepared, []);
+        },
+        hostLifecycle,
+      );
+
+      await expect(transaction.switch(request)).resolves.toMatchObject({
+        switched: false,
+        reason: failure,
+      });
+      expect(release).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("releases the replacement lease when old-session disposal throws", async () => {
+    const release = vi.fn();
+    const initial = fakeSession({ id: "amiya" }, []);
+    initial.dispose = () => { throw new Error("window destroy failed"); };
+    const transaction = new DesktopModelSwitchTransaction(
+      initial,
+      async () => ({ id: "cello" }),
+      async (prepared) => fakeSession(prepared, []),
+      { beginSessionReplacement: () => ({ release }) },
+    );
+
+    await expect(transaction.switch(request)).rejects.toThrow("window destroy failed");
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["drag-active"],
     ["interact-active"],
@@ -243,6 +349,37 @@ describe("desktop model switch transaction", () => {
     await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
     expect(events).toEqual(["pause:amiya", "save:amiya"]);
     expect(transaction.current.prepared.id).toBe("amiya");
+  });
+
+  it("releases replacement protection and rejects the new session when exit wins activation", async () => {
+    const events: string[] = [];
+    const release = vi.fn();
+    let finishActivation!: (session: SwitchableDesktopSession<Prepared>) => void;
+    let activationStarted!: () => void;
+    const started = new Promise<void>((resolve) => { activationStarted = resolve; });
+    const activated = new Promise<SwitchableDesktopSession<Prepared>>((resolve) => {
+      finishActivation = resolve;
+    });
+    const replacement = fakeSession({ id: "cello" }, events);
+    replacement.dispose = vi.fn();
+    const transaction = new DesktopModelSwitchTransaction(
+      fakeSession({ id: "amiya" }, events),
+      async () => ({ id: "cello" }),
+      async () => {
+        activationStarted();
+        return activated;
+      },
+      { beginSessionReplacement: () => ({ release }) },
+    );
+
+    const switching = transaction.switch(request);
+    await started;
+    transaction.stop();
+    finishActivation(replacement);
+
+    await expect(switching).resolves.toEqual({ switched: false, reason: "exiting" });
+    expect(replacement.dispose).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it("aborts in-flight preparation and never activates a new session after stop", async () => {

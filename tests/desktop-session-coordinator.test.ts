@@ -300,6 +300,31 @@ describe("DesktopSessionCoordinator installed-model switch", () => {
     expect(runtimes).toHaveLength(0);
   });
 
+  it("routes product model switches through the host replacement lifecycle", async () => {
+    const state = new ProductStateStore("legacy");
+    const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
+    const preparedB = preparedModel(identityB, "角色 B", "皮肤 B", "正面");
+    const runtimes = [fakeRuntime(preparedA), fakeRuntime(preparedB)];
+    const release = vi.fn();
+    const hostLifecycle = {
+      beginSessionReplacement: vi.fn(() => ({ release })),
+    };
+    const coordinator = new DesktopSessionCoordinator({
+      state,
+      catalog: catalogFor(preparedA, preparedB),
+      factory: { create: async () => runtimes.shift()! },
+      hostLifecycle,
+    });
+    await coordinator.activate(identityA);
+
+    await expect(coordinator.activate(identityB)).resolves.toEqual({
+      accepted: true, outcome: "switched",
+    });
+
+    expect(hostLifecycle.beginSessionReplacement).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it("keeps the old pet running when target preparation fails", async () => {
     const state = new ProductStateStore("legacy");
     const preparedA = preparedModel(identityA, "角色 A", "皮肤 A");
