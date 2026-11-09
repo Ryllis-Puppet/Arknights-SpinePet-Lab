@@ -1,0 +1,153 @@
+{
+  "revision": 11,
+  "header": "A, fixed",
+  "tokens": {
+    "title": {
+      "size": 28,
+      "compact": 24,
+      "weight": 300,
+      "tracking": 0.1,
+      "scaleWithMaterial": false
+    },
+    "identity": {
+      "size": 24,
+      "compact": 22,
+      "leading": 32,
+      "compactLeading": 30,
+      "weight": 300,
+      "tracking": 0.1,
+      "scaleWithMaterial": false
+    },
+    "body": {
+      "size": 14,
+      "compact": 14,
+      "weight": 400,
+      "tracking": 0,
+      "scaleWithMaterial": false
+    },
+    "caption": {
+      "size": 12,
+      "compact": 12,
+      "weight": 400,
+      "tracking": 0.2,
+      "scaleWithMaterial": false
+    },
+    "print": {
+      "size": 10,
+      "compact": 10,
+      "weight": 400,
+      "tracking": 0.6,
+      "scaleWithMaterial": true
+    },
+    "archive-number": {
+      "size": 48,
+      "compact": 48,
+      "weight": 300,
+      "tracking": 0,
+      "scaleWithMaterial": true
+    }
+  },
+  "inventory": [
+    {
+      "content": "RHODES ISLAND",
+      "x": 547,
+      "role": "print"
+    },
+    {
+      "content": "OPERATOR ARCHIVE",
+      "x": 547,
+      "role": "print"
+    },
+    {
+      "content": "001",
+      "x": 744,
+      "role": "archive-number"
+    },
+    {
+      "content": "ELITE 0 PORTRAIT",
+      "x": 744,
+      "role": "print"
+    },
+    {
+      "content": "MUELSYSE",
+      "x": 530,
+      "role": "caption"
+    },
+    {
+      "content": "001",
+      "x": 750,
+      "role": "caption"
+    },
+    {
+      "content": "OPERATOR / RESIDENCE",
+      "x": 45,
+      "role": "title"
+    },
+    {
+      "content": "RHODES ISLAND",
+      "x": 1235,
+      "role": "caption"
+    },
+    {
+      "content": "MUELSYSE",
+      "x": 109,
+      "role": "identity"
+    },
+    {
+      "content": "ACTIVE",
+      "x": 109,
+      "role": "caption"
+    },
+    {
+      "content": "DESKTOP OPERATOR",
+      "x": 109,
+      "role": "body"
+    },
+    {
+      "content": "VIEW DETAILS",
+      "x": 109,
+      "role": "body"
+    },
+    {
+      "content": "OPERATORS",
+      "x": 1030,
+      "role": "body"
+    },
+    {
+      "content": "SYSTEM",
+      "x": 1030,
+      "role": "body"
+    },
+    {
+      "content": "罗德岛干员驻留终端",
+      "x": 45,
+      "role": "caption"
+    },
+    {
+      "content": "LOCAL",
+      "x": 1164,
+      "role": "caption"
+    },
+    {
+      "content": "缪尔赛思",
+      "parent": "MUELSYSE",
+      "role": "identity",
+      "position": "Above English name, same left edge and type role"
+    },
+    {
+      "content": "干员",
+      "parent": "OPERATORS",
+      "role": "caption",
+      "visibility": "Parent menu row hover only"
+    },
+    {
+      "content": "系统",
+      "parent": "SYSTEM",
+      "role": "caption",
+      "visibility": "Parent menu row hover only"
+    }
+  ],
+  "compactBreakpoint": 1100,
+  "sourceSHA256": "0dd16ff8c165c40f50a78b93233e51ddb8c873af49ee7141523094cee3eab98f",
+  "scope": "Text roles and fixed A header only; physical geometry, official portrait, filters, archive layers and motion retained"
+}

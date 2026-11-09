@@ -41,12 +41,12 @@ describe("desktop app tray", () => {
     controller.start();
 
     expect(createTray).toHaveBeenCalledTimes(1);
-    expect(tray.tooltip).toBe("SpinePet");
+    expect(tray.tooltip).toBe("罗德岛干员驻留终端");
     expect(tray.menu.map((item) => item.type === "separator" ? "---" : item.label)).toEqual([
-      "SpinePet",
+      "罗德岛干员驻留终端",
       "隐藏桌宠",
       "---",
-      "退出 SpinePet",
+      "退出罗德岛干员驻留终端",
     ]);
   });
 
@@ -97,14 +97,14 @@ describe("desktop app tray", () => {
     controller.start();
     const staleMenu = tray.menu;
 
-    tray.click("退出 SpinePet");
-    tray.click("退出 SpinePet");
+    tray.click("退出罗德岛干员驻留终端");
+    tray.click("退出罗德岛干员驻留终端");
     await Promise.resolve();
 
     expect(onExit).toHaveBeenCalledTimes(1);
     controller.dispose();
     staleMenu.find((item) => item.label === "隐藏桌宠")?.click?.();
-    staleMenu.find((item) => item.label === "退出 SpinePet")?.click?.();
+    staleMenu.find((item) => item.label === "退出罗德岛干员驻留终端")?.click?.();
     await Promise.resolve();
 
     expect(visibility.snapshot().manualHidden).toBe(false);

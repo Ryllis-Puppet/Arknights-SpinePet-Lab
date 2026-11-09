@@ -20,6 +20,35 @@ function fakeWindow(): ManagementWindowHandle & { closeListener?: () => void } {
 }
 
 describe("ManagementWindowController", () => {
+  it("destroys a pending asynchronously restored window when exiting", async () => {
+    const win = fakeWindow();
+    let release!: (value: ManagementWindowHandle) => void;
+    const controller = new ManagementWindowController({
+      createWindow: () => new Promise((resolve) => { release = resolve; }),
+      onOpenChanged: vi.fn(),
+    });
+    const opening = controller.show();
+    controller.dispose();
+    release(win);
+    await opening;
+    expect(win.destroy).toHaveBeenCalledOnce();
+    expect(win.load).not.toHaveBeenCalled();
+    expect(win.show).not.toHaveBeenCalled();
+  });
+
+  it("coalesces concurrent tray reopen requests while settings are loading", async () => {
+    const win = fakeWindow();
+    let release!: (value: ManagementWindowHandle) => void;
+    const createWindow = vi.fn(() => new Promise<ManagementWindowHandle>((resolve) => { release = resolve; }));
+    const controller = new ManagementWindowController({ createWindow, onOpenChanged: vi.fn() });
+    const first = controller.show();
+    const second = controller.show();
+    release(win);
+    await Promise.all([first, second]);
+    expect(createWindow).toHaveBeenCalledOnce();
+    expect(win.load).toHaveBeenCalledOnce();
+  });
+
   it("creates, closes and recreates the management window", async () => {
     const first = fakeWindow();
     const second = fakeWindow();

@@ -1,0 +1,11 @@
+const stage=document.querySelector('#front-stage'),carriage=document.querySelector('#moving-carriage');
+let position=0,target=0,frame=0,last=0,drag=false,start=0,initial=0;
+function paint(){carriage.setAttribute('transform',`translate(${position} 0)`);carriage.dataset.offset=position.toFixed(2);document.querySelector('#position').textContent='位置：'+Math.round(position);}
+function stop(){if(frame)cancelAnimationFrame(frame);frame=0;last=0;}
+function move(value){stop();target=Math.max(-150,Math.min(150,value));if(matchMedia('(prefers-reduced-motion: reduce)').matches){position=target;paint();return;}function tick(now){const dt=last?Math.min((now-last)/1000,.05):1/60;last=now;position+=(target-position)*(1-Math.exp(-12*dt));paint();if(Math.abs(position-target)>.08)frame=requestAnimationFrame(tick);else{position=target;paint();stop();}}frame=requestAnimationFrame(tick);}
+document.querySelectorAll('[data-slide]').forEach(b=>b.addEventListener('click',()=>move(+b.dataset.slide)));
+document.querySelector('#cut').addEventListener('click',event=>{const cut=stage.classList.toggle('cutaway');event.currentTarget.setAttribute('aria-pressed',String(cut));event.currentTarget.textContent=cut?'恢复遮挡':'剖切显露';});
+document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{stop();for(const id of ['front','section','positions'])document.querySelector('#'+id+'-view').hidden=id!==b.dataset.view;document.querySelectorAll('[data-view]').forEach(other=>other.setAttribute('aria-pressed',String(other===b)));}));
+carriage.addEventListener('pointerdown',event=>{stop();drag=true;start=event.clientX;initial=position;carriage.setPointerCapture(event.pointerId);carriage.classList.add('dragging');event.preventDefault();});
+carriage.addEventListener('pointermove',event=>{if(!drag)return;const scale=stage.querySelector('svg').getBoundingClientRect().width/1280;position=Math.max(-150,Math.min(150,initial+(event.clientX-start)/scale));paint();});
+function end(){drag=false;carriage.classList.remove('dragging');}carriage.addEventListener('pointerup',end);carriage.addEventListener('pointercancel',end);carriage.addEventListener('lostpointercapture',end);document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});paint();

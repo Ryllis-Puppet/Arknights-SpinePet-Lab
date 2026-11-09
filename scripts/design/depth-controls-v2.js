@@ -1,0 +1,12 @@
+const scene=document.querySelector('#scene'),carriage=document.querySelector('#rail-carriage'),followers=document.querySelectorAll('[data-rail-follow]');
+const descriptions={base:'R20 · 冻结基线',a:'A2 · 暗藏轨道（可拖动盒体）',b:'B · 已确认光照',c:'C2 · 完整内侧玻璃'};
+let position=0,target=0,dragging=false,startX=0,startPosition=0,animation=0,lastTime=0;
+function paint(){carriage.setAttribute('transform',`translate(${position} 0)`);followers.forEach(g=>g.setAttribute('transform',`translate(${position} 0)`));carriage.dataset.offset=position.toFixed(2);}
+function stop(){if(animation)cancelAnimationFrame(animation);animation=0;lastTime=0;}
+function moveTo(value){stop();target=Math.max(-150,Math.min(150,value));if(matchMedia('(prefers-reduced-motion: reduce)').matches){position=target;paint();return;}function tick(now){const dt=lastTime?Math.min((now-lastTime)/1000,.05):1/60;lastTime=now;position+=(target-position)*(1-Math.exp(-12*dt));paint();if(Math.abs(target-position)>.08)animation=requestAnimationFrame(tick);else{position=target;paint();stop();}}animation=requestAnimationFrame(tick);}
+document.querySelectorAll('[data-slide]').forEach(button=>button.addEventListener('click',()=>moveTo(Number(button.dataset.slide))));
+document.querySelectorAll('[data-test]').forEach(button=>button.addEventListener('click',()=>{stop();position=target=0;paint();['base','a','b','c'].forEach(id=>scene.classList.remove('test-'+id));scene.classList.add('test-'+button.dataset.test);document.querySelectorAll('[data-test]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));document.querySelector('.rail-controls').hidden=button.dataset.test!=='a';document.querySelector('#status').textContent=descriptions[button.dataset.test];}));
+carriage.addEventListener('pointerdown',event=>{if(!scene.classList.contains('test-a'))return;stop();dragging=true;startX=event.clientX;startPosition=position;carriage.setPointerCapture(event.pointerId);carriage.classList.add('dragging');event.preventDefault();});
+carriage.addEventListener('pointermove',event=>{if(!dragging)return;const scale=document.querySelector('#scene>svg').getBoundingClientRect().width/1280;position=Math.max(-150,Math.min(150,startPosition+(event.clientX-startX)/scale));paint();});
+function endDrag(){dragging=false;carriage.classList.remove('dragging');}
+carriage.addEventListener('pointerup',endDrag);carriage.addEventListener('pointercancel',endDrag);carriage.addEventListener('lostpointercapture',endDrag);paint();

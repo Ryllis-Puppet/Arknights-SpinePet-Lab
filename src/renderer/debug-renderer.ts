@@ -1,4 +1,5 @@
-import { Application, Assets, BaseTexture, Rectangle, Texture } from "pixi.js";
+import { createPrtsSpineTexture } from "./prts-spine-texture";
+import { Application, Assets, Rectangle, Texture } from "pixi.js";
 import "@pixi/unsafe-eval";
 import { Spine } from "@pixi-spine/all-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
@@ -307,22 +308,8 @@ async function loadTextureAtlas(
   for (const page of pages) {
     const textureResponse = await fetch(new URL(page.name, assetBase).href);
     if (!textureResponse.ok) throw new Error(`texture load failed: ${page.name} HTTP ${textureResponse.status}`);
-    const source = await createImageBitmap(await textureResponse.blob());
-    const sourceSize = `${source.width}x${source.height}`;
-    let bitmap = source;
-    if (source.width !== page.width || source.height !== page.height) {
-      bitmap = await createImageBitmap(source, {
-        resizeWidth: page.width,
-        resizeHeight: page.height,
-        resizeQuality: "high",
-      });
-      source.close();
-      adjustments.push(`${page.name} ${sourceSize} → atlas ${page.width}×${page.height}`);
-    }
-    const baseTexture = new BaseTexture(bitmap, {
-      resourceOptions: { ownsImageBitmap: true },
-    });
-    console.log(`[texture] ${page.name}: source ${sourceSize}; bitmap ${bitmap.width}x${bitmap.height}; base ${baseTexture.width}x${baseTexture.height}`);
+    const baseTexture = await createPrtsSpineTexture(await textureResponse.blob(), page);
+    adjustments.push(`${page.name}: atlas ${page.width}×${page.height}; PMA`);
     images[page.name] = new Texture(baseTexture);
   }
   const atlas = await new Promise<TextureAtlas>((resolve, reject) => {

@@ -1,0 +1,16 @@
+{
+  "revision": 10,
+  "sourceSHA256": "2b466f87f6e98e846cfb85a7a0eb2f99dc2ac55f6e635619c87b49279571b667",
+  "scope": "Top outer brand and title only; cassette, inner archive text, menu and glass unchanged",
+  "variants": {
+    "a": "Title left / brand right, common single-line rhythm",
+    "b": "Title aligned to cassette centre axis / quiet brand left",
+    "c": "Two compact columns with shared two-line baselines"
+  },
+  "default": "b",
+  "sizes": [
+    1280,
+    1152,
+    960
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "revision": 9,
+  "sourceSHA256": "aa313cd7a4231f130a5d7c548beeca7a849196c2719a8cf2a44796f046d11863",
+  "direction": "Two offset translucent archive sheets behind the official portrait",
+  "layers": {
+    "rear": [
+      537,
+      175,
+      194,
+      382
+    ],
+    "front": [
+      558,
+      220,
+      207,
+      349
+    ],
+    "rearInkBlur": 0.55,
+    "frontInkBlur": 0.2
+  },
+  "content": "Terminal wordmark, current sample archive number 001, existing E0 portrait description. No affiliation claim or new logo.",
+  "scope": "Independent test. A8 and A7.5 preserved. Original glass motion, portrait and outer assembly unchanged."
+}

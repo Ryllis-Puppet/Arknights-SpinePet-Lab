@@ -22,8 +22,8 @@ describe("ProductTrayController", () => {
 
     clickListener?.();
     menu.find((item) => item.label === "打开管理中心")?.click?.();
-    menu.find((item) => item.label === "退出 SpinePet")?.click?.();
-    menu.find((item) => item.label === "退出 SpinePet")?.click?.();
+    menu.find((item) => item.label === "退出罗德岛干员驻留终端")?.click?.();
+    menu.find((item) => item.label === "退出罗德岛干员驻留终端")?.click?.();
     await Promise.resolve();
 
     expect(open).toHaveBeenCalledTimes(2);

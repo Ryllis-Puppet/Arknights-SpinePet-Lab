@@ -1,0 +1,36 @@
+{
+  "version": "R17",
+  "baseline": "R14 with R13 A portrait filter",
+  "scope": "Peripheral typography only; retained original scene and official portraits; no image generation",
+  "sizes": [
+    1280,
+    1152,
+    960
+  ],
+  "centerRegion": {
+    "x": 504,
+    "y": 113,
+    "width": 272,
+    "height": 472
+  },
+  "centerVerification": [
+    {
+      "id": "saria",
+      "centerBeforeSha256": "7c3d43b406dcc062aa47f7efd03e323458d0101d2a36a3bfe783aceb9d4c5e18",
+      "centerAfterSha256": "7c3d43b406dcc062aa47f7efd03e323458d0101d2a36a3bfe783aceb9d4c5e18",
+      "identical": true
+    },
+    {
+      "id": "silence",
+      "centerBeforeSha256": "e3bec0a101eac6880516bb3006f04a9aeaad9f564307c395b2bc184d84608b7d",
+      "centerAfterSha256": "e3bec0a101eac6880516bb3006f04a9aeaad9f564307c395b2bc184d84608b7d",
+      "identical": true
+    },
+    {
+      "id": "muelsyse",
+      "centerBeforeSha256": "8c5398997b9c2ff60cf9d31593f4d1e10f75a5f47e0224f14b4cc08673f4a45e",
+      "centerAfterSha256": "8c5398997b9c2ff60cf9d31593f4d1e10f75a5f47e0224f14b4cc08673f4a45e",
+      "identical": true
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "revision": 8,
+  "sourceSHA256": "278f00721d98aa3c55c6801f1a71adb4c6908a1f8b4ffd5f61a1d9ec91d94b4c",
+  "motion": {
+    "x": 5,
+    "y": 3,
+    "maxAmbientOpacity": 0.045,
+    "response": 8,
+    "trigger": "Pointer inside inner glass only",
+    "rest": "Original approved glass surface",
+    "reducedMotion": "Static original glass"
+  },
+  "scope": "Independent glass reflection test; A7.5 unchanged"
+}

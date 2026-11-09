@@ -36,6 +36,7 @@ interface CatalogRefresher {
 }
 
 export interface ProductGenerationInstallerOptions {
+  preparePortrait?(selection: TrustedDownloadSelection, signal: AbortSignal): Promise<unknown>;
   state: ProductStateStore;
   store: GenerationStoreInstaller;
   catalog: CatalogRefresher;
@@ -57,6 +58,7 @@ export class ProductGenerationInstaller {
   ): Promise<ModelIdentity> {
     const progress = emptyProgress("DOWNLOADING");
     report(progress);
+    await this.options.preparePortrait?.(selection, signal);
     const download = this.options.downloadToStaging ?? downloadSelectionToStaging;
     await this.options.store.install(
       selection.modelIdentity,

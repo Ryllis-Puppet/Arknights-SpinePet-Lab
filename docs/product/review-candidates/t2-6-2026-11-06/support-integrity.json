@@ -1,0 +1,46 @@
+{
+  "date": "2026-11-06",
+  "status": "awaiting-user-acceptance",
+  "files": [
+    {
+      "path": "serve.mjs",
+      "bytes": 1105,
+      "sha256": "907e462e5da060579c977fb3c055beef9887a8c1383e0e172578df6761a6f02e"
+    },
+    {
+      "path": "README.md",
+      "bytes": 1970,
+      "sha256": "bbf4e8139df4aa09055b42d20b8e3dd2c0c3ef71e3c612daf9403514fcad943d"
+    },
+    {
+      "path": "candidate.json",
+      "bytes": 9308,
+      "sha256": "c3584f7b0a8002be15c213684441e9960ba85abc00cbfde135b2c1494feb417b"
+    },
+    {
+      "path": "integrity-result.json",
+      "bytes": 109,
+      "sha256": "d9e7a2a2134738a5592c5c08df1ed8298769439cf7c945e5ba61d4ab5fb59ddf"
+    },
+    {
+      "path": "evidence/home.jpg",
+      "bytes": 58408,
+      "sha256": "2e1c57398e1b37a677a7c497bc0a91820ef422a303d31d28283d6d2a17a2a3a8"
+    },
+    {
+      "path": "evidence/operators.jpg",
+      "bytes": 66427,
+      "sha256": "0f8fc060a23db021b2f5455cf0378030d47310ef2c3b3da083b7a00e418b7df2"
+    },
+    {
+      "path": "evidence/angelina.jpg",
+      "bytes": 70663,
+      "sha256": "92dd6f3ad3e20eb3838afd33019adfcd1b660dd7f8308035dd082bff45fc260a"
+    },
+    {
+      "path": "evidence/operator.jpg",
+      "bytes": 81644,
+      "sha256": "f69a707ffa4f9758635a2130f4cbcd3e857946365e4f725af0e609160e34da0d"
+    }
+  ]
+}

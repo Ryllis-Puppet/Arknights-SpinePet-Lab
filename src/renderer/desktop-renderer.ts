@@ -1,4 +1,6 @@
-import { Application, Assets, BaseTexture, Rectangle, Texture } from "pixi.js";
+import { createPrtsSpineTexture } from "./prts-spine-texture";
+import { Application, Assets, Rectangle, Texture } from "pixi.js";
+import { modelViewportFit, containRenderedPose, renderedModelInsideViewport, RENDER_SAFE_PADDING } from "../main/model-viewport-fit";
 import "@pixi/unsafe-eval";
 import { Spine } from "@pixi-spine/all-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
@@ -110,6 +112,7 @@ interface DesktopDiagnostics {
   windowBounds: InteractionBounds;
   interactionBounds: InteractionBounds;
   productionScale: number;
+  modelFitScale: number;
   userScale: number;
   effectiveScale: number;
   groundY: number;
@@ -328,6 +331,7 @@ interface BehaviorPlacementSnapshot extends InteractionSnapshot {
 }
 
 interface DesktopTestApi {
+  getRuntimeHealth(): unknown;
   setSwitchPreparing(preparing: boolean): {
     accepted: boolean;
     reason?: "drag-active" | "interact-active" | "special-active";
@@ -498,6 +502,9 @@ async function boot(): Promise<DesktopDiagnostics> {
     SIT: measureAnimationBounds(asset.spineData, sitAnimation),
     SLEEP: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.sleep)),
   };
+  const normalPoseBounds = Object.values(interactionLocalBoundsByPose);
+  let modelFitScale = modelViewportFit(stableBounds, normalPoseBounds, app.screen, groundInset());
+  const effectiveModelScale = (userScale: number): number => calculateEffectiveScale(userScale * modelFitScale);
   const specialLocalBounds = specialAnimation
     ? measureAnimationBounds(asset.spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
     : undefined;
@@ -515,7 +522,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   let sitGroundCorrection = calculateSitGroundCorrection(
     stableBounds,
     sitBounds,
-    displayUserScale,
+    displayUserScale * modelFitScale,
   );
   let state: PetState = "IDLE";
   const transitionRevision = new TransitionRevision();
@@ -623,6 +630,25 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const applyPlacement = (): void => {
+    let track=pet.state.getCurrent(0);
+    let specialPose=false;
+    while(track){
+      if(track.animation.name===catalog.special){specialPose=true;break;}
+      track=track.mixingFrom;
+    }
+    const protectNormal = state !== "SPECIAL" && viewportOffset.x === 0 && viewportOffset.y === 0
+      && !!pet.state.getCurrent(0) && !specialPose;
+    const liveBounds = protectNormal ? pet.getLocalBounds() : undefined;
+    // Empty frames are legitimate when an animation hides all attachments.
+    const visiblePose = liveBounds && liveBounds.width > 0 && liveBounds.height > 0;
+    if (visiblePose) {
+      const fitted = modelViewportFit(stableBounds, [...normalPoseBounds, liveBounds], normalViewportSize, groundInset());
+      if (fitted < modelFitScale) {
+        poseOffsetY *= fitted / modelFitScale;
+        modelFitScale = fitted;
+        sitGroundCorrection = calculateSitGroundCorrection(stableBounds, sitBounds, displayUserScale * modelFitScale);
+      }
+    }
     placeCharacterAtRelaxGround(
       pet,
       stableBounds,
@@ -634,6 +660,13 @@ async function boot(): Promise<DesktopDiagnostics> {
       poseOffsetY,
       viewportOffset,
     );
+    if (visiblePose) {
+      // Keep the reserved ground inset available to moving/mixing poses. Clamping
+      // every frame to the full inset makes the ground anchor follow animation sway.
+      const offset = containRenderedPose(pet.getBounds(), app.screen, RENDER_SAFE_PADDING);
+      pet.position.x += offset.x;
+      pet.position.y += offset.y;
+    }
     publishInteractionBounds();
   };
   const applyResolvedPresentation = (
@@ -999,6 +1032,8 @@ async function boot(): Promise<DesktopDiagnostics> {
     );
     applyPlacement();
     app.render();
+    // Record the restored normal pose, not the final Special pose before transition.
+    transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
     if (activeSpecialCycle) {
       activeSpecialCycle.restoredContentBounds = restoredSnapshot.contentBounds;
       activeSpecialCycle.restoredWindowBounds = restoredSnapshot.windowBounds;
@@ -1013,7 +1048,6 @@ async function boot(): Promise<DesktopDiagnostics> {
       specialWindowCycles.push(activeSpecialCycle);
       activeSpecialCycle = undefined;
     }
-    transitionRevision.runIfCurrent(revision, () => dispatch("SPECIAL_COMPLETE"));
   };
 
   const recordRuntimeError = (error: unknown): void => {
@@ -1046,8 +1080,17 @@ async function boot(): Promise<DesktopDiagnostics> {
     sitExitGroundLockSeconds = previousState === "SIT" && state !== "SIT"
       ? POSE_MIX_SECONDS
       : 0;
-    updatePoseGroundLock(0);
     const animation = animationForState(state, catalog);
+    const leavingSpecial=previousState==="SPECIAL"&&state!=="SPECIAL";
+    if(leavingSpecial){
+      // Special may leave oversized effect attachments on the last applied pose.
+      // Apply the normal setup/animation before measuring against the normal window.
+      pet.state.clearTracks();
+      pet.skeleton.setToSetupPose();
+      pet.state.setAnimation(0,animation,animationLoopsForState(state));
+      pet.update(0);
+    }
+    updatePoseGroundLock(0);
     if (state === "MOVE") {
       pet.state.setAnimation(0, animation, true);
       if (placement !== "DRAGGING") window.desktopPet.setMovement(facing);
@@ -1076,7 +1119,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       return;
     }
 
-    pet.state.setAnimation(0, animation, animationLoopsForState(state));
+    if(!leavingSpecial)pet.state.setAnimation(0, animation, animationLoopsForState(state));
     if (state === "IDLE" || state === "SIT") scheduleAutomaticBehavior();
   };
 
@@ -1174,7 +1217,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const applyVisualUserScale = (visualScale: number): void => {
     displayUserScale = visualScale;
-    sitGroundCorrection = calculateSitGroundCorrection(stableBounds, sitBounds, displayUserScale);
+    sitGroundCorrection = calculateSitGroundCorrection(stableBounds, sitBounds, displayUserScale * modelFitScale);
     updatePoseGroundLock(0);
     app.render();
     lastScaleSamples.push(displayUserScale);
@@ -1278,7 +1321,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       sitGroundCorrection = calculateSitGroundCorrection(
         stableBounds,
         sitBounds,
-        displayUserScale,
+        displayUserScale * modelFitScale,
       );
       viewportOffset = { x: 0, y: 0 };
       updatePoseGroundLock(0);
@@ -1292,7 +1335,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       return {
         previousUserScale: windowSnapshot.previousUserScale,
         userScale: windowSnapshot.committedUserScale,
-        effectiveScale: calculateEffectiveScale(windowSnapshot.committedUserScale),
+        effectiveScale: effectiveModelScale(windowSnapshot.committedUserScale),
         displayScale: pet.scale.y,
         state,
         animation: pet.state.getCurrent(0)?.animation.name ?? "",
@@ -1314,7 +1357,7 @@ async function boot(): Promise<DesktopDiagnostics> {
 
   const scaleTransitionSnapshot = (): ScaleTransitionSnapshot => ({
     userScale: scaleTarget,
-    effectiveScale: calculateEffectiveScale(scaleTarget),
+    effectiveScale: effectiveModelScale(scaleTarget),
     displayScale: pet.scale.y,
     state,
     animationRevision,
@@ -1517,6 +1560,12 @@ async function boot(): Promise<DesktopDiagnostics> {
   app.ticker.add(() => advancePet(app.ticker.deltaMS / 1000));
 
   window.spineDesktop = {
+    getRuntimeHealth: () => {
+      const track = pet.state.getCurrent(0);
+      return {state,placement,dragging:isDragActive(),animation:track?.animation.name,trackTime:track?.trackTime,
+        duration:track?.animation.duration,specialPending:!!activeSpecialCycle,modelFitScale,
+        bounds:rectangleData(pet.getBounds()),viewport:{width:app.screen.width,height:app.screen.height},runtimeErrors:[...runtimeErrors]};
+    },
     setSwitchPreparing: (preparing) => {
       const dragging = dragLifecycle.active || dragLifecycle.dragging;
       if (preparing) {
@@ -1800,6 +1849,12 @@ async function boot(): Promise<DesktopDiagnostics> {
       let specialInteractionBounds: InteractionBounds | null = null;
       if (specialAvailable && specialSchedulerEvent === "SPECIAL_TRIGGER") {
         await setUserScale(1.25);
+        const specialFitBefore=modelFitScale;
+        const verifySpecialFit=()=>{
+          for(let frame=0;frame<8;frame++)advancePet(POSE_MIX_SECONDS/6);
+          if(Math.abs(modelFitScale-specialFitBefore)>1e-6)throw new Error(`Special changed normal model fit: ${specialFitBefore} -> ${modelFitScale}`);
+          if(Math.abs(pet.scale.y-effectiveModelScale(scaleTarget))>1e-6)throw new Error("Special changed the committed display scale");
+        };
         specialUserScale = scaleTarget;
         dispatch(specialSchedulerEvent);
         await specialStartPromise;
@@ -1851,11 +1906,13 @@ async function boot(): Promise<DesktopDiagnostics> {
           await specialCompletionPromise;
         }
         specialCompletedState = state;
+        verifySpecialFit();
         for (let cycle = 1; cycle < 10; cycle++) {
           dispatch("SPECIAL_TRIGGER");
           await specialStartPromise;
           advancePet((specialDuration ?? 0) + 0.01);
           await specialCompletionPromise;
+          verifySpecialFit();
         }
         await setUserScale(1);
       }
@@ -2066,9 +2123,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const transparentSurfaces = surfaces.every((surface) => getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)");
   if (!transparentSurfaces) throw new Error("HTML/body/stage/canvas contains an opaque background");
   const currentGroundInset = groundInset(scaleTarget);
-  if (renderedBounds.x < currentGroundInset - 1 || renderedBounds.y < currentGroundInset - 1
-    || renderedBounds.right > app.screen.width - currentGroundInset + 1
-    || renderedBounds.bottom > app.screen.height - currentGroundInset + 1) {
+  if (!renderedModelInsideViewport(renderedBounds, app.screen)) {
     throw new Error(`rendered character exceeds safe bounds: ${JSON.stringify(renderedBounds)}`);
   }
 
@@ -2091,6 +2146,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     windowBounds: { x: 0, y: 0, width: app.screen.width, height: app.screen.height },
     interactionBounds: currentInteractionBounds(),
     productionScale: PRODUCTION_SCALE,
+    modelFitScale,
     userScale: scaleTarget,
     effectiveScale: sitGroundCorrection.effectiveScale,
     groundY: app.screen.height - currentGroundInset,
@@ -2117,19 +2173,7 @@ async function loadTextureAtlas(
   for (const page of pages) {
     const textureResponse = await fetch(new URL(page.name, assetBase).href);
     if (!textureResponse.ok) throw new Error(`texture load failed: ${page.name} HTTP ${textureResponse.status}`);
-    const source = await createImageBitmap(await textureResponse.blob());
-    let bitmap = source;
-    if (source.width !== page.width || source.height !== page.height) {
-      bitmap = await createImageBitmap(source, {
-        resizeWidth: page.width,
-        resizeHeight: page.height,
-        resizeQuality: "high",
-      });
-      source.close();
-    }
-    const baseTexture = new BaseTexture(bitmap, {
-      resourceOptions: { ownsImageBitmap: true },
-    });
+    const baseTexture = await createPrtsSpineTexture(await textureResponse.blob(), page);
     images[page.name] = new Texture(baseTexture);
   }
   const atlas = await new Promise<TextureAtlas>((resolve, reject) => {

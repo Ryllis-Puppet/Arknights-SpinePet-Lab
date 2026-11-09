@@ -1,0 +1,40 @@
+{
+  "revision": 5,
+  "source": "Frozen R20 + accepted A4 section + B lighting + C3 flush glass",
+  "geometry": {
+    "fascia": [
+      505,
+      133.5,
+      270,
+      453
+    ],
+    "rails": [
+      129.5,
+      590.5
+    ],
+    "rearTongues": [
+      [
+        519,
+        116,
+        242,
+        29
+      ],
+      [
+        519,
+        575,
+        242,
+        31
+      ]
+    ],
+    "window": [
+      527,
+      165.5,
+      226,
+      375.7
+    ],
+    "nameplateBaseline": 575.5
+  },
+  "material": "Original metal-frame texture mapped to the complete A4 fascia; portrait remains unscaled and is clipped independently",
+  "invariants": "Original E0 pixels and color filter preserved; same fixed UI; no AI regeneration or external image reference; main R20 unchanged",
+  "baselineSHA256": "23a1b5e74af19a77fd94809072c51f4368535385571183361f42b885f5ff5ae1"
+}

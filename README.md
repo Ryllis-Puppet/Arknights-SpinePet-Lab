@@ -1,4 +1,4 @@
-# Arknights SpinePet Lab
+# 罗德岛干员驻留终端
 
 Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页读取模型 ID，从 PRTS 官方子域获取模型元数据，下载并缓存原始 `.skel` / `.atlas` / atlas 中声明的全部纹理页，再用 Spine 3.8 WebGL runtime 实时播放。
 
@@ -27,7 +27,7 @@ npm.cmd run product
 以上命令应在项目目录执行。若当前 PowerShell 位于其他目录，或系统执行策略禁止运行 `npm.ps1`，可直接使用不修改系统策略的完整命令：
 
 ```powershell
-npm.cmd --prefix "C:\Users\67554\Documents\ChatGPT\Arknights-SpinePet-Lab" run spinepet -- desktop "阿米娅(医疗)"
+npm.cmd --prefix "项目目录的绝对路径" run spinepet -- desktop "阿米娅(医疗)"
 ```
 
 - `resolve`：只读取角色页与 PRTS `meta.json`，列出该角色的全部 skin/model descriptor，不下载模型资源。
@@ -52,11 +52,11 @@ Disturbance Policy v1 与 Behavior/Placement/Interaction/Session 正交，只提
 
 Desktop Activity Area v1 通过角色右键菜单提供“自由活动 / 附近活动”。FREE 完全沿用既有 workArea 与角色主体边界；NEARBY 只约束 Auto Move，以当前 ModelIdentity 的 Home Anchor 为中心，半径为 `2 × Relax Interaction Body Width`。Home Anchor 是 Relax 主体中心的桌面 world 坐标：Manual Drag End 与显式 FREE→NEARBY 会更新，Auto Move 不更新。活动模式全角色共享并跨重启保存；Home Anchor 按 `characterId + skinId + modelId` 隔离。DND 仍先决定能否发起 Move，Activity Area 不修改 Scheduler v2.1、Special、Sit/Sleep、Manual Drag 或 Presence。
 
-Windows 自动 DND 每 `750ms` 读取一次前台窗口矩形、其主显示器 bounds/workArea 与窗口状态；窗口覆盖 monitor bounds 才视为 fullscreen，只有 workArea 的最大化窗口不触发。进入和退出都要求连续两次一致采样；SpinePet 自身窗口、非主显示器窗口、不可见或最小化窗口均排除。实现使用系统 PowerShell + User32 seam，不增加 npm/native dependency。
+Windows 自动 DND 每 `750ms` 读取一次前台窗口矩形、其主显示器 bounds/workArea 与窗口状态；窗口覆盖 monitor bounds 才视为 fullscreen，只有 workArea 的最大化窗口不触发。进入和退出都要求连续两次一致采样；罗德岛干员驻留终端自身窗口、非主显示器窗口、不可见或最小化窗口均排除。实现使用系统 PowerShell + User32 seam，不增加 npm/native dependency。
 
 Desktop Presence v1 复用同一个 `autoFullscreenDnd` 稳定信号：真正 fullscreen 出现时只调用当前 `BrowserWindow.hide()`，退出后使用 `showInactive()` 恢复并重新声明置顶，不会抢走前台应用焦点。手动 DND 不隐藏窗口。隐藏不会销毁 DesktopSession、renderer、Spine、角色 identity、userScale、位置或 Special 事务；窗口隐藏期间恢复 mouse passthrough，并临时允许 Chromium background throttling，显示前再关闭，使未完成动画沿原事务安全继续而不重播。启动与 session rebuild 都先等待当前 fullscreen 状态确认，因此不会先显示再隐藏。
 
-Desktop Control v1 在 Electron App 生命周期下常驻一个原生 Windows Tray；角色/皮肤切换只重建 `DesktopSession`，不会重建 Tray。托盘菜单只提供“显示/隐藏桌宠”和“退出 SpinePet”。窗口可见性由共享 `DesktopVisibilityState` 合并为 `effectiveHidden = manualHidden || fullscreenHidden`，最终 hide/show 仍只由当前 `DesktopPresenceController` 执行；手动恢复若仍在 fullscreen 会继续隐藏，退出 fullscreen 后自动恢复。手动隐藏仅在当前进程内有效，不修改 DND、Behavior Scheduler、位置、尺寸或模型状态。托盘退出会先阻止新的 session rebuild、停止监听器，再保存当前位置、释放 active/pending session、销毁 Tray，最后正常退出 Electron。
+Desktop Control v1 在 Electron App 生命周期下常驻一个原生 Windows Tray；角色/皮肤切换只重建 `DesktopSession`，不会重建 Tray。托盘菜单只提供“显示/隐藏桌宠”和“退出罗德岛干员驻留终端”。窗口可见性由共享 `DesktopVisibilityState` 合并为 `effectiveHidden = manualHidden || fullscreenHidden`，最终 hide/show 仍只由当前 `DesktopPresenceController` 执行；手动恢复若仍在 fullscreen 会继续隐藏，退出 fullscreen 后自动恢复。手动隐藏仅在当前进程内有效，不修改 DND、Behavior Scheduler、位置、尺寸或模型状态。托盘退出会先阻止新的 session rebuild、停止监听器，再保存当前位置、释放 active/pending session、销毁 Tray，最后正常退出 Electron。
 
 桌面模式运行期间，在角色主体上点击鼠标右键，可使用“角色 / 皮肤 / 尺寸 / 活动范围 / 请勿打扰 / 退出”原生功能菜单。“请勿打扰”的 checked 状态只表示手动开关；effective DND 为 `manualDnd || autoFullscreenDnd`，所以手动开启后退出全屏仍保持 DND。“更换角色…”接受 PRTS 角色中文名，不使用显示名作为持久 identity；解析成功后才形成 `characterId + skinId + modelId` 切换请求。皮肤子菜单来自当前角色的实时 PRTS meta，并默认选择每个皮肤明确的基建/default model，不维护硬编码角色或皮肤清单。
 

@@ -1,0 +1,8 @@
+{
+  "title": {"size": 28, "compact": 24, "weight": 300, "tracking": 0.1, "scaleWithMaterial": false},
+  "identity": {"size": 24, "compact": 22, "leading": 32, "compactLeading": 30, "weight": 300, "tracking": 0.1, "scaleWithMaterial": false},
+  "body": {"size": 14, "compact": 14, "weight": 400, "tracking": 0, "scaleWithMaterial": false},
+  "caption": {"size": 12, "compact": 12, "weight": 400, "tracking": 0.2, "scaleWithMaterial": false},
+  "print": {"size": 10, "compact": 10, "weight": 400, "tracking": 0.6, "scaleWithMaterial": true},
+  "archive-number": {"size": 48, "compact": 48, "weight": 300, "tracking": 0, "scaleWithMaterial": true}
+}

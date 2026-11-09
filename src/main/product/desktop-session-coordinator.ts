@@ -80,6 +80,7 @@ export class DesktopSessionCoordinator {
       }
       this.#current = runtime;
       this.#transaction = this.#createTransaction(runtime);
+      this.#degraded = false;
       this.options.state.update((current) => updateSession(current, {
         phase: "ACTIVE",
         active: selectionFrom(prepared),
@@ -168,6 +169,7 @@ export class DesktopSessionCoordinator {
         return { accepted: true, outcome: "switched" };
       }
       if (result.reason === "rollback-failed") {
+        this.options.reportError?.(result.error);
         this.#degraded = true;
         this.options.state.update((current) => updateSession(current, {
           phase: "DEGRADED",
@@ -178,6 +180,7 @@ export class DesktopSessionCoordinator {
         return { accepted: false, reason: result.reason };
       }
       const isFailure = result.reason === "prepare-failed" || result.reason === "activation-failed";
+      if (isFailure) this.options.reportError?.(result.error);
       this.options.state.update((current) => updateSession(current, {
         phase: "ACTIVE",
         active: selectionFrom(transaction.current.prepared),

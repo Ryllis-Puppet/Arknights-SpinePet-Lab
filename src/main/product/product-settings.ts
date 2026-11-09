@@ -34,9 +34,9 @@ export class ProductSettingsStore {
     private readonly options: ProductSettingsStoreOptions = {},
   ) {}
 
-  async load(signal?: AbortSignal): Promise<ProductSettingsLoadResult> {
-    await this.#writeTail;
-    return this.#read(signal);
+  load(signal?: AbortSignal): Promise<ProductSettingsLoadResult> {
+    // Reads share the queue: a slow reload must not replace the cache after a newer write.
+    return this.#enqueue(() => this.#read(signal));
   }
 
   async #read(signal?: AbortSignal): Promise<ProductSettingsLoadResult> {
@@ -83,9 +83,25 @@ export class ProductSettingsStore {
     });
   }
 
-  #enqueue(operation: () => Promise<void>): Promise<void> {
+  saveManagementWindowBounds(bounds: ProductWindowBounds): Promise<void> {
+    if (!isWindowBounds(bounds)) return Promise.reject(new Error("Invalid management window bounds"));
+    const stableBounds = { ...bounds };
+    return this.#enqueue(async () => {
+      const current = this.#cached ?? (await this.#read()).settings;
+      const settings = parseSettings({ ...current, managementWindowBounds: stableBounds });
+      await this.#commit(settings);
+      this.#cached = settings;
+    });
+  }
+
+  /** Drain queued atomic writes before the desktop exit path terminates the process. */
+  async flush(): Promise<void> {
+    await this.#writeTail;
+  }
+
+  #enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const queued = this.#writeTail.then(operation);
-    this.#writeTail = queued.catch(() => undefined);
+    this.#writeTail = queued.then(() => undefined, () => undefined);
     return queued;
   }
 

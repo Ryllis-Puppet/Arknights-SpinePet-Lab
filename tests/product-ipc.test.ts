@@ -19,6 +19,7 @@ describe("product IPC", () => {
     const cancelSearch = vi.fn(() => ({ accepted: true }));
     const installCharacter = vi.fn(() => ({ accepted: true, jobId: "job-1" }));
     const cancelInstall = vi.fn(() => ({ accepted: true, jobId: "job-1" }));
+    const minimize = vi.fn();
     const dispose = installProductIpc({
       ipcMain: {
         handle: (channel, handler) => { handlers.set(channel, handler); },
@@ -32,6 +33,7 @@ describe("product IPC", () => {
       cancelSearch,
       installCharacter,
       cancelInstall,
+      minimize,
     });
 
     const getSnapshot = handlers.get(PRODUCT_GET_SNAPSHOT_CHANNEL)!;
@@ -40,6 +42,10 @@ describe("product IPC", () => {
     expect(() => getSnapshot({ sender: {} })).toThrow("Unauthorized");
 
     const command = handlers.get(PRODUCT_COMMAND_CHANNEL)!;
+    expect(command({sender},{command:"minimize"})).toEqual({accepted:true});
+    expect(minimize).toHaveBeenCalledOnce();
+    expect(()=>command({sender:{}},{command:"minimize"})).toThrow("Unauthorized");
+    expect(()=>command({sender},{command:"minimize",extra:true})).toThrow("Invalid");
     expect(() => command({ sender }, { command: "launch" })).toThrow("Invalid product command");
     expect(() => command({ sender }, {
       command: "activate",

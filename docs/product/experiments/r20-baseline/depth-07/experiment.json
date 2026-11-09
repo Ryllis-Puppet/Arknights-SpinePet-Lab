@@ -1,0 +1,64 @@
+{
+  "revision": 7,
+  "direction": "Front flange slightly overlaps the rails, rear tongues fully concealed",
+  "geometry": {
+    "outerFrame": [
+      505,
+      126.5,
+      270,
+      467
+    ],
+    "rails": [
+      129.5,
+      590.5
+    ],
+    "overlapEach": 3,
+    "rearMask": [
+      0,
+      129.5,
+      1280,
+      461
+    ],
+    "rearTongues": [
+      [
+        519,
+        116,
+        242,
+        29
+      ],
+      [
+        519,
+        575,
+        242,
+        31
+      ]
+    ],
+    "window": [
+      527,
+      159.5,
+      226,
+      387.2
+    ],
+    "nameplateBaseline": 584.5,
+    "outerCornerRadius": 5
+  },
+  "material": "Single continuous frame surface; inner glazing realigned to material aperture; portrait remains unscaled; nameplate raised 5px from A7.2; outer corners radius 5px",
+  "shadows": {
+    "rearReceiver": [
+      0,
+      129.5,
+      1280,
+      461
+    ],
+    "flangeReceiver": "Fixed upper/lower wall panels",
+    "flangeContact": {
+      "dx": 0.7,
+      "dy": 1.1,
+      "sigma": 0.7,
+      "opacity": 0.18
+    },
+    "method": "Screen-space layered approximation; not ray-traced"
+  },
+  "invariants": "Alternate front/rear assembly direction; fixed UI, portrait filter and breathing retained; no image regeneration; main R20 and A6 unchanged",
+  "baselineSHA256": "23a1b5e74af19a77fd94809072c51f4368535385571183361f42b885f5ff5ae1"
+}

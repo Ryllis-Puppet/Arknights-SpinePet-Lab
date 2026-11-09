@@ -12,6 +12,7 @@ export default defineConfig({
         debug: "src/renderer/debug.html",
         desktop: "src/renderer/desktop.html",
         management: "src/renderer/management.html",
+        verification: "src/renderer/verification.html",
       },
     },
   },

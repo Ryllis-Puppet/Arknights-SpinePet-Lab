@@ -12,6 +12,7 @@ import {
 } from "../src/main/product/generation-store.js";
 import { modelIdentityFromManifest } from "../src/main/model-descriptor.js";
 import type { CharacterManifest } from "../src/main/types.js";
+import * as runtimeValidator from "../src/main/runtime-validator.js";
 
 const temporaryRoots: string[] = [];
 
@@ -23,6 +24,26 @@ afterEach(async () => {
 });
 
 describe("InstalledCatalog", () => {
+  it("reuses diagnostics only for unchanged hash-verified packages and isolates returned data",async()=>{
+    const root=await temporaryRoot();
+    await cp(join(process.cwd(),"assets/characters/银灰/默认/基建"),root,{recursive:true});
+    const catalog=new InstalledCatalog({characterPackagesRoot:root});
+    const snapshot=await catalog.scan(),identity=snapshot.entries[0]!.identity!;
+    const inspect=vi.spyOn(runtimeValidator,"inspectAndExerciseRuntime");
+    try {
+      const [first]=await Promise.all([catalog.prepareInstalled(identity),catalog.prepareInstalled(identity)]);first!.diagnostics.warnings.push("caller-owned mutation");
+      const second=await catalog.prepareInstalled(identity);
+      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(second.diagnostics.warnings).not.toContain("caller-owned mutation");
+      const file=join(root,"manifest.json");
+      const manifest=JSON.parse(await readFile(file,"utf8"));manifest.validation.checkedAt="2026-11-08T00:00:00.000Z";
+      await writeFile(file,JSON.stringify(manifest));
+      await catalog.prepareInstalled(identity);expect(inspect).toHaveBeenCalledTimes(2);
+      await writeFile(join(root,manifest.skeleton),"damaged after cache warmup");
+      await expect(catalog.prepareInstalled(identity)).rejects.toThrow("校验失败");
+      expect(inspect).toHaveBeenCalledTimes(2);
+    }finally{inspect.mockRestore();}
+  });
   it("returns an empty serializable catalog for a missing controlled root", async () => {
     const parent = await temporaryRoot();
     const root = join(parent, "not-created");
@@ -72,6 +93,7 @@ describe("InstalledCatalog", () => {
     const identity = modelIdentityFromManifest(sourceManifest);
     const store = new GenerationStore({ characterPackagesRoot: root });
     const first = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
+    const firstCatalog=await new InstalledCatalog({characterPackagesRoot:root}).scan();
     const second = await store.install(identity, (staging) => cp(source, staging, { recursive: true }));
     const storeRoot = generationStoreRoot(root);
     await mkdir(join(storeRoot, "leftover", "s", "partial"), { recursive: true });
@@ -90,6 +112,7 @@ describe("InstalledCatalog", () => {
     ]);
     expect(prepared.localPackage.modelDir).toBe(dirname(second.manifestPath));
     expect(prepared.localPackage.modelDir).not.toBe(dirname(first.manifestPath));
+    expect(snapshot.entries[0]!.id).not.toBe(firstCatalog.entries[0]!.id);
   });
 
   it("prefers an explicit committed generation over a legacy package with the same identity", async () => {

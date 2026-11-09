@@ -1,0 +1,137 @@
+[
+  {
+    "width": 960,
+    "rows": [
+      {
+        "bottom": 184.7916717529297,
+        "text": "予愿安洁莉娜",
+        "top": 152.7916717529297,
+        "visibility": "visible",
+        "width": 132.45834350585938,
+        "y": "277.5"
+      },
+      {
+        "bottom": 244.7916717529297,
+        "text": "ANGELINA THE MELLOW WISH",
+        "top": 184.7916717529297,
+        "visibility": "visible",
+        "width": 146.20834350585938,
+        "y": "317.5"
+      },
+      {
+        "bottom": 265.0833435058594,
+        "text": "ACTIVE",
+        "top": 249.08334350585935,
+        "visibility": "visible",
+        "width": 40.89583587646485,
+        "y": "349"
+      },
+      {
+        "bottom": 296.5000114440918,
+        "text": "DESKTOP OPERATOR",
+        "top": 277.8333435058594,
+        "visibility": "visible",
+        "width": 134.4166717529297,
+        "y": "390"
+      },
+      {
+        "bottom": 330.2500114440918,
+        "text": "VIEW DETAILS",
+        "top": 311.5833435058594,
+        "visibility": "visible",
+        "width": 89.66526794433594,
+        "y": "435"
+      }
+    ]
+  },
+  {
+    "width": 1152,
+    "rows": [
+      {
+        "bottom": 228.4166679382324,
+        "text": "予愿安洁莉娜",
+        "top": 193.75,
+        "visibility": "visible",
+        "width": 144.54168701171875,
+        "y": "281.94444444444446"
+      },
+      {
+        "bottom": 293.08331298828125,
+        "text": "ANGELINA THE MELLOW WISH",
+        "top": 228.41668701171875,
+        "visibility": "visible",
+        "width": 159.58334350585938,
+        "y": "317.5"
+      },
+      {
+        "bottom": 317.4333190917969,
+        "text": "ACTIVE",
+        "top": 301.4333190917969,
+        "visibility": "visible",
+        "width": 41.07291793823242,
+        "y": "349"
+      },
+      {
+        "bottom": 355.0000114440918,
+        "text": "DESKTOP OPERATOR",
+        "top": 336.3333435058594,
+        "visibility": "visible",
+        "width": 134.41668701171875,
+        "y": "390"
+      },
+      {
+        "bottom": 395.5000114440918,
+        "text": "VIEW DETAILS",
+        "top": 376.8333435058594,
+        "visibility": "visible",
+        "width": 89.66525268554688,
+        "y": "435"
+      }
+    ]
+  },
+  {
+    "width": 1280,
+    "rows": [
+      {
+        "bottom": 260.1666679382324,
+        "text": "予愿安洁莉娜",
+        "top": 225.5,
+        "visibility": "visible",
+        "width": 144.6041717529297,
+        "y": "285.5"
+      },
+      {
+        "bottom": 324.83333587646484,
+        "text": "ANGELINA THE MELLOW WISH",
+        "top": 260.16668701171875,
+        "visibility": "visible",
+        "width": 159.69793701171875,
+        "y": "317.5"
+      },
+      {
+        "bottom": 352.3333435058594,
+        "text": "ACTIVE",
+        "top": 336.3333435058594,
+        "visibility": "visible",
+        "width": 41.19791793823242,
+        "y": "349"
+      },
+      {
+        "bottom": 394.0000114440918,
+        "text": "DESKTOP OPERATOR",
+        "top": 375.3333435058594,
+        "visibility": "visible",
+        "width": 134.4166717529297,
+        "y": "390"
+      },
+      {
+        "bottom": 439.0000114440918,
+        "text": "VIEW DETAILS",
+        "top": 420.3333435058594,
+        "visibility": "visible",
+        "width": 89.66526794433594,
+        "y": "435"
+      }
+    ]
+  }
+]

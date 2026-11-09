@@ -1,0 +1,226 @@
+{
+  "id": "T2.6-2026-11-06-RC2",
+  "version": "T2.6",
+  "status": "awaiting-user-acceptance",
+  "approval": null,
+  "date": "2026-11-06",
+  "timezone": "Asia/Shanghai",
+  "entry": "index.html",
+  "preview": "http://127.0.0.1:48735/",
+  "scope": "Independent design prototype snapshot; not production Electron integration.",
+  "policy": "Awaiting user acceptance. Do not silently mark approved or overwrite this snapshot. Future changes use a new candidate.",
+  "files": [
+    {
+      "path": "index.html",
+      "source": "docs/product/prototypes/t2/index.html",
+      "bytes": 2794,
+      "sha256": "1224fab5e4e32f33444703e997ba418f9caefe98793e72bb578b71aa2e109b57"
+    },
+    {
+      "path": "scene.html",
+      "source": "docs/product/prototypes/t2/scene.html",
+      "bytes": 6120193,
+      "sha256": "5fdaf37aab5b69f118a631bf713f77a1e504140b22b3f767bbebea2f13227a57"
+    },
+    {
+      "path": "prototype.css",
+      "source": "docs/product/prototypes/t2/prototype.css",
+      "bytes": 13653,
+      "sha256": "34871adc550d06729f82ac3f659d6f8342124821882e338aca8ebdb471463f1c"
+    },
+    {
+      "path": "fonts.css",
+      "source": "docs/product/prototypes/t2/fonts.css",
+      "bytes": 269757,
+      "sha256": "0f83d9c4f90d3d577a872dc336b2333c49b167dc64249ad0901b851d589e95e7"
+    },
+    {
+      "path": "prototype.js",
+      "source": "docs/product/prototypes/t2/prototype.js",
+      "bytes": 29812,
+      "sha256": "e413a5f81ea291debc2fccc85e717eb836fae2ee1808636e2af78927569ce896"
+    },
+    {
+      "path": "dropdowns.js",
+      "source": "docs/product/prototypes/t2/dropdowns.js",
+      "bytes": 4348,
+      "sha256": "ffd78a7c0ecc0edd93fe8667f5e2d00565715fadebd5bbd92d62f0eb6ef6375d"
+    },
+    {
+      "path": "preview.html",
+      "source": "docs/product/prototypes/t2/preview.html",
+      "bytes": 480,
+      "sha256": "edf0b5c1215c1a3c483a61284b7b25a5aaeb5d0ed5a5e8826519048b53856109"
+    },
+    {
+      "path": "preview.js",
+      "source": "docs/product/prototypes/t2/preview.js",
+      "bytes": 5938,
+      "sha256": "0f49ffa938b8f1737e4786e5479bc9fddfa50bca626740ad91d16468654270bd"
+    },
+    {
+      "path": "review-core.mjs",
+      "source": "docs/product/prototypes/t2/review-core.mjs",
+      "bytes": 2130,
+      "sha256": "436f245396dfd77bb37dacceac4bbc9728680fe7940840b4e707d13c6df55ac3"
+    },
+    {
+      "path": "models/muel-default/manifest.json",
+      "source": "assets/characters/缪尔赛思/默认/基建/manifest.json",
+      "bytes": 2726,
+      "sha256": "e4864fe5af57d99d4b3816d9b936b76844bc12d4ca5220e55e160892490b6830"
+    },
+    {
+      "path": "models/muel-default/build_char_249_mlyss.skel",
+      "source": "assets/characters/缪尔赛思/默认/基建/build_char_249_mlyss.skel",
+      "bytes": 300512,
+      "sha256": "f07863fc6f8a2c24ec2ea80a6b6799ecd3773b70b24e4e9dc2c5672c58b6c9ae"
+    },
+    {
+      "path": "models/muel-default/build_char_249_mlyss.atlas",
+      "source": "assets/characters/缪尔赛思/默认/基建/build_char_249_mlyss.atlas",
+      "bytes": 8739,
+      "sha256": "5f8671547c65a1c74df9506c6b98d9f826cadf0a20f02a35de222201686bdd58"
+    },
+    {
+      "path": "models/muel-default/build_char_249_mlyss.png",
+      "source": "assets/characters/缪尔赛思/默认/基建/build_char_249_mlyss.png",
+      "bytes": 195309,
+      "sha256": "971980c7da692c6b52e82e7bb72f7141e3d89173f7ceb6f02489e625b5becfc5"
+    },
+    {
+      "path": "models/muel-branch/manifest.json",
+      "source": "assets/characters/缪尔赛思/新枝/基建/manifest.json",
+      "bytes": 2884,
+      "sha256": "9610130fb49fbc6819b3de5b1b4288821bd55a6209b3f1b2a26f8ecb5ad3e899"
+    },
+    {
+      "path": "models/muel-branch/build_char_249_mlyss_boc_8.skel",
+      "source": "assets/characters/缪尔赛思/新枝/基建/build_char_249_mlyss_boc_8.skel",
+      "bytes": 468986,
+      "sha256": "313b73e76eaf4f02b394467e7552b3fabd488f2ca53adce3d08e9b820c3ccc50"
+    },
+    {
+      "path": "models/muel-branch/build_char_249_mlyss_boc_8.atlas",
+      "source": "assets/characters/缪尔赛思/新枝/基建/build_char_249_mlyss_boc_8.atlas",
+      "bytes": 11079,
+      "sha256": "551bb50f53eaca63a251a5bdb091e12c9ced350a4a813d7376bf7ae4cb714dee"
+    },
+    {
+      "path": "models/muel-branch/build_char_249_mlyss_boc_8.png",
+      "source": "assets/characters/缪尔赛思/新枝/基建/build_char_249_mlyss_boc_8.png",
+      "bytes": 273858,
+      "sha256": "4308477f176addbbdfeae2ffcc670080f64d0f7519e92de8dc1725dbc52b3a27"
+    },
+    {
+      "path": "models/amiya-default/manifest.json",
+      "source": "assets/characters/阿米娅(医疗)/默认/基建/manifest.json",
+      "bytes": 2745,
+      "sha256": "45cecb176a1774be93f9f2c2fb185fbc21ae9bc449b885793054b56517165245"
+    },
+    {
+      "path": "models/amiya-default/build_char_1037_amiya3.skel",
+      "source": "assets/characters/阿米娅(医疗)/默认/基建/build_char_1037_amiya3.skel",
+      "bytes": 278470,
+      "sha256": "18b094ab3989235872b208f689a1d7a0f442fc15e08b24faf033f6af7d3a55e9"
+    },
+    {
+      "path": "models/amiya-default/build_char_1037_amiya3.atlas",
+      "source": "assets/characters/阿米娅(医疗)/默认/基建/build_char_1037_amiya3.atlas",
+      "bytes": 10690,
+      "sha256": "3c48179319f43c6ba13ea0b0174e0d11082ed921d0ad5fef71d683f0399917cf"
+    },
+    {
+      "path": "models/amiya-default/build_char_1037_amiya3.png",
+      "source": "assets/characters/阿米娅(医疗)/默认/基建/build_char_1037_amiya3.png",
+      "bytes": 171025,
+      "sha256": "20b82fe001c3e902c72b90cf3802c21acd735f130a09f8a075650948c7e38472"
+    },
+    {
+      "path": "models/amiya-solo/manifest.json",
+      "source": "assets/characters/阿米娅(医疗)/寰宇独奏/基建/manifest.json",
+      "bytes": 2966,
+      "sha256": "4d4db92ecfe7068418bed59327886e5956ab89f33cf752b6234627e63e0ce235"
+    },
+    {
+      "path": "models/amiya-solo/build_char_1037_amiya3_sale_13.skel",
+      "source": "assets/characters/阿米娅(医疗)/寰宇独奏/基建/build_char_1037_amiya3_sale_13.skel",
+      "bytes": 748093,
+      "sha256": "5616af09512105c4f34f8d8c451b4c949f644035be86bb6aec0366bf0a4c6775"
+    },
+    {
+      "path": "models/amiya-solo/build_char_1037_amiya3_sale_13.atlas",
+      "source": "assets/characters/阿米娅(医疗)/寰宇独奏/基建/build_char_1037_amiya3_sale_13.atlas",
+      "bytes": 24504,
+      "sha256": "231f3841758e2abbb17d7e0da6d1eba71eb7c7157cfbf8b0970983b139dd4e9c"
+    },
+    {
+      "path": "models/amiya-solo/build_char_1037_amiya3_sale_13.png",
+      "source": "assets/characters/阿米娅(医疗)/寰宇独奏/基建/build_char_1037_amiya3_sale_13.png",
+      "bytes": 416053,
+      "sha256": "f18110b8f45cd347df5c9461e98aaaf08751907b7c75bd1fb83fb31df8be1bc2"
+    },
+    {
+      "path": "models/cello-default/manifest.json",
+      "source": "assets/characters/塑心/默认/基建/manifest.json",
+      "bytes": 2680,
+      "sha256": "05b8220ce95b216527a51010f3c5e25744cdfb9d386e899d2c09333b38d1f122"
+    },
+    {
+      "path": "models/cello-default/build_char_245_cello.skel",
+      "source": "assets/characters/塑心/默认/基建/build_char_245_cello.skel",
+      "bytes": 214353,
+      "sha256": "c7ae66f3ded50e119465eadec08d5d602e017145c6a79853d6e1ca62688c15e8"
+    },
+    {
+      "path": "models/cello-default/build_char_245_cello.atlas",
+      "source": "assets/characters/塑心/默认/基建/build_char_245_cello.atlas",
+      "bytes": 9227,
+      "sha256": "9f613f158cd941e5ad9deb60d2ada495143ec44deccc7e3706378b4737d90406"
+    },
+    {
+      "path": "models/cello-default/build_char_245_cello.png",
+      "source": "assets/characters/塑心/默认/基建/build_char_245_cello.png",
+      "bytes": 140764,
+      "sha256": "53a57ebe42097e982102ff468a9ca02752ddfd51956eb63446aac4c867057fe8"
+    },
+    {
+      "path": "models/angelina-default/manifest.json",
+      "source": "assets/characters/予愿安洁莉娜/默认/基建/manifest.json",
+      "bytes": 2773,
+      "sha256": "55ae42d3c60e2efde3cf30903fc52b6cb33d0de1d1040ca11c39f15921f00110"
+    },
+    {
+      "path": "models/angelina-default/build_char_1015_aglna2.skel",
+      "source": "assets/characters/予愿安洁莉娜/默认/基建/build_char_1015_aglna2.skel",
+      "bytes": 209475,
+      "sha256": "07434af8bd32c0a863573492067bba6ffd56b4cd8df757537651658166f0fadc"
+    },
+    {
+      "path": "models/angelina-default/build_char_1015_aglna2.atlas",
+      "source": "assets/characters/予愿安洁莉娜/默认/基建/build_char_1015_aglna2.atlas",
+      "bytes": 11108,
+      "sha256": "e91e80fb9ac01ea52dfcdcdf8650085d57d04df06e4f130dacdb2ce038f8673b"
+    },
+    {
+      "path": "models/angelina-default/build_char_1015_aglna2.png",
+      "source": "assets/characters/予愿安洁莉娜/默认/基建/build_char_1015_aglna2.png",
+      "bytes": 220880,
+      "sha256": "ecdf05b13b77ef334061118c0745fcbf2947da20fc6808e2b1977f9ec2bba654"
+    },
+    {
+      "path": "pixi.js",
+      "source": "node_modules/pixi.js/dist/pixi.min.js",
+      "bytes": 456150,
+      "sha256": "712a3e1943b062a907d86c5bb56b67c7b32a3f03b3654768b00b7016d30a24c6"
+    },
+    {
+      "path": "spine.js",
+      "source": "node_modules/@pixi-spine/all-3.8/dist/pixi-spine-3.8.js",
+      "bytes": 148206,
+      "sha256": "60c6a0f32d6b391015c2fff0c112c89ab3823aa495d79483fee59bcf2035f3ef"
+    }
+  ],
+  "supersedes": "T2.6-2026-11-06-RC1",
+  "change": "Unified measured homepage name wrapping, fixed information baselines; removed Angelina-specific layout branch. Handles iframe initialization regardless of load order, once per scene document."
+}

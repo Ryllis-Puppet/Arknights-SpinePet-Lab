@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 import { loadLocalCharacterPackage } from "../local-package.js";
 import { modelIdentityFromManifest } from "../model-descriptor.js";
-import { inspectAndExerciseRuntime } from "../runtime-validator.js";
+import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "../runtime-validator.js";
 import type { PreparedDesktopModel } from "../prepared-desktop-model.js";
 import type { CharacterManifest, ModelIdentity, ModelKind } from "../types.js";
 import { validateManifestFile } from "../validator.js";
@@ -60,6 +60,8 @@ export class InstalledCatalog {
   readonly #inspectPackage: InstalledPackageInspector;
   readonly #generationStore: { scan(signal?: AbortSignal): Promise<GenerationStoreSnapshot> };
   #launchableManifests = new Map<string, string>();
+  #runtimeDiagnostics = new Map<string, RuntimeDiagnostics>();
+  #runtimePending = new Map<string,Promise<RuntimeDiagnostics>>();
 
   constructor(options: InstalledCatalogOptions) {
     this.#root = resolve(options.characterPackagesRoot);
@@ -113,12 +115,24 @@ export class InstalledCatalog {
     if (identityKey(actualIdentity) !== identityKey(identity)) {
       throw new Error("模型 manifest identity 在 catalog 扫描后发生变化");
     }
-    const diagnostics = await inspectAndExerciseRuntime(
-      localPackage.manifest,
-      localPackage.modelDir,
-      signal,
-    );
+    // loadLocalCharacterPackage above still checks every file hash on every use.
+    // Only the deterministic animation exercise is reused for the exact manifest.
+    const validationKey=JSON.stringify([manifestPath,localPackage.manifest]);
+    let diagnostics=this.#runtimeDiagnostics.get(validationKey);
+    if(!diagnostics){
+      let pending=this.#runtimePending.get(validationKey);
+      if(!pending){
+        // Shared deterministic work must not inherit one waiter's abort signal.
+        pending=inspectAndExerciseRuntime(localPackage.manifest,localPackage.modelDir)
+          .finally(()=>this.#runtimePending.delete(validationKey));
+        this.#runtimePending.set(validationKey,pending);
+      }
+      diagnostics=await pending;
+    }
     signal?.throwIfAborted();
+    this.#runtimeDiagnostics.delete(validationKey);
+    this.#runtimeDiagnostics.set(validationKey,diagnostics);
+    while(this.#runtimeDiagnostics.size>8)this.#runtimeDiagnostics.delete(this.#runtimeDiagnostics.keys().next().value!);
     return {
       request: {
         ...actualIdentity,
@@ -127,7 +141,7 @@ export class InstalledCatalog {
         modelType: localPackage.manifest.modelType,
       },
       localPackage,
-      diagnostics,
+      diagnostics:structuredClone(diagnostics),
     };
   }
 
@@ -363,7 +377,7 @@ function identityKey(identity: ModelIdentity): string {
 }
 
 function entryId(identity: ModelIdentity | null, sourceKey: string): string {
-  const source = identity ? identityKey(identity) : sourceKey;
+  const source = identity ? JSON.stringify([identityKey(identity),sourceKey]) : sourceKey;
   return `${identity ? "model" : "invalid"}:${createHash("sha256").update(source).digest("hex").slice(0, 24)}`;
 }
 

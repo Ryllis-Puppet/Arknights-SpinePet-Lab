@@ -1,0 +1,12 @@
+{
+  "baselineSHA256": "23a1b5e74af19a77fd94809072c51f4368535385571183361f42b885f5ff5ae1",
+  "baselineMatches": true,
+  "variants": {
+    "a": "Joint cross-sections, contact boundaries, reveal thickness",
+    "b": "Upper-left soft illumination, matching bezel light, soft internal shadows",
+    "c": "Glass edge reflection, limited surface reflection, portrait/backplane separation"
+  },
+  "invariants": "Same layout, typography, portrait crop and filter; no new reference images or bitmap edits; not merged to main R20",
+  "method": "Code-native geometric surface and optical layers on the frozen scene",
+  "motion": "Paused by default; user can resume existing local breathing"
+}

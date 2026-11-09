@@ -1,0 +1,13 @@
+{
+  "revision": 3,
+  "baselineSHA256": "23a1b5e74af19a77fd94809072c51f4368535385571183361f42b885f5ff5ae1",
+  "baselineMatches": true,
+  "variants": {
+    "a": "Recessed rail wells with fixed front lips occluding the cassette; carriage remains draggable within ±150px",
+    "b": "Unchanged approved B lighting from depth-01",
+    "c": "Full inner-window glass extends under the metal retainer; internal double outlines removed; continuous reflection retained"
+  },
+  "invariants": "Same typography, portrait crop and filter; A carriage moves as one unit; all other modes recenter; no bitmap edits or new references; not merged to R20",
+  "method": "Code-native geometric surface and optical layers on the frozen scene",
+  "motion": "Breathing paused by default; rail buttons and pointer drag supported; reduced-motion disables glide"
+}

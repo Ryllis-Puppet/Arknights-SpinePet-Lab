@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { assertPrtsUrl } from "./prts.js";
 
 const USER_AGENT =
-  "Arknights-SpinePet-Lab/0.1 (+local cache; low-rate PRTS Wiki client)";
+  "Rhodes-Island-Operator-Residence-Terminal/0.1 (+local cache; low-rate PRTS Wiki client)";
 let lastRequestAt = 0;
 
 async function rateLimit(signal?: AbortSignal): Promise<void> {

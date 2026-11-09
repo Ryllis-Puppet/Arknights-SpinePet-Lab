@@ -1,0 +1,13 @@
+{
+  "revision": 2,
+  "baselineSHA256": "23a1b5e74af19a77fd94809072c51f4368535385571183361f42b885f5ff5ae1",
+  "baselineMatches": true,
+  "variants": {
+    "a": "Concealed continuous horizontal rails, full cassette carriage draggable within ±150px; no static recess left behind",
+    "b": "Unchanged approved B lighting from depth-01",
+    "c": "Continuous full inner-window glass, edge thickness, reflection and portrait/backplane separation; outer metal and nameplate exposed"
+  },
+  "invariants": "Same typography, portrait crop and filter; A carriage moves as one unit; all other modes recenter; no bitmap edits or new references; not merged to R20",
+  "method": "Code-native geometric surface and optical layers on the frozen scene",
+  "motion": "Breathing paused by default; rail buttons and pointer drag supported; reduced-motion disables glide"
+}

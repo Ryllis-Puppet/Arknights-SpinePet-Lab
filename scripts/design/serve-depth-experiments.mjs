@@ -1,0 +1,10 @@
+import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+const revision=process.argv[2]||'01';
+const frozen=revision==='frozen-t1-2';
+if(!frozen&&!['01','02','03','04','05','06','07','08','09','10','11'].includes(revision))throw Error('Unknown experiment revision');
+const port=frozen?48732:48720+Number(revision);
+const root=new URL(frozen?'../../docs/product/design-baselines/t1-2-2026-11-05/':'../../docs/product/experiments/r20-baseline/depth-'+revision+'/',import.meta.url);
+const allowed=/^(index\.html|experiment\.json|freeze\.json|section\.png|header-[abc]-(1280|1152|960)\.png|joint-(upper|lower)\.png|integrated-(1280|1152|960|left|right)\.png|front-(left|center|right|cutaway)\.png|depth-(base|a|b|c)-(1280|1152|960)\.png)$/;
+const server=http.createServer(async(req,res)=>{let name;try{name=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname).slice(1)||'index.html';}catch{res.writeHead(400).end();return;}if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}if(!allowed.test(name)){res.writeHead(404).end();return;}try{const bytes=await readFile(new URL(name,root));res.writeHead(200,{'Content-Type':name.endsWith('.png')?'image/png':name.endsWith('.json')?'application/json; charset=utf-8':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Length':bytes.length});res.end(req.method==='HEAD'?undefined:bytes);}catch{res.writeHead(404).end();}});
+server.listen(port,'127.0.0.1',()=>console.log('Depth experiments: http://127.0.0.1:'+port+'/'));

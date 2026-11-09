@@ -363,16 +363,19 @@ describe("DesktopSessionCoordinator installed-model switch", () => {
       .mockResolvedValueOnce(oldRuntime)
       .mockRejectedValueOnce(new Error("target renderer failed"))
       .mockResolvedValueOnce(restoredRuntime);
+    const reportError=vi.fn();
     const coordinator = new DesktopSessionCoordinator({
       state,
       catalog: catalogFor(preparedA, preparedB),
       factory: { create },
+      reportError,
     });
     await coordinator.activate(identityA);
 
     const result = await coordinator.activate(identityB);
 
     expect(result).toEqual({ accepted: false, reason: "activation-failed" });
+    expect(reportError).toHaveBeenCalledWith(expect.objectContaining({message:"target renderer failed"}));
     expect(oldRuntime.dispose).toHaveBeenCalledOnce();
     expect(create).toHaveBeenNthCalledWith(3, preparedA);
     expect(coordinator.current).toBe(restoredRuntime);
@@ -407,6 +410,12 @@ describe("DesktopSessionCoordinator installed-model switch", () => {
       active: null,
       error: { code: "ROLLBACK_FAILED" },
     });
+    const recovered = fakeRuntime(preparedB);
+    create.mockResolvedValueOnce(recovered).mockResolvedValueOnce(fakeRuntime(preparedA));
+    await expect(coordinator.activate(identityB)).resolves.toMatchObject({accepted:true});
+    expect(coordinator.current).toBe(recovered);
+    await expect(coordinator.activate(identityA)).resolves.toMatchObject({accepted:true});
+    expect(recovered.dispose).toHaveBeenCalledOnce();
   });
 
   it.each(["drag-active", "interact-active", "special-active"] as const)(

@@ -1,0 +1,34 @@
+{
+  "template": "R13 A / Soft Natural Color",
+  "filter": "Identical sRGB filter and .99 opacity for all portraits",
+  "scope": "Static selection previews; not actual running sessions; slot 001 is illustrative, not operator canonical ID",
+  "samples": [
+    {
+      "id": "saria",
+      "name": "SARIA",
+      "cn": "塞雷娅",
+      "x": 296,
+      "y": 220,
+      "size": 717,
+      "page": "https://prts.wiki/w/文件:立绘_塞雷娅_1.png"
+    },
+    {
+      "id": "silence",
+      "name": "SILENCE",
+      "cn": "赫默",
+      "x": 269,
+      "y": 180,
+      "size": 730,
+      "page": "https://prts.wiki/w/文件:立绘_赫默_1.png"
+    },
+    {
+      "id": "muelsyse",
+      "name": "MUELSYSE",
+      "cn": "缪尔赛思",
+      "x": 255,
+      "y": 208,
+      "size": 750,
+      "page": "https://prts.wiki/w/文件:立绘_缪尔赛思_1.png"
+    }
+  ]
+}

@@ -146,6 +146,9 @@ function cliArgs(): string[] {
 }
 
 const startupOptions = parseCliOptions(cliArgs());
+if (startupOptions.command.startsWith("verify-installed")) {
+  app.setPath("userData", join(projectRoot, ".cache", `installed-audit-${Date.now()}`));
+}
 const desktopHostLifecycle = new DesktopHostLifecycle({
   owner: startupOptions.command === "product" ? "TRAY" : "EXPLICIT",
   hasOpenWindows: () => BrowserWindow.getAllWindows().length > 0,
@@ -355,6 +358,7 @@ interface DesktopDiagnostics {
   windowBounds: InteractionBounds;
   interactionBounds: InteractionBounds;
   productionScale: number;
+  modelFitScale: number;
   userScale: number;
   effectiveScale: number;
   groundY: number;
@@ -741,7 +745,7 @@ function createDesktopTrayHandle(): DesktopTrayHandle {
   const icon = nativeImage.createFromPath(
     join(projectRoot, "assets", "app", "spinepet-tray.png"),
   ).resize({ width: 32 });
-  if (icon.isEmpty()) throw new Error("Unable to create SpinePet tray icon");
+  if (icon.isEmpty()) throw new Error("Unable to create tray icon");
   const tray = new Tray(icon);
   return {
     setToolTip: (tooltip) => tray.setToolTip(tooltip),
@@ -1941,7 +1945,7 @@ async function openSwitchableDesktopPreview(
     desktopHostLifecycle,
   );
   if (pendingExitSession === initialRuntime) pendingExitSession = undefined;
-  console.log("[desktop] tray: 显示/隐藏桌宠 / 退出 SpinePet");
+  console.log("[desktop] tray: 显示/隐藏桌宠 / 退出罗德岛干员驻留终端");
   console.log("[desktop] right-click: 角色 / 皮肤 / 尺寸 / 活动范围 / 请勿打扰 / 退出");
   if (verificationSequence) {
     scaleOwner.request({ userScale: 1.25 }, true);
@@ -2115,7 +2119,7 @@ async function openDesktopPreview(
   console.log(`[desktop] ${diagnostics.logicalSize.width}x${diagnostics.logicalSize.height} logical; ${diagnostics.pixelSize.width}x${diagnostics.pixelSize.height} pixels; DPR ${diagnostics.devicePixelRatio}`);
   console.log(`[desktop] WebGL alpha=${diagnostics.contextAlpha}; premultipliedAlpha=${diagnostics.premultipliedAlpha}; transparent surfaces=${diagnostics.transparentSurfaces}`);
   console.log(`[desktop] render bounds=${JSON.stringify(diagnostics.renderBounds)}; interaction bounds=${JSON.stringify(diagnostics.interactionBounds)}; window bounds=${JSON.stringify(diagnostics.windowBounds)}`);
-  console.log(`[desktop] scale=${diagnostics.productionScale}*${diagnostics.userScale}=${diagnostics.effectiveScale}; Relax bottom=${diagnostics.relaxBottom.toFixed(3)}; Sit bottom=${diagnostics.sitBottom.toFixed(3)}; delta=${diagnostics.groundDelta.toFixed(3)}; Sit offset=${diagnostics.sitPoseOffsetY.toFixed(3)}px`);
+  console.log(`[desktop] scale=${diagnostics.productionScale}*fit(${diagnostics.modelFitScale})*${diagnostics.userScale}=${diagnostics.effectiveScale}; Relax bottom=${diagnostics.relaxBottom.toFixed(3)}; Sit bottom=${diagnostics.sitBottom.toFixed(3)}; delta=${diagnostics.groundDelta.toFixed(3)}; Sit offset=${diagnostics.sitPoseOffsetY.toFixed(3)}px`);
   const movement = session.install(() => installDesktopMovement(
     win,
     () => scaleController.userScale,
@@ -2190,8 +2194,10 @@ async function openDesktopPreview(
     throw new Error(`renderer resolution ${diagnostics.rendererResolution} does not match DPR ${diagnostics.devicePixelRatio}`);
   }
   if (diagnostics.productionScale !== PRODUCTION_SCALE
+    || !Number.isFinite(diagnostics.modelFitScale)
+    || diagnostics.modelFitScale <= 0 || diagnostics.modelFitScale > 1
     || diagnostics.userScale !== DEFAULT_USER_SCALE
-    || diagnostics.effectiveScale !== PRODUCTION_SCALE * DEFAULT_USER_SCALE
+    || diagnostics.effectiveScale !== PRODUCTION_SCALE * (DEFAULT_USER_SCALE * diagnostics.modelFitScale)
     || Math.abs(diagnostics.sitPoseOffsetY + diagnostics.groundDelta * diagnostics.effectiveScale) > 1e-6) {
     throw new Error(`desktop scale/pose correction mismatch: ${JSON.stringify(diagnostics)}`);
   }
@@ -2225,7 +2231,7 @@ async function openDesktopPreview(
       && snapshot.logicalSize.height === scaleBefore.logicalSize.height;
   if (scaleBefore.userScale !== 1
     || scaleLarge.userScale !== 1.25
-    || scaleLarge.effectiveScale !== PRODUCTION_SCALE * 1.25
+    || scaleLarge.effectiveScale !== PRODUCTION_SCALE * (1.25 * diagnostics.modelFitScale)
     || scaleLarge.displayScale !== scaleLarge.effectiveScale
     || scaleLarge.state !== scaleBefore.state
     || scaleLarge.animationRevision !== scaleBefore.animationRevision
@@ -2234,7 +2240,7 @@ async function openDesktopPreview(
     || !scaleLarge.animationSamples.every((sample, index, samples) =>
       sample >= 1 && sample <= 1.25 && (index === 0 || sample >= samples[index - 1]!))
     || scaleSmall.userScale !== 0.75
-    || scaleSmall.effectiveScale !== PRODUCTION_SCALE * 0.75
+    || scaleSmall.effectiveScale !== PRODUCTION_SCALE * (0.75 * diagnostics.modelFitScale)
     || scaleSmall.displayScale !== scaleSmall.effectiveScale
     || scaleSmall.state !== scaleBefore.state
     || scaleSmall.animationRevision !== scaleBefore.animationRevision
@@ -2271,7 +2277,7 @@ async function openDesktopPreview(
       const expectedGeometry = normalWindowGeometry(expectedUserScale);
       const interactionRatio = expectedUserScale / snapshot.previousUserScale;
       return snapshot.userScale === expectedUserScale
-        && snapshot.effectiveScale === PRODUCTION_SCALE * expectedUserScale
+        && snapshot.effectiveScale === PRODUCTION_SCALE * (expectedUserScale * diagnostics.modelFitScale)
         && snapshot.displayScale === snapshot.effectiveScale
         && snapshot.state === "IDLE"
         && snapshot.animation === "Relax"
@@ -2329,7 +2335,7 @@ async function openDesktopPreview(
   }
   const specialVerificationUserScale = 1.25;
   const specialNormalGeometry = normalWindowGeometry(specialVerificationUserScale);
-  const specialEffectiveScale = PRODUCTION_SCALE * specialVerificationUserScale;
+  const specialEffectiveScale = PRODUCTION_SCALE * (specialVerificationUserScale * diagnostics.modelFitScale);
   const specialWindowVerificationPassed = behavior.specialAvailable
     ? behavior.specialWindowCycles.length === 10
       && behavior.specialWindowCycles.every((cycle, cycleIndex) => {
@@ -2645,8 +2651,8 @@ async function openDesktopPreview(
       || dragVerification.animationAfter !== "Relax"
       || dragVerification.userScaleBefore !== dragScale
       || dragVerification.userScaleAfter !== dragScale
-      || dragVerification.displayScaleBefore !== PRODUCTION_SCALE * dragScale
-      || dragVerification.displayScaleAfter !== PRODUCTION_SCALE * dragScale
+      || dragVerification.displayScaleBefore !== PRODUCTION_SCALE * (dragScale * diagnostics.modelFitScale)
+      || dragVerification.displayScaleAfter !== PRODUCTION_SCALE * (dragScale * diagnostics.modelFitScale)
       || !samePoint(dragVerification.localAnchorBefore, dragVerification.localAnchorAfter, 0.01)
       || !sameBounds(afterDrag, expectedDragBounds, 1)
       || afterDrag.width !== beforeDrag.width
@@ -2779,6 +2785,21 @@ async function main(): Promise<void> {
     switchSequence,
     stage3Fault,
   } = startupOptions;
+  if (command === "verify-installed-assets") {
+    const {verifyInstalledAssets}=await import("./verify-installed-assets.js");
+    app.exit(await verifyInstalledAssets(projectRoot)?0:1);return;
+  }
+  if (command === "verify-installed") {
+    await openSwitchableDesktopPreview("", undefined, undefined, undefined, {
+      start: async ({ factory, requestDesktopExit }) => {
+        const { verifyInstalledModels } = await import("./verify-installed-models.js");
+        const passed = await verifyInstalledModels(factory, desktopHostLifecycle);
+        await requestDesktopExit();
+        app.exit(passed ? 0 : 1);
+      },
+    });
+    return;
+  }
   if (command === "product") {
     const acceptanceActivationFaultAtCreate = positiveInteger(
       process.env.SPINEPET_PRODUCT_ACCEPTANCE_FAIL_CREATE_AT,
@@ -2807,6 +2828,7 @@ async function main(): Promise<void> {
             assetsRoot,
             loadPage: loadPrtsCharacterPage,
           }),
+          loadCharacterPage: loadPrtsCharacterPage,
           hostLifecycle: desktopHostLifecycle,
           ...(acceptanceActivationFaultAtCreate !== undefined
             ? { acceptanceActivationFaultAtCreate }

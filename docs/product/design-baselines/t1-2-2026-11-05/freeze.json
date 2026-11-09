@@ -1,0 +1,70 @@
+{
+  "id": "T1.2-2026-11-05",
+  "version": "T1.2",
+  "status": "frozen",
+  "date": "2026-11-05",
+  "timezone": "Asia/Shanghai",
+  "approval": "User: 视觉效果验证通过，冻结当前版本设计",
+  "entry": "index.html",
+  "preview": "http://127.0.0.1:48732/",
+  "source": "docs/product/experiments/r20-baseline/depth-11/",
+  "scope": "Approved independent design prototype, not an integration into the production Electron window",
+  "policy": "Frozen files are immutable. Future changes must use a new experiment directory and baseline version.",
+  "runtime": "HTML embeds fonts, portrait, material images and motion scripts; review/comparison hyperlinks may refer to earlier local previews.",
+  "files": [
+    {
+      "path": "index.html",
+      "source": "docs/product/experiments/r20-baseline/depth-11/index.html",
+      "bytes": 6120261,
+      "sha256": "34063f200ae860dde079f2bd66117e97a1fcaf4d225989d2e215e8c2cd20a57e"
+    },
+    {
+      "path": "integrated-1280.png",
+      "source": "docs/product/experiments/r20-baseline/depth-11/integrated-1280.png",
+      "bytes": 404349,
+      "sha256": "d730ed81dc9a67841420d10dc91d1a51856d7ee18e272ef45581cefdb8c23c32"
+    },
+    {
+      "path": "integrated-1152.png",
+      "source": "docs/product/experiments/r20-baseline/depth-11/integrated-1152.png",
+      "bytes": 346847,
+      "sha256": "4fbf67c8775709cb627a99f2107d328000487a998c576503274c62f3f2245d6a"
+    },
+    {
+      "path": "integrated-960.png",
+      "source": "docs/product/experiments/r20-baseline/depth-11/integrated-960.png",
+      "bytes": 261151,
+      "sha256": "f673eee0b941aa96de1bb82a5cdc933cd469120796edee346028a9bf98139c37"
+    },
+    {
+      "path": "experiment.json",
+      "source": "docs/product/experiments/r20-baseline/depth-11/experiment.json",
+      "bytes": 3021,
+      "sha256": "fb27b94a70dcd56f335f6df306142cb740d7ef0355c5a48f2d8a39833af7d121"
+    },
+    {
+      "path": "type-tokens.json",
+      "source": "scripts/design/residence-type-tokens.json",
+      "bytes": 647,
+      "sha256": "5e9b770399c5d85134c2e8a0443595be864dde4eb0dd01cc4f457ef4b4b7bf08"
+    },
+    {
+      "path": "TYPE_SYSTEM.md",
+      "source": "docs/product/experiments/r20-baseline/depth-11/README.md",
+      "bytes": 3916,
+      "sha256": "3e6bf3395f7c7f6a877ea67005e77eb27d8ce5aec1a283320afade38772f2d16"
+    },
+    {
+      "path": "source/build-type-system.mjs",
+      "source": "scripts/design/build-type-system.mjs",
+      "bytes": 7691,
+      "sha256": "21bb73c0cda8304fd3ee46052cefee003655f27b75f9430d5f5cc232ba0cdfa5"
+    },
+    {
+      "path": "source/glass-reflection.js",
+      "source": "scripts/design/glass-reflection.js",
+      "bytes": 2864,
+      "sha256": "606fc57c0a890dbf97e8baccd1569f4afd749ac911a9f46de0909d7bffb11a64"
+    }
+  ]
+}

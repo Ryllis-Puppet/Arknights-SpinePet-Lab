@@ -1,6 +1,21 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("spinePetProduct", {
+  operatorInfo(identity) { return ipcRenderer.invoke('product:operator-info', identity); },
+  operatorName(identity) { return ipcRenderer.invoke('product:operator-name',identity); },
+  minimize() {
+    return ipcRenderer.invoke("product:command", {command:"minimize"});
+  },
+  portraitLayout(identity, layout, portraitKey) {
+    return ipcRenderer.invoke("product:portrait-layout", {identity, ...(layout===undefined?{}:{layout}), ...(portraitKey===undefined?{}:{portraitKey})});
+  },
+  portrait(identity, portraitKey) {
+    return ipcRenderer.invoke("product:portrait", portraitKey===undefined ? identity : {identity,portraitKey});
+  },
+  selectPortrait(identity,portraitKey){return ipcRenderer.invoke('product:select-portrait',{identity,portraitKey});},
+  preview(identity) {
+    return ipcRenderer.invoke("product:preview", identity);
+  },
   getSnapshot() {
     return ipcRenderer.invoke("product:get-snapshot");
   },

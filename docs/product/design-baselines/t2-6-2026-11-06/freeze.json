@@ -1,0 +1,341 @@
+{
+  "id": "T2.6-2026-11-06",
+  "version": "T2.6",
+  "status": "frozen",
+  "date": "2026-11-06",
+  "timezone": "Asia/Shanghai",
+  "approval": {
+    "source": "user",
+    "text": "冻结 RC2，作为 T2.6 接入基线。",
+    "date": "2026-11-06"
+  },
+  "derivedFrom": {
+    "id": "T2.6-2026-11-06-RC2",
+    "path": "docs/product/review-candidates/t2-6-2026-11-06-rc2",
+    "candidateManifestSha256": "53a7736320d1902af2cc83d897a55fdf38f1901ea06e1493b7c6feabfcac1cea"
+  },
+  "entry": "index.html",
+  "preview": "http://127.0.0.1:48736/",
+  "scope": "Approved independent UI and interaction baseline for production Electron integration; production integration is not performed by this freeze.",
+  "policy": "Frozen files are immutable. Future visual or interaction changes require a new version and review. Production code must consume real Main-owned state, never the prototype timers or scenario fixtures.",
+  "runtimeFileCount": 35,
+  "knownLimitations": [
+    "Only Muelsyse has an E0 portrait; other reviewed operators show the explicit missing-portrait fallback.",
+    "Prototype data and local resources do not validate production PRTS, downloading, installation, session or Windows lifecycle."
+  ],
+  "files": [
+    {
+      "path": "index.html",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/index.html",
+      "bytes": 2794,
+      "sha256": "1224fab5e4e32f33444703e997ba418f9caefe98793e72bb578b71aa2e109b57"
+    },
+    {
+      "path": "scene.html",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/scene.html",
+      "bytes": 6120193,
+      "sha256": "5fdaf37aab5b69f118a631bf713f77a1e504140b22b3f767bbebea2f13227a57"
+    },
+    {
+      "path": "prototype.css",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/prototype.css",
+      "bytes": 13653,
+      "sha256": "34871adc550d06729f82ac3f659d6f8342124821882e338aca8ebdb471463f1c"
+    },
+    {
+      "path": "fonts.css",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/fonts.css",
+      "bytes": 269757,
+      "sha256": "0f83d9c4f90d3d577a872dc336b2333c49b167dc64249ad0901b851d589e95e7"
+    },
+    {
+      "path": "prototype.js",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/prototype.js",
+      "bytes": 29812,
+      "sha256": "e413a5f81ea291debc2fccc85e717eb836fae2ee1808636e2af78927569ce896"
+    },
+    {
+      "path": "dropdowns.js",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/dropdowns.js",
+      "bytes": 4348,
+      "sha256": "ffd78a7c0ecc0edd93fe8667f5e2d00565715fadebd5bbd92d62f0eb6ef6375d"
+    },
+    {
+      "path": "preview.html",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/preview.html",
+      "bytes": 480,
+      "sha256": "edf0b5c1215c1a3c483a61284b7b25a5aaeb5d0ed5a5e8826519048b53856109"
+    },
+    {
+      "path": "preview.js",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/preview.js",
+      "bytes": 5938,
+      "sha256": "0f49ffa938b8f1737e4786e5479bc9fddfa50bca626740ad91d16468654270bd"
+    },
+    {
+      "path": "review-core.mjs",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/review-core.mjs",
+      "bytes": 2130,
+      "sha256": "436f245396dfd77bb37dacceac4bbc9728680fe7940840b4e707d13c6df55ac3"
+    },
+    {
+      "path": "models/muel-default/manifest.json",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-default/manifest.json",
+      "bytes": 2726,
+      "sha256": "e4864fe5af57d99d4b3816d9b936b76844bc12d4ca5220e55e160892490b6830"
+    },
+    {
+      "path": "models/muel-default/build_char_249_mlyss.skel",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-default/build_char_249_mlyss.skel",
+      "bytes": 300512,
+      "sha256": "f07863fc6f8a2c24ec2ea80a6b6799ecd3773b70b24e4e9dc2c5672c58b6c9ae"
+    },
+    {
+      "path": "models/muel-default/build_char_249_mlyss.atlas",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-default/build_char_249_mlyss.atlas",
+      "bytes": 8739,
+      "sha256": "5f8671547c65a1c74df9506c6b98d9f826cadf0a20f02a35de222201686bdd58"
+    },
+    {
+      "path": "models/muel-default/build_char_249_mlyss.png",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-default/build_char_249_mlyss.png",
+      "bytes": 195309,
+      "sha256": "971980c7da692c6b52e82e7bb72f7141e3d89173f7ceb6f02489e625b5becfc5"
+    },
+    {
+      "path": "models/muel-branch/manifest.json",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-branch/manifest.json",
+      "bytes": 2884,
+      "sha256": "9610130fb49fbc6819b3de5b1b4288821bd55a6209b3f1b2a26f8ecb5ad3e899"
+    },
+    {
+      "path": "models/muel-branch/build_char_249_mlyss_boc_8.skel",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-branch/build_char_249_mlyss_boc_8.skel",
+      "bytes": 468986,
+      "sha256": "313b73e76eaf4f02b394467e7552b3fabd488f2ca53adce3d08e9b820c3ccc50"
+    },
+    {
+      "path": "models/muel-branch/build_char_249_mlyss_boc_8.atlas",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-branch/build_char_249_mlyss_boc_8.atlas",
+      "bytes": 11079,
+      "sha256": "551bb50f53eaca63a251a5bdb091e12c9ced350a4a813d7376bf7ae4cb714dee"
+    },
+    {
+      "path": "models/muel-branch/build_char_249_mlyss_boc_8.png",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/muel-branch/build_char_249_mlyss_boc_8.png",
+      "bytes": 273858,
+      "sha256": "4308477f176addbbdfeae2ffcc670080f64d0f7519e92de8dc1725dbc52b3a27"
+    },
+    {
+      "path": "models/amiya-default/manifest.json",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-default/manifest.json",
+      "bytes": 2745,
+      "sha256": "45cecb176a1774be93f9f2c2fb185fbc21ae9bc449b885793054b56517165245"
+    },
+    {
+      "path": "models/amiya-default/build_char_1037_amiya3.skel",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-default/build_char_1037_amiya3.skel",
+      "bytes": 278470,
+      "sha256": "18b094ab3989235872b208f689a1d7a0f442fc15e08b24faf033f6af7d3a55e9"
+    },
+    {
+      "path": "models/amiya-default/build_char_1037_amiya3.atlas",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-default/build_char_1037_amiya3.atlas",
+      "bytes": 10690,
+      "sha256": "3c48179319f43c6ba13ea0b0174e0d11082ed921d0ad5fef71d683f0399917cf"
+    },
+    {
+      "path": "models/amiya-default/build_char_1037_amiya3.png",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-default/build_char_1037_amiya3.png",
+      "bytes": 171025,
+      "sha256": "20b82fe001c3e902c72b90cf3802c21acd735f130a09f8a075650948c7e38472"
+    },
+    {
+      "path": "models/amiya-solo/manifest.json",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-solo/manifest.json",
+      "bytes": 2966,
+      "sha256": "4d4db92ecfe7068418bed59327886e5956ab89f33cf752b6234627e63e0ce235"
+    },
+    {
+      "path": "models/amiya-solo/build_char_1037_amiya3_sale_13.skel",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-solo/build_char_1037_amiya3_sale_13.skel",
+      "bytes": 748093,
+      "sha256": "5616af09512105c4f34f8d8c451b4c949f644035be86bb6aec0366bf0a4c6775"
+    },
+    {
+      "path": "models/amiya-solo/build_char_1037_amiya3_sale_13.atlas",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-solo/build_char_1037_amiya3_sale_13.atlas",
+      "bytes": 24504,
+      "sha256": "231f3841758e2abbb17d7e0da6d1eba71eb7c7157cfbf8b0970983b139dd4e9c"
+    },
+    {
+      "path": "models/amiya-solo/build_char_1037_amiya3_sale_13.png",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/amiya-solo/build_char_1037_amiya3_sale_13.png",
+      "bytes": 416053,
+      "sha256": "f18110b8f45cd347df5c9461e98aaaf08751907b7c75bd1fb83fb31df8be1bc2"
+    },
+    {
+      "path": "models/cello-default/manifest.json",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/cello-default/manifest.json",
+      "bytes": 2680,
+      "sha256": "05b8220ce95b216527a51010f3c5e25744cdfb9d386e899d2c09333b38d1f122"
+    },
+    {
+      "path": "models/cello-default/build_char_245_cello.skel",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/cello-default/build_char_245_cello.skel",
+      "bytes": 214353,
+      "sha256": "c7ae66f3ded50e119465eadec08d5d602e017145c6a79853d6e1ca62688c15e8"
+    },
+    {
+      "path": "models/cello-default/build_char_245_cello.atlas",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/cello-default/build_char_245_cello.atlas",
+      "bytes": 9227,
+      "sha256": "9f613f158cd941e5ad9deb60d2ada495143ec44deccc7e3706378b4737d90406"
+    },
+    {
+      "path": "models/cello-default/build_char_245_cello.png",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/cello-default/build_char_245_cello.png",
+      "bytes": 140764,
+      "sha256": "53a57ebe42097e982102ff468a9ca02752ddfd51956eb63446aac4c867057fe8"
+    },
+    {
+      "path": "models/angelina-default/manifest.json",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/angelina-default/manifest.json",
+      "bytes": 2773,
+      "sha256": "55ae42d3c60e2efde3cf30903fc52b6cb33d0de1d1040ca11c39f15921f00110"
+    },
+    {
+      "path": "models/angelina-default/build_char_1015_aglna2.skel",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/angelina-default/build_char_1015_aglna2.skel",
+      "bytes": 209475,
+      "sha256": "07434af8bd32c0a863573492067bba6ffd56b4cd8df757537651658166f0fadc"
+    },
+    {
+      "path": "models/angelina-default/build_char_1015_aglna2.atlas",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/angelina-default/build_char_1015_aglna2.atlas",
+      "bytes": 11108,
+      "sha256": "e91e80fb9ac01ea52dfcdcdf8650085d57d04df06e4f130dacdb2ce038f8673b"
+    },
+    {
+      "path": "models/angelina-default/build_char_1015_aglna2.png",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/models/angelina-default/build_char_1015_aglna2.png",
+      "bytes": 220880,
+      "sha256": "ecdf05b13b77ef334061118c0745fcbf2947da20fc6808e2b1977f9ec2bba654"
+    },
+    {
+      "path": "pixi.js",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/pixi.js",
+      "bytes": 456150,
+      "sha256": "712a3e1943b062a907d86c5bb56b67c7b32a3f03b3654768b00b7016d30a24c6"
+    },
+    {
+      "path": "spine.js",
+      "kind": "runtime",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/spine.js",
+      "bytes": 148206,
+      "sha256": "60c6a0f32d6b391015c2fff0c112c89ab3823aa495d79483fee59bcf2035f3ef"
+    },
+    {
+      "path": "evidence/muel-960.jpg",
+      "kind": "evidence",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/evidence/muel-960.jpg",
+      "bytes": 39375,
+      "sha256": "b09aecf52eca0143879fa64b714ecf07d0f3c6bba041d6bf183241a8c1819a8a"
+    },
+    {
+      "path": "evidence/angelina-960.jpg",
+      "kind": "evidence",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/evidence/angelina-960.jpg",
+      "bytes": 31966,
+      "sha256": "3f04fc5e12829bd90a08dc52a9b3c26a1ae550fb1bab0e6657b1297f591f2294"
+    },
+    {
+      "path": "evidence/angelina-1152.jpg",
+      "kind": "evidence",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/evidence/angelina-1152.jpg",
+      "bytes": 37737,
+      "sha256": "7ded1d4d3688cee93e5d9871cbc57234e89b1d646ce13497c2d894935e201447"
+    },
+    {
+      "path": "evidence/angelina-1280.jpg",
+      "kind": "evidence",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/evidence/angelina-1280.jpg",
+      "bytes": 41078,
+      "sha256": "178650277c5be7c8a4c8fb296e73485c1283be83a68018999ccc92d87f4553d2"
+    },
+    {
+      "path": "evidence/geometry.json",
+      "kind": "evidence",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/evidence/geometry.json",
+      "bytes": 3323,
+      "sha256": "e293447920de9e0cb57ea1c0f09331ffeef266c583c2d9b8990fb675cbead219"
+    },
+    {
+      "path": "provenance/RC2_candidate.json",
+      "kind": "provenance",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/candidate.json",
+      "bytes": 9554,
+      "sha256": "53a7736320d1902af2cc83d897a55fdf38f1901ea06e1493b7c6feabfcac1cea"
+    },
+    {
+      "path": "provenance/RC2_support-integrity.json",
+      "kind": "provenance",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/support-integrity.json",
+      "bytes": 1473,
+      "sha256": "71a3cbf7ef8d99e1b904c69977f3f6b9aa6583fd664c5ab592b2b74b0571b4cb"
+    },
+    {
+      "path": "provenance/RC2_integrity-result.json",
+      "kind": "provenance",
+      "source": "docs/product/review-candidates/t2-6-2026-11-06-rc2/integrity-result.json",
+      "bytes": 89,
+      "sha256": "93b57389fdba2210a21d15fd06761ab0a603943b37d74d4cc9644d86afe11a1b"
+    },
+    {
+      "path": "README.md",
+      "kind": "documentation",
+      "bytes": 2569,
+      "sha256": "b6272ae9118f8cbdc6129e6279b09fc4ce5dcdf341978669d3ce5c5e5e85a405"
+    },
+    {
+      "path": "serve.mjs",
+      "kind": "documentation",
+      "bytes": 1137,
+      "sha256": "aa88e5348ac814fbaeb07df88b216197d651c66c7389faaa9b2295761890fd1f"
+    }
+  ]
+}

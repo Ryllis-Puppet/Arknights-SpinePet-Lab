@@ -25,6 +25,22 @@ async function createStore(): Promise<{
 }
 
 describe("ProductSettingsStore", () => {
+  it("merges interleaved model and bounds commits and flushes all queued writes", async () => {
+    const { store, settingsFile } = await createStore();
+    const old = { characterId: "old", skinId: "default", modelId: "base" };
+    const latest = { characterId: "new", skinId: "default", modelId: "base" };
+    const bounds = { x: -1000, y: 20, width: 1168, height: 687 };
+    const writes = [store.saveLastActiveModel(old), store.saveManagementWindowBounds(bounds), store.saveLastActiveModel(latest)];
+    bounds.x = 9999;
+    await store.flush();
+    expect(JSON.parse(await readFile(settingsFile, "utf8"))).toEqual({
+      version: 1,
+      lastActiveModel: latest,
+      managementWindowBounds: { ...bounds, x: -1000 },
+    });
+    await Promise.all(writes);
+  });
+
   it("returns defaults when settings are missing", async () => {
     const { store } = await createStore();
     await expect(store.load()).resolves.toEqual({

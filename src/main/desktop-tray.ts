@@ -28,7 +28,7 @@ export class DesktopTrayController {
   start(): void {
     if (this.#disposed || this.#tray) return;
     this.#tray = this.createTray();
-    this.#tray.setToolTip("SpinePet");
+    this.#tray.setToolTip("罗德岛干员驻留终端");
     this.#unsubscribe = this.visibility.subscribe(() => this.#refreshMenu());
     this.#refreshMenu();
   }
@@ -46,7 +46,7 @@ export class DesktopTrayController {
     if (this.#disposed || !this.#tray) return;
     const { manualHidden } = this.visibility.snapshot();
     this.#tray.setMenu([
-      { label: "SpinePet", enabled: false },
+      { label: "罗德岛干员驻留终端", enabled: false },
       {
         label: manualHidden ? "显示桌宠" : "隐藏桌宠",
         click: () => {
@@ -57,7 +57,7 @@ export class DesktopTrayController {
       },
       { type: "separator" },
       {
-        label: "退出 SpinePet",
+        label: "退出罗德岛干员驻留终端",
         click: () => {
           if (this.#disposed || this.#exitRequested) return;
           this.#exitRequested = true;

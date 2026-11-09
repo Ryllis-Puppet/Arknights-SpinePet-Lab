@@ -27,13 +27,13 @@ export class ProductTrayController {
     if (this.#disposed || this.#tray) return;
     const tray = this.createTray();
     this.#tray = tray;
-    tray.setToolTip("SpinePet");
+    tray.setToolTip("罗德岛干员驻留终端");
     tray.onClick(() => this.#open());
     tray.setMenu([
-      { label: "SpinePet", enabled: false },
+      { label: "罗德岛干员驻留终端", enabled: false },
       { label: "打开管理中心", click: () => this.#open() },
       { type: "separator" },
-      { label: "退出 SpinePet", click: () => this.#requestExit() },
+      { label: "退出罗德岛干员驻留终端", click: () => this.#requestExit() },
     ]);
   }
 

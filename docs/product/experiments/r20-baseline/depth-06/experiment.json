@@ -1,0 +1,62 @@
+{
+  "revision": 6,
+  "source": "A5 integrated geometry + metallic tongues and receiver-limited shadows",
+  "geometry": {
+    "fascia": [
+      505,
+      133.5,
+      270,
+      453
+    ],
+    "rails": [
+      129.5,
+      590.5
+    ],
+    "rearTongues": [
+      [
+        519,
+        116,
+        242,
+        29
+      ],
+      [
+        519,
+        575,
+        242,
+        31
+      ]
+    ],
+    "window": [
+      527,
+      165.5,
+      226,
+      375.7
+    ],
+    "nameplateBaseline": 575.5
+  },
+  "metal": "Neutral satin steel gradient with narrow specular and dark chamfer edges, aligned with existing upper-left soft light",
+  "shadows": {
+    "receiver": [
+      0,
+      129.5,
+      1280,
+      461
+    ],
+    "cast": {
+      "dx": 5,
+      "dy": 7,
+      "sigma": 3.2,
+      "opacity": 0.18
+    },
+    "contact": {
+      "dx": 1,
+      "dy": 1,
+      "sigma": 0.65,
+      "opacity": 0.14
+    },
+    "method": "Screen-space layered approximation; not ray-traced"
+  },
+  "material": "Original frame texture, portrait and glass preserved",
+  "invariants": "Same A4 structure and fixed UI; no AI regeneration or external image reference; main R20 and A5 unchanged",
+  "baselineSHA256": "23a1b5e74af19a77fd94809072c51f4368535385571183361f42b885f5ff5ae1"
+}

@@ -1,0 +1,109 @@
+{
+  "revision": 4,
+  "type": "Structural gray model, not final art",
+  "front": {
+    "wallEdges": [
+      129.5,
+      590.5
+    ],
+    "fascia": [
+      133.5,
+      586.5
+    ],
+    "reveal": 4,
+    "slideRange": [
+      -150,
+      150
+    ]
+  },
+  "depthPlanes": {
+    "wallFront": 0,
+    "fasciaFront": 1.5,
+    "bodyBack": 18,
+    "serviceBackplane": 26
+  },
+  "fixed": [
+    {
+      "z": 0,
+      "d": 6,
+      "y": 85,
+      "h": 44.5,
+      "type": "wall"
+    },
+    {
+      "z": 6,
+      "d": 12,
+      "y": 85,
+      "h": 29,
+      "type": "rail"
+    },
+    {
+      "z": 18,
+      "d": 4,
+      "y": 85,
+      "h": 47,
+      "type": "rail"
+    },
+    {
+      "z": 0,
+      "d": 6,
+      "y": 590.5,
+      "h": 44.5,
+      "type": "wall"
+    },
+    {
+      "z": 6,
+      "d": 12,
+      "y": 606,
+      "h": 29,
+      "type": "rail"
+    },
+    {
+      "z": 18,
+      "d": 4,
+      "y": 588,
+      "h": 47,
+      "type": "rail"
+    },
+    {
+      "z": 26,
+      "d": 2,
+      "y": 85,
+      "h": 550,
+      "type": "rear"
+    }
+  ],
+  "moving": [
+    {
+      "z": 1.5,
+      "d": 2.5,
+      "y": 133.5,
+      "h": 453,
+      "type": "body"
+    },
+    {
+      "z": 4,
+      "d": 14,
+      "y": 134.5,
+      "h": 451,
+      "type": "body"
+    },
+    {
+      "z": 11,
+      "d": 4,
+      "y": 116,
+      "h": 29,
+      "type": "tongue"
+    },
+    {
+      "z": 11,
+      "d": 4,
+      "y": 575,
+      "h": 31,
+      "type": "tongue"
+    }
+  ],
+  "interferenceCount": 0,
+  "movement": "Horizontal sliding does not change the shown side section",
+  "limits": "Schematic normalized coordinates; dimensions and manufacturing tolerances not validated"
+}

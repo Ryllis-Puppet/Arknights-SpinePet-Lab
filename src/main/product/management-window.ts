@@ -10,12 +10,13 @@ export interface ManagementWindowHandle {
   isDestroyed(): boolean;
   show(): void;
   focus(): void;
+  minimize?(): void;
   close(): void;
   destroy(): void;
 }
 
 export interface ManagementWindowControllerOptions {
-  createWindow(): ManagementWindowHandle;
+  createWindow(): ManagementWindowHandle | Promise<ManagementWindowHandle>;
   onOpenChanged(open: boolean): void;
   reportError?(error: unknown): void;
 }
@@ -55,6 +56,10 @@ export class ManagementWindowController {
     const win = this.#window;
     if (win && !win.isDestroyed()) win.close();
   }
+  minimize(): void {
+    const win=this.#window;
+    if(win&&!win.isDestroyed())win.minimize?.();
+  }
 
   dispose(): void {
     if (this.#disposed) return;
@@ -66,7 +71,12 @@ export class ManagementWindowController {
   }
 
   async #createAndShow(): Promise<void> {
-    const win = this.options.createWindow();
+    const created = this.options.createWindow();
+    const win = created instanceof Promise ? await created : created;
+    if (this.#disposed) {
+      if (!win.isDestroyed()) win.destroy();
+      return;
+    }
     this.#window = win;
     win.once("closed", () => {
       if (this.#window !== win) return;

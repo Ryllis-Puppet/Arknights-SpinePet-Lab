@@ -1,6 +1,5 @@
 import {
   app,
-  BrowserWindow,
   ipcMain,
   Menu,
   nativeImage,
@@ -15,8 +14,14 @@ import { InstalledCatalog } from "./installed-catalog.js";
 import { ManagementWindowController, type ManagementWindowHandle } from "./management-window.js";
 import { ProductApplication } from "./product-application.js";
 import { installProductIpc } from "./product-ipc.js";
+import { loadManagementPreview } from "./management-preview.js";
+import { ManagementPortraitStore } from "./management-portrait.js";
+import { OperatorAppearanceStore } from "./operator-appearance.js";
+import { PortraitLayoutStore } from "./portrait-layout-store.js";
+import type { PrtsCharacterPageLoader } from "../prts-character-resolver.js";
 import { productPathsFromUserData } from "./product-paths.js";
 import { ProductSettingsStore } from "./product-settings.js";
+import { createNativeManagementWindow } from "./native-management-window.js";
 import { ProductStateStore, type ProductState } from "./product-state.js";
 import { CharacterInstallCoordinator } from "./character-install-coordinator.js";
 import { GenerationStore } from "./generation-store.js";
@@ -38,6 +43,7 @@ import {
 } from "./product-search-controller.js";
 
 export interface ProductModeOptions {
+  loadCharacterPage?: PrtsCharacterPageLoader;
   projectRoot: string;
   characterPackagesRoot?: string;
   desktopFactory: DesktopSessionCoordinatorFactory;
@@ -61,6 +67,9 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   );
   const state = new ProductStateStore(schedulerModeFromEnvironment(process.env));
   const settings = new ProductSettingsStore(paths);
+  const portraits = new ManagementPortraitStore(join(paths.userDataRoot, "portraits"), options.loadCharacterPage);
+  const appearances = new OperatorAppearanceStore(join(paths.userDataRoot, "appearances"), options.loadCharacterPage, join(paths.userDataRoot, "portraits"));
+  const portraitLayouts = new PortraitLayoutStore(join(paths.userDataRoot, "portrait-layouts.json"));
   const generationStore = new GenerationStore({
     characterPackagesRoot: paths.characterPackagesRoot,
   });
@@ -74,6 +83,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     reportError: (error) => console.error("[product] PRTS search failed", error),
   });
   const generationInstaller = new ProductGenerationInstaller({
+    preparePortrait: (selection, signal) => appearances.prepare(selection.resolved.name, selection.modelIdentity.characterId, signal, selection.model.skinName),
     state,
     store: generationStore,
     catalog,
@@ -108,7 +118,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     reportError: (error) => console.error("[product] desktop session failed", error),
   });
   const managementWindow = new ManagementWindowController({
-    createWindow: () => createManagementWindow(options.projectRoot),
+    createWindow: () => createManagementWindow(options.projectRoot, settings),
     onOpenChanged: (open) => {
       state.update((current) => updateManagementOpen(current, open));
     },
@@ -144,7 +154,39 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       },
       state,
       getAuthorizedSender: () => managementWindow.sender,
+      preview: (identity) => loadManagementPreview(catalog, identity),
+      selectPortrait:async(identity,key)=>{
+        const entry=state.snapshot().catalog.entries.find(e=>e.launchable&&e.identity?.characterId===identity.characterId&&e.identity.skinId===identity.skinId&&e.identity.modelId===identity.modelId);
+        if(!entry)throw new Error("Portrait identity unavailable");
+        await appearances.select(entry.characterName,identity.characterId,entry.skinName,key);
+      },
+      portrait: async (identity, portraitKey) => {
+        const entry=state.snapshot().catalog.entries.find(e=>e.launchable&&e.identity?.characterId===identity.characterId&&e.identity.skinId===identity.skinId&&e.identity.modelId===identity.modelId);
+        if(!entry)throw new Error("Portrait identity unavailable");
+        return appearances.image(entry.characterName, identity.characterId, entry.skinName, portraitKey);
+      },
+      operatorInfo: async identity => {
+        const entry = state.snapshot().catalog.entries.find(e => e.launchable && e.identity?.characterId === identity.characterId && e.identity.skinId === identity.skinId && e.identity.modelId === identity.modelId);
+        if (!entry) throw new Error("Operator identity unavailable");
+        return appearances.info(entry.characterName, identity.characterId, entry.skinName);
+      },
+      operatorName: async(identity)=>{
+        const entry=state.snapshot().catalog.entries.find(candidate=>candidate.launchable&&candidate.identity?.characterId===identity.characterId&&candidate.identity.skinId===identity.skinId&&candidate.identity.modelId===identity.modelId);
+        if(!entry)throw new Error('Operator identity unavailable');
+        return portraits.operatorName(entry.characterName,identity.characterId);
+      },
+      portraitLayout: async (identity, layout, portraitKey) => {
+        const entry=state.snapshot().catalog.entries.find(entry=>entry.launchable && entry.identity?.characterId===identity.characterId && entry.identity.skinId===identity.skinId && entry.identity.modelId===identity.modelId);
+        if(!entry) throw new Error("Portrait identity unavailable");
+        if (portraitKey) {
+          const info = await appearances.info(entry.characterName, identity.characterId, entry.skinName);
+          if (!info.portraits.some(p => p.key === portraitKey && p.skinName === entry.skinName)) throw new Error("Invalid portrait selection");
+        }
+        if(layout) await portraitLayouts.save(identity,layout,portraitKey);
+        return portraitLayouts.getSaved(identity,portraitKey);
+      },
       requestExit: () => productApplication?.requestExit(),
+      minimize: () => managementWindow.minimize(),
       activate: (identity) => {
         const entry = state.snapshot().catalog.entries.find((candidate) => (
           candidate.identity?.characterId === identity.characterId
@@ -165,6 +207,8 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     exitDesktop: async () => {
       search.dispose();
       await characterInstall.dispose();
+      await settings.flush();
+      await portraitLayouts.flush();
       await options.requestDesktopExit();
     },
   });
@@ -188,32 +232,16 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   return activeApplication;
 }
 
-function createManagementWindow(projectRoot: string): ManagementWindowHandle {
-  const preload = join(projectRoot, "dist", "renderer", "management-preload.cjs");
+async function createManagementWindow(projectRoot: string, settings: ProductSettingsStore): Promise<ManagementWindowHandle> {
   const renderer = join(projectRoot, "dist", "renderer", "management.html");
-  const win = new BrowserWindow({
-    width: 900,
-    height: 640,
-    minWidth: 720,
-    minHeight: 520,
-    useContentSize: true,
-    show: false,
-    title: "SpinePet 管理中心",
-    backgroundColor: "#f4f6f8",
-    webPreferences: {
-      preload,
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-    },
-  });
-  win.setMenuBarVisibility(false);
+  const win = await createNativeManagementWindow(projectRoot, settings);
   return {
     sender: win.webContents,
     load: () => win.loadFile(renderer),
     once: (event, listener) => win.once(event, listener),
     isDestroyed: () => win.isDestroyed(),
-    show: () => win.show(),
+    show: () => { if(win.isMinimized())win.restore();win.show(); },
+    minimize: () => win.minimize(),
     focus: () => win.focus(),
     close: () => win.close(),
     destroy: () => win.destroy(),
@@ -224,7 +252,7 @@ function createProductTrayHandle(projectRoot: string): ProductTrayHandle {
   const icon = nativeImage.createFromPath(
     join(projectRoot, "assets", "app", "spinepet-tray.png"),
   ).resize({ width: 32 });
-  if (icon.isEmpty()) throw new Error("Unable to create SpinePet tray icon");
+  if (icon.isEmpty()) throw new Error("Unable to create tray icon");
   const tray = new Tray(icon);
   return {
     setToolTip: (value) => tray.setToolTip(value),

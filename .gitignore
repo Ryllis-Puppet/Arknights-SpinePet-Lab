@@ -13,6 +13,12 @@ coverage/
 assets/characters/**
 !assets/characters/.gitkeep
 
+# Design archives may reference local game models and copied preview runtimes.
+# Keep these available locally without redistributing them in the repository.
+/docs/product/**/models/
+/docs/product/**/pixi.js
+/docs/product/**/spine.js
+
 # Editors / OS
 .idea/
 .vscode/
