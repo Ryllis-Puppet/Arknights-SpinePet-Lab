@@ -54,7 +54,7 @@ describe("Behavior Scheduler v2.1 profiles", () => {
       sitMinimumDurationMs: 10_000,
       sitDurationMs: { min: 30_000, max: 60_000 },
       sitCooldownMs: { min: 90_000, max: 180_000 },
-      sleepMinIdleMs: 300_000,
+      sleepMinIdleMs: 1_800_000,
       sleepChance: 0.35,
       sleepRetryCooldownMs: 300_000,
       wakeSitProtectionMs: 120_000,

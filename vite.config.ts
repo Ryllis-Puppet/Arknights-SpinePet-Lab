@@ -13,6 +13,7 @@ export default defineConfig({
         desktop: "src/renderer/desktop.html",
         management: "src/renderer/management.html",
         verification: "src/renderer/verification.html",
+        audio: "src/renderer/audio.html",
       },
     },
   },

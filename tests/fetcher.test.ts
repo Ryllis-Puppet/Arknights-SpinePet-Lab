@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { digestFile, downloadCached } from "../src/main/fetcher.js";
+import { digestFile, downloadCached, fetchPrts } from "../src/main/fetcher.js";
 
 const created: string[] = [];
 const servers: Server[] = [];
@@ -25,6 +25,22 @@ async function temporaryDirectory(): Promise<string> {
 const assetUrl = "https://torappu.prts.wiki/assets/char_spine/test.bin";
 
 describe("verified asset download cache", () => {
+  it("spaces concurrent PRTS requests and cancels a queued caller without sending it", async () => {
+    const starts: Array<{ url: string; time: number }> = [];
+    vi.stubGlobal("fetch", async (url: string) => { starts.push({ url, time: performance.now() }); return new Response("ok"); });
+    await fetchPrts("https://prts.wiki/seed");
+    starts.length = 0;
+    const controller = new AbortController();
+    const first = fetchPrts("https://prts.wiki/first");
+    const cancelled = fetchPrts("https://prts.wiki/cancelled", controller.signal).catch(error => error.name);
+    const rest = [fetchPrts("https://prts.wiki/second"), fetchPrts("https://prts.wiki/third")];
+    controller.abort();
+    await first; await Promise.all(rest);
+    expect(await cancelled).toBe("AbortError");
+    expect(starts.map(start => start.url)).toEqual(["https://prts.wiki/first", "https://prts.wiki/second", "https://prts.wiki/third"]);
+    expect(starts[1]!.time - starts[0]!.time).toBeGreaterThanOrEqual(325);
+    expect(starts[2]!.time - starts[1]!.time).toBeGreaterThanOrEqual(325);
+  });
   it("redownloads an existing asset when no valid manifest digest is available", async () => {
     const directory = await temporaryDirectory();
     const destination = join(directory, "test.bin");

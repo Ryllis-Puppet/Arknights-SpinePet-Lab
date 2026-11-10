@@ -53,6 +53,12 @@ export class ProductionDesktopSessionRuntime<
     return this.hooks.beginSwitch();
   }
 
+  onClosed(listener: () => void): () => void {
+    return this.session.onClosed(listener);
+  }
+
+  get closed(): boolean { return this.window.isDestroyed(); }
+
   cancelSwitch(): Promise<void> {
     return this.hooks.cancelSwitch();
   }

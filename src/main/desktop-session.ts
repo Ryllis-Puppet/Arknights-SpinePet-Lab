@@ -45,6 +45,7 @@ export class DesktopSession {
   #window: DesktopSessionWindow | undefined;
   #disposers: Array<() => void> = [];
   #disposed = true;
+  #closedListeners = new Set<() => void>();
 
   constructor(
     private readonly guard: SingleDesktopSessionGuard,
@@ -54,6 +55,11 @@ export class DesktopSession {
   get revision(): number {
     if (!this.#lease) throw new Error("Desktop session is not active");
     return this.#lease.revision;
+  }
+
+  onClosed(listener: () => void): () => void {
+    this.#closedListeners.add(listener);
+    return () => { this.#closedListeners.delete(listener); };
   }
 
   begin(): void {
@@ -110,6 +116,10 @@ export class DesktopSession {
     this.#window = undefined;
     this.#lease?.release();
     this.#lease = undefined;
+    for (const listener of this.#closedListeners) {
+      try { listener(); } catch (error) { this.reportCleanupError(error); }
+    }
+    this.#closedListeners.clear();
   }
 
   abort(): void {

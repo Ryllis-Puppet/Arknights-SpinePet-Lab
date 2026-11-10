@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseAtlasPages } from "./atlas.js";
 import { digestFile } from "./fetcher.js";
 import { readSpineVersion } from "./spine-binary.js";
 import { detectAnimationCapabilities } from "./animation-capabilities.js";
+import { MAX_PNG_BYTES, validatePng } from "./png-validation.js";
 import type { CharacterManifest } from "./types.js";
 
 export async function validateManifest(
@@ -51,6 +52,18 @@ export async function validateManifest(
     } catch (error) {
       signal?.throwIfAborted();
       errors.push(`${entry.file} 无法读取: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  for (const texture of manifest.textures) {
+    signal?.throwIfAborted();
+    try {
+      if ((await stat(join(modelDir, texture))).size > MAX_PNG_BYTES) throw new Error("PNG 文件过大");
+      const bytes = await readFile(join(modelDir, texture), signal ? { signal } : undefined);
+      signal?.throwIfAborted();
+      await validatePng(bytes, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      errors.push(`${texture} PNG 无法解码: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   try {

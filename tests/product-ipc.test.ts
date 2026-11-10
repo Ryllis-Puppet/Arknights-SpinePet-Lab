@@ -16,6 +16,7 @@ describe("product IPC", () => {
     const exit = vi.fn();
     const activate = vi.fn(() => ({ accepted: true, outcome: "activated" }));
     const search = vi.fn(() => ({ accepted: true }));
+    const chooseSearchResult = vi.fn(() => ({ accepted: true }));
     const cancelSearch = vi.fn(() => ({ accepted: true }));
     const installCharacter = vi.fn(() => ({ accepted: true, jobId: "job-1" }));
     const cancelInstall = vi.fn(() => ({ accepted: true, jobId: "job-1" }));
@@ -30,6 +31,7 @@ describe("product IPC", () => {
       requestExit: exit,
       activate,
       search,
+      chooseSearchResult,
       cancelSearch,
       installCharacter,
       cancelInstall,
@@ -42,6 +44,10 @@ describe("product IPC", () => {
     expect(() => getSnapshot({ sender: {} })).toThrow("Unauthorized");
 
     const command = handlers.get(PRODUCT_COMMAND_CHANNEL)!;
+    expect(command({ sender }, { command: "choose-search-result", requestId: "pick-1", searchId: "names-1", name: "阿米娅(医疗)" })).toEqual({ accepted: true });
+    expect(chooseSearchResult).toHaveBeenCalledWith("pick-1", "names-1", "阿米娅(医疗)");
+    expect(() => command({ sender: {} }, { command: "choose-search-result", requestId: "pick-2", searchId: "names-1", name: "阿米娅" })).toThrow("Unauthorized");
+    expect(() => command({ sender }, { command: "choose-search-result", requestId: "pick-3", searchId: "names-1", name: "../bad" })).toThrow("Invalid product command");
     expect(command({sender},{command:"minimize"})).toEqual({accepted:true});
     expect(minimize).toHaveBeenCalledOnce();
     expect(()=>command({sender:{}},{command:"minimize"})).toThrow("Unauthorized");

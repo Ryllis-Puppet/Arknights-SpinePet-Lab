@@ -7,6 +7,8 @@ import {
 import { ProductStateStore } from "../src/main/product/product-state.js";
 import type { PreparedDesktopModel } from "../src/main/prepared-desktop-model.js";
 import type { ModelIdentity } from "../src/main/types.js";
+import { ProductionDesktopSessionFactory } from "../src/main/production-desktop-session-factory.js";
+import { SingleDesktopSessionGuard } from "../src/main/desktop-session.js";
 
 const identityA: ModelIdentity = {
   characterId: "char_a",
@@ -20,6 +22,62 @@ const identityB: ModelIdentity = {
 };
 
 describe("DesktopSessionCoordinator initial activation", () => {
+  it("rolls back when the target window closes before its factory returns", async () => {
+    const state = new ProductStateStore("legacy");
+    const a = preparedModel(identityA, "A", "A"), b = preparedModel(identityB, "B", "B");
+    const create = vi.fn(async p => ({ ...fakeRuntime(p), closed: p === b }));
+    const coordinator = new DesktopSessionCoordinator({ state, catalog: catalogFor(a, b), factory: { create } });
+    await coordinator.activate(identityA);
+    await expect(coordinator.activate(identityB)).resolves.toEqual({ accepted: false, reason: "activation-failed" });
+    expect(state.snapshot().session).toMatchObject({ phase: "ACTIVE", active: { identity: identityA } });
+    expect(coordinator.current?.prepared).toBe(a);
+    expect(create).toHaveBeenCalledTimes(3);
+    coordinator.dispose();
+  });
+  it.each([false, true])("clears a closed production session, including during failed switch: %s", async (duringSwitch) => {
+    const state = new ProductStateStore("legacy"), guard = new SingleDesktopSessionGuard();
+    const prepared = preparedModel(identityA, "A", "A");
+    const windows: Array<{ destroy(): void }> = [];
+    const factory = new ProductionDesktopSessionFactory({ guard, buildPlan: ({ session }) => {
+      let closed = () => {};
+      const win = { destroyed: false, once(_event: "closed", listener: () => void) { closed = listener; },
+        isDestroyed() { return this.destroyed; }, destroy() { this.destroyed = true; closed(); } };
+      session.start(() => win); windows.push(win);
+      return { window: win, installRequiredHandlers() {}, bootRenderer: async () => {}, complete: async () => ({
+        beginSwitch: async () => ({ allowed: true as const }), cancelSwitch: async () => {}, savePosition: async () => {},
+      }) };
+    } });
+    let releasePreparation!: () => void;
+    const waiting = new Promise<void>(resolve => { releasePreparation = resolve; });
+    const coordinator = new DesktopSessionCoordinator({ state, catalog: { prepareInstalled: async identity => {
+      if (identity.characterId === identityB.characterId) { await waiting; throw new Error("target unavailable"); }
+      return prepared;
+    } }, factory });
+    await coordinator.activate(identityA);
+    const switching = duringSwitch ? coordinator.activate(identityB) : undefined;
+    windows[0]!.destroy();
+    releasePreparation(); await switching;
+    expect(state.snapshot().session).toMatchObject({ phase: "NONE", active: null });
+    expect(coordinator.current).toBeUndefined();
+    await expect(coordinator.activate(identityA)).resolves.toMatchObject({ accepted: true });
+    expect(windows).toHaveLength(2);
+    expect(guard.active).toBe(true);
+    coordinator.dispose();
+  });
+  it.each(["save", "begin", "resume"])("restores ACTIVE after a %s failure and allows a later switch", async (failure) => {
+    const state = new ProductStateStore("legacy");
+    const a = preparedModel(identityA, "A", "A"), b = preparedModel(identityB, "B", "B");
+    const runtime = fakeRuntime(a);
+    if (failure === "begin") runtime.beginSwitch.mockRejectedValueOnce(new Error("renderer unavailable"));
+    else runtime.savePosition.mockRejectedValueOnce(new Error("EACCES position"));
+    if (failure === "resume") runtime.cancelSwitch.mockRejectedValueOnce(new Error("resume failed"));
+    const coordinator = new DesktopSessionCoordinator({ state, catalog: catalogFor(a, b), factory: { create: async p => p === a ? runtime : fakeRuntime(p) } });
+    await coordinator.activate(identityA);
+    await expect(coordinator.activate(identityB)).resolves.toMatchObject({ accepted: false });
+    expect(state.snapshot().session).toMatchObject({ phase: "ACTIVE", active: { identity: identityA }, target: null, error: { code: "SWITCH_FAILED" } });
+    await expect(coordinator.activate(identityB)).resolves.toMatchObject({ accepted: true });
+    expect(state.snapshot().session).toMatchObject({ phase: "ACTIVE", active: { identity: identityB } });
+  });
   it("persists the stable identity only after a real session activates", async () => {
     const state = new ProductStateStore("legacy");
     const prepared = preparedModel(identityA, "角色 A", "皮肤 A");

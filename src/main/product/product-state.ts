@@ -30,6 +30,7 @@ export type ProductSettingsStatus = "LOADING" | "MISSING" | "VALID" | "CORRUPT";
 export type ProductCatalogStatus = "LOADING" | "READY" | "ERROR";
 export type ProductSearchPhase =
   | "IDLE"
+  | "MATCHES"
   | "SEARCHING"
   | "SUCCEEDED"
   | "NOT_FOUND"
@@ -64,6 +65,7 @@ export interface ProductSearchState {
   query: string;
   searchId: string | null;
   result: ProductSearchResult | null;
+  candidates?: string[];
   error: { code: "NOT_FOUND" | "FAILED"; message: string } | null;
 }
 
@@ -110,6 +112,7 @@ export interface ProductCharacterInstallItem {
 }
 
 export interface ProductCharacterInstallState {
+  voiceStatus?: "DOWNLOADING" | "READY" | "PARTIAL" | "FAILED" | "CANCELLED";
   phase: ProductCharacterInstallPhase;
   requestId: string | null;
   jobId: string | null;
@@ -314,6 +317,7 @@ function idleCharacterInstallState(): ProductCharacterInstallState {
 function cloneSearchState(search: ProductSearchState): ProductSearchState {
   return {
     ...search,
+    ...(search.candidates ? { candidates: [...search.candidates] } : {}),
     result: search.result ? {
       ...search.result,
       skins: search.result.skins.map((skin) => ({

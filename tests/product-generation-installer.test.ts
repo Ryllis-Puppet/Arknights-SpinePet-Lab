@@ -21,6 +21,35 @@ afterEach(async () => {
 });
 
 describe("ProductGenerationInstaller", () => {
+  it("installs a valid model when optional portrait preparation fails", async () => {
+    const root = await temporaryRoot(), identity = await sourceIdentity();
+    const store = new GenerationStore({ characterPackagesRoot: root });
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root, generationStore: store });
+    const installer = new ProductGenerationInstaller({ state: activeState(identity), store, catalog,
+      preparePortrait: async () => { throw new Error("portrait HTTP 404"); },
+      downloadToStaging: async (_selection, staging) => { await cp(sourcePackage, staging, { recursive: true }); } });
+    await expect(installer.install(selection(identity), new AbortController().signal, () => {})).resolves.toEqual(identity);
+    await expect(catalog.prepareInstalled(identity)).resolves.toMatchObject({ request: identity });
+  });
+  it("refreshes the committed generation without rescanning or inheriting a late cancellation", async () => {
+    const root = await temporaryRoot(), identity = await sourceIdentity();
+    const store = new GenerationStore({ characterPackagesRoot: root });
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root, generationStore: store });
+    await catalog.scan();
+    const scan = vi.spyOn(catalog, "scan");
+    const controller = new AbortController();
+    const refreshCommitted = catalog.refreshCommitted.bind(catalog);
+    const refresh = vi.spyOn(catalog, "refreshCommitted").mockImplementation(committed => {
+      controller.abort();
+      return refreshCommitted(committed);
+    });
+    const installer = new ProductGenerationInstaller({ state: activeState(identity), store, catalog,
+      downloadToStaging: async (_selection, staging) => { await cp(sourcePackage, staging, { recursive: true }); } });
+    await expect(installer.install(selection(identity), controller.signal, () => {})).resolves.toEqual(identity);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0]).toHaveLength(1);
+    expect(scan).not.toHaveBeenCalled();
+  });
   it("downloads into staging, commits one trusted generation, and refreshes catalog without activating", async () => {
     const root = await temporaryRoot();
     const identity = await sourceIdentity();

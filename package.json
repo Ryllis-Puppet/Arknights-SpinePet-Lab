@@ -4,12 +4,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "dist/main/main.js",
+  "author": "Arknights-SpinePet-Lab contributors",
   "description": "PRTS-backed Spine 3.8 Windows desktop pet laboratory",
   "bin": {
     "spinepet": "scripts/spinepet.mjs"
   },
   "scripts": {
     "build": "tsc -p tsconfig.main.json && vite build",
+    "licenses": "node scripts/collect-licenses.mjs",
+    "runtime:install": "node node_modules/electron/install.js",
+    "pack:win": "npm run runtime:install && npm run licenses && npm run build && electron-builder --config electron-builder.json --win --x64 --dir",
+    "dist:win": "npm run runtime:install && npm run licenses && npm run build && electron-builder --config electron-builder.json --win --x64 --publish never",
+    "test:package": "node scripts/verify-packaged-app.mjs",
     "check": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "vitest run --config vitest.config.ts",
     "test:acceptance:runtime": "vitest run --config vitest.acceptance.config.ts",
@@ -27,16 +34,19 @@
   "dependencies": {
     "@pixi-spine/all-3.8": "4.0.6",
     "@pixi/unsafe-eval": "7.4.3",
-    "electron": "44.5.1",
-    "pixi.js": "7.4.3"
+    "pixi.js": "7.4.3",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.7.0",
+    "@types/pngjs": "6.0.5",
+    "electron": "44.10.2",
+    "electron-builder": "26.18.0",
     "typescript": "^5.9.3",
     "vite": "^7.1.9",
     "vitest": "^3.2.4"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   }
 }

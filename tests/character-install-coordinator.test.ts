@@ -7,6 +7,35 @@ import type { TrustedCharacterSelection } from "../src/main/product/product-sear
 import type { ModelDescriptor, ModelIdentity, ResolvedCharacter } from "../src/main/types.js";
 
 describe("CharacterInstallCoordinator", () => {
+  it("passes only committed or already-installed outfits to the optional voice task", async () => {
+    const state = new ProductStateStore("legacy");
+    const selection = characterSelection();
+    let voiceSkins: readonly string[] = [];
+    const coordinator = new CharacterInstallCoordinator({ state, resolveCharacter: () => selection,
+      install: async model => { if (model.modelIdentity.skinId === "主题") throw Error("missing model"); return model.modelIdentity; },
+      installVoice: async (_selection, _signal, skins) => { voiceSkins = skins; return "READY"; } });
+    coordinator.start("voice-outfit-request", "search-1");
+    await vi.waitFor(() => expect(state.snapshot().characterInstall.voiceStatus).toBe("READY"));
+    expect(voiceSkins).toEqual(["默认", "动态"]);
+    expect(state.snapshot().characterInstall.phase).toBe("PARTIAL");
+    await coordinator.dispose();
+  });
+
+  it("keeps committed models usable when optional voice installation fails", async () => {
+    const state = new ProductStateStore("legacy");
+    let voices = 0;
+    const coordinator = new CharacterInstallCoordinator({ state, resolveCharacter: () => characterSelection(),
+      install: async entry => entry.modelIdentity,
+      installVoice: async () => { voices++; throw new Error("audio offline"); },
+    });
+    coordinator.start("voice-test", "search-1");
+    await vi.waitFor(() => expect(voices).toBe(1));
+    await vi.waitFor(() => expect(state.snapshot().characterInstall.voiceStatus).toBe("FAILED"));
+    expect(state.snapshot().characterInstall.phase).toBe("INSTALLED");
+    expect(state.snapshot().characterInstall.installedCount).toBe(3);
+    await coordinator.dispose();
+  });
+
   it("installs every missing or invalid base model sequentially and skips valid models", async () => {
     const state = new ProductStateStore("legacy");
     const selection = characterSelection();

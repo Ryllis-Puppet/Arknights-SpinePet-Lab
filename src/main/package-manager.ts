@@ -104,6 +104,7 @@ export interface DownloadCharacterProgress {
 }
 
 export interface DownloadCharacterOptions {
+  inspectRuntime?: typeof inspectAndExerciseRuntime;
   signal?: AbortSignal;
   onProgress?(progress: DownloadCharacterProgress): void;
   timeoutMs?: number;
@@ -262,7 +263,7 @@ async function downloadSelectedModel(
       errors: [],
     },
   };
-  const diagnostics = await inspectAndExerciseRuntime(manifest, modelDir, signal);
+  const diagnostics = await (options.inspectRuntime ?? inspectAndExerciseRuntime)(manifest, modelDir, signal);
   const inspected = inspectedModelDescriptor(
     selected,
     diagnostics.spineVersion,

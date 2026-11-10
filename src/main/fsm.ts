@@ -62,14 +62,14 @@ export interface BehaviorConfig {
 }
 
 export const BEHAVIOR_CONFIG: BehaviorConfig = {
-  idleMinMs: 4_000,
-  idleMaxMs: 7_000,
+  idleMinMs: 20_000,
+  idleMaxMs: 30_000,
   moveMinMs: 2_200,
   moveMaxMs: 4_000,
   moveSpeedPixelsPerSecond: 90,
   sitMinimumDurationMs: 10_000,
   sitAfterMs: 45_000,
-  sleepAfterMs: 300_000,
+  sleepAfterMs: 1_800_000,
   specialCooldownMs: 20_000,
   specialChance: 0.07,
 };
@@ -162,13 +162,14 @@ export function selectAutomaticEvent(
   config: BehaviorConfig = BEHAVIOR_CONFIG,
   behaviorDurationMs = Infinity,
   sitAlreadyTakenForCurrentInactivity = false,
+  voicePlaying = false,
 ): PetEvent | null {
   if (state === "SIT") {
     if (behaviorDurationMs < config.sitMinimumDurationMs) return null;
-    return inactivityMs >= config.sleepAfterMs ? "SLEEP_TIMEOUT" : "SIT_DWELL_TIMEOUT";
+    return inactivityMs >= config.sleepAfterMs && !voicePlaying ? "SLEEP_TIMEOUT" : "SIT_DWELL_TIMEOUT";
   }
   if (state !== "IDLE") return null;
-  if (inactivityMs >= config.sleepAfterMs) return "SLEEP_TIMEOUT";
+  if (inactivityMs >= config.sleepAfterMs && !voicePlaying) return "SLEEP_TIMEOUT";
   if (inactivityMs >= config.sitAfterMs && !sitAlreadyTakenForCurrentInactivity) {
     return "SIT_TIMEOUT";
   }

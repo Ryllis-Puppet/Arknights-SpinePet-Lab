@@ -54,7 +54,7 @@ describe("desktop preview window", () => {
   it("clamps movement and initial placement to the primary work area", () => {
     const workArea = { x: 100, y: 20, width: 1_200, height: 800 };
     expect(initialDesktopPosition(DESKTOP_WINDOW_GEOMETRY, workArea)).toEqual({
-      x: 400,
+      x: 700,
       y: 170,
     });
     expect(advanceHorizontalPosition(815, 480, workArea, 1, 100, 1)).toEqual({
@@ -80,5 +80,13 @@ describe("desktop preview window", () => {
       1,
       interactionBounds,
     )).toEqual({ x: 1_550, reachedBoundary: true });
+  });
+
+  it("places the visible body at the bottom-right instead of aligning transparent padding", () => {
+    const body = { x: 230, y: 389, width: 140, height: 237 };
+    expect(initialDesktopPosition(DESKTOP_WINDOW_GEOMETRY,
+      { x: 0, y: 0, width: 1_920, height: 1_040 }, body)).toEqual({ x: 1_550, y: 414 });
+    expect(initialDesktopPosition(DESKTOP_WINDOW_GEOMETRY,
+      { x: -1_920, y: 20, width: 1_280, height: 800 }, body)).toEqual({ x: -1_010, y: 194 });
   });
 });

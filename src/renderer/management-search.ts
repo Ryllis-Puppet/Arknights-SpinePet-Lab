@@ -207,7 +207,8 @@ function terminalInstallText(install: ProductCharacterInstallState): string {
 }
 
 function searchMessage(search: ProductSearchState): string {
-  if (search.phase === "IDLE") return "输入 PRTS 中的准确角色名称。";
+  if (search.phase === "IDLE") return "";
+  if (search.phase === "MATCHES") return `找到 ${search.candidates?.length ?? 0} 位匹配干员，请选择一位查看可安装资源。`;
   if (search.phase === "SEARCHING") return `正在查询“${search.query}”…`;
   if (search.phase === "CANCELLED") return `已取消查询“${search.query}”。`;
   if (search.phase === "NOT_FOUND" || search.phase === "FAILED") {

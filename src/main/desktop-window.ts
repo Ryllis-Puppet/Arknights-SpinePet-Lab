@@ -163,9 +163,10 @@ export function advanceHorizontalPosition(
 export function initialDesktopPosition(
   windowSize: { width: number; height: number },
   workArea: Rectangle,
+  visibleBounds: Rectangle = { x: 0, y: 0, ...windowSize },
 ): { x: number; y: number } {
   return {
-    x: Math.round(workArea.x + Math.max(0, workArea.width - windowSize.width) / 2),
-    y: Math.round(workArea.y + Math.max(0, workArea.height - windowSize.height)),
+    x: Math.round(workArea.x - visibleBounds.x + Math.max(0, workArea.width - visibleBounds.width)),
+    y: Math.round(workArea.y - visibleBounds.y + Math.max(0, workArea.height - visibleBounds.height)),
   };
 }

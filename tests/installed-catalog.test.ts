@@ -24,6 +24,35 @@ afterEach(async () => {
 });
 
 describe("InstalledCatalog", () => {
+  it("refreshes only the new committed identity while retaining unrelated and legacy entries", async () => {
+    const root = await temporaryRoot();
+    const a = manifest("char_a", "A", "默认", "默认", "基建");
+    const b = manifest("char_b", "B", "默认", "默认", "基建");
+    await writeManifest(root, a); await writeManifest(root, b);
+    const inspect = vi.fn(fakeInspector());
+    const store = new GenerationStore({ characterPackagesRoot: root, inspectPackage: fakeInspector() });
+    const catalog = new InstalledCatalog({ characterPackagesRoot: root, generationStore: store, inspectPackage: inspect });
+    await catalog.scan(); inspect.mockClear();
+    const identity = modelIdentityFromManifest(a);
+    const populate = async (staging: string) => { await writeFile(join(staging, "manifest.json"), JSON.stringify(a)); };
+    const first = await store.install(identity, populate);
+    const snapshot = await catalog.refreshCommitted(first);
+    expect(inspect.mock.calls.map(call => call[0])).toEqual([first.manifestPath]);
+    expect(snapshot.entries).toHaveLength(2);
+    expect(snapshot.entries.every(entry => entry.launchable)).toBe(true);
+    inspect.mockClear();
+    const second = await store.install(identity, populate);
+    const replaced = await catalog.refreshCommitted(second);
+    expect(inspect.mock.calls.map(call => call[0])).toEqual([second.manifestPath]);
+    expect(replaced.entries).toHaveLength(2);
+    expect(replaced.entries.find(entry => entry.identity?.characterId === "char_a")?.id)
+      .not.toBe(snapshot.entries.find(entry => entry.identity?.characterId === "char_a")?.id);
+    // A new invalid committed generation must not fall back to a stale valid one.
+    inspect.mockImplementation(async path => ({ ...(await fakeInspector()(path)), errors: ["damaged"] }));
+    const invalid = await catalog.refreshCommitted(second);
+    expect(invalid.entries.find(entry => entry.identity?.characterId === "char_a")).toMatchObject({ launchable: false });
+    expect(invalid.entries.find(entry => entry.identity?.characterId === "char_b")).toMatchObject({ launchable: true });
+  });
   it("reuses diagnostics only for unchanged hash-verified packages and isolates returned data",async()=>{
     const root=await temporaryRoot();
     await cp(join(process.cwd(),"assets/characters/银灰/默认/基建"),root,{recursive:true});

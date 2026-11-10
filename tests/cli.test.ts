@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { parseCliOptions } from "../src/main/cli.js";
+import { parseCliOptions, parseStartupOptions } from "../src/main/cli.js";
+
+describe("application startup", () => {
+  it("opens the product in packaged builds regardless of shell arguments", () => {
+    expect(parseStartupOptions([], true).command).toBe("product");
+    expect(parseStartupOptions(["--remote-debugging-port=9222"], true).command).toBe("product");
+  });
+
+  it("preserves development CLI commands and defaults", () => {
+    expect(parseStartupOptions([], false).command).toBe("desktop");
+    expect(parseStartupOptions(["fetch", "塑心"], false)).toMatchObject({ command: "fetch", characterName: "塑心" });
+  });
+});
 
 describe("skin/model CLI selection", () => {
   it("selects a skin and model without changing the command shape", () => {

@@ -8,7 +8,7 @@ import type { PreparedDesktopModel } from "../prepared-desktop-model.js";
 import type { CharacterManifest, ModelIdentity, ModelKind } from "../types.js";
 import { validateManifestFile } from "../validator.js";
 import { readJsonFile } from "../manifest-store.js";
-import { GenerationStore, type GenerationStoreSnapshot } from "./generation-store.js";
+import { GenerationStore, type CommittedGeneration, type GenerationStoreSnapshot } from "./generation-store.js";
 
 export type InstalledCatalogValidity = "VALID" | "INVALID";
 
@@ -41,6 +41,7 @@ export type InstalledPackageInspector = (
 export interface InstalledCatalogOptions {
   characterPackagesRoot: string;
   inspectPackage?: InstalledPackageInspector;
+  inspectRuntime?: typeof inspectAndExerciseRuntime;
   generationStore?: { scan(signal?: AbortSignal): Promise<GenerationStoreSnapshot> };
 }
 
@@ -58,20 +59,29 @@ interface DiscoveredManifests {
 export class InstalledCatalog {
   readonly #root: string;
   readonly #inspectPackage: InstalledPackageInspector;
+  readonly #inspectRuntime: typeof inspectAndExerciseRuntime;
   readonly #generationStore: { scan(signal?: AbortSignal): Promise<GenerationStoreSnapshot> };
   #launchableManifests = new Map<string, string>();
   #runtimeDiagnostics = new Map<string, RuntimeDiagnostics>();
   #runtimePending = new Map<string,Promise<RuntimeDiagnostics>>();
+  #candidates: Candidate[] | null = null;
+  #scanErrors: string[] = [];
+  #updates: Promise<unknown> = Promise.resolve();
 
   constructor(options: InstalledCatalogOptions) {
     this.#root = resolve(options.characterPackagesRoot);
     this.#inspectPackage = options.inspectPackage ?? inspectInstalledPackage;
+    this.#inspectRuntime = options.inspectRuntime ?? ((...args) => inspectAndExerciseRuntime(...args));
     this.#generationStore = options.generationStore ?? new GenerationStore({
       characterPackagesRoot: this.#root,
     });
   }
 
   async scan(signal?: AbortSignal): Promise<InstalledCatalogSnapshot> {
+    return this.#enqueue(() => this.#scan(signal));
+  }
+
+  async #scan(signal?: AbortSignal): Promise<InstalledCatalogSnapshot> {
     const [discovered, generations] = await Promise.all([
       discoverManifests(this.#root, signal),
       this.#generationStore.scan(signal),
@@ -85,7 +95,37 @@ export class InstalledCatalog {
       signal?.throwIfAborted();
       candidates.push(await this.#scanOne(generation.manifestPath, "generation", signal));
     }
-    candidates.sort((left, right) => compareText(left.sourceKey, right.sourceKey));
+    this.#candidates = candidates;
+    this.#scanErrors = [...discovered.scanErrors, ...generations.issues]
+      .map((error) => redactPath(error, this.#root));
+    return this.#snapshot();
+  }
+
+  async refreshCommitted(committed: CommittedGeneration): Promise<InstalledCatalogSnapshot> {
+    return this.#enqueue(async () => {
+      if (!this.#candidates) return this.#scan();
+      const candidate = await this.#scanOne(committed.manifestPath, "generation");
+      if (!candidate.identity || identityKey(candidate.identity) !== identityKey(committed.identity)) {
+        candidate.identity = { ...committed.identity };
+        candidate.validity = "INVALID";
+        candidate.launchable = false;
+        candidate.errors.push("committed generation identity 与 manifest 不符");
+      }
+      this.#candidates = this.#candidates.filter(entry => !(entry.source === "generation"
+        && entry.identity && identityKey(entry.identity) === identityKey(committed.identity)));
+      this.#candidates.push(candidate);
+      return this.#snapshot();
+    });
+  }
+
+  #enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#updates.then(operation);
+    this.#updates = result.catch(() => {});
+    return result;
+  }
+
+  #snapshot(): InstalledCatalogSnapshot {
+    const candidates = [...this.#candidates!].sort((left, right) => compareText(left.sourceKey, right.sourceKey));
     const deduplicated = deduplicate(candidates)
       .sort((left, right) => compareText(entrySortKey(left), entrySortKey(right)));
     this.#launchableManifests = new Map(deduplicated.flatMap((entry) => (
@@ -96,8 +136,7 @@ export class InstalledCatalog {
     const entries = deduplicated.map(stripInternalFields);
     return {
       entries,
-      scanErrors: [...discovered.scanErrors, ...generations.issues]
-        .map((error) => redactPath(error, this.#root)),
+      scanErrors: [...this.#scanErrors],
     };
   }
 
@@ -123,7 +162,7 @@ export class InstalledCatalog {
       let pending=this.#runtimePending.get(validationKey);
       if(!pending){
         // Shared deterministic work must not inherit one waiter's abort signal.
-        pending=inspectAndExerciseRuntime(localPackage.manifest,localPackage.modelDir)
+        pending=this.#inspectRuntime(localPackage.manifest,localPackage.modelDir)
           .finally(()=>this.#runtimePending.delete(validationKey));
         this.#runtimePending.set(validationKey,pending);
       }

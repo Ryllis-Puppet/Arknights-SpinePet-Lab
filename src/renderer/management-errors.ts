@@ -6,6 +6,7 @@ export function managementErrorMessage(error: unknown): string {
 export function managementRejectionMessage(reason?: string): string {
   return ({
     "busy":"正在处理上一个操作，请稍后再试。",
+    "invalid-candidate":"查找结果已更新，请重新选择干员。",
     "special-active":"正在播放特殊动作，请稍后再试。",
     "interact-active":"正在完成互动，请稍后再试。",
     "drag-active":"请先结束拖动，再切换时装。",

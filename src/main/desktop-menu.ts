@@ -16,6 +16,7 @@ export interface DesktopSkinMenuItem {
 }
 
 export interface DesktopContextMenuOptions {
+  voice?: { enabled: boolean; playing: boolean; toggle(): void; stop(): void } | undefined;
   currentScale: UserScale;
   currentActivityAreaMode: ActivityAreaMode;
   manualDnd: boolean;
@@ -84,6 +85,10 @@ export function desktopContextMenuTemplate(
       click: () => options.onToggleManualDnd(!options.manualDnd),
     },
     { type: "separator" },
+    ...(options.voice ? [
+      { label: "语音静音", type: "checkbox" as const, checked: !options.voice.enabled, click: () => options.voice!.toggle() },
+      { label: "停止当前语音", enabled: options.voice.playing, click: () => options.voice!.stop() },
+    ] : []),
     { label: "退出", click: options.onExit },
   ];
 }

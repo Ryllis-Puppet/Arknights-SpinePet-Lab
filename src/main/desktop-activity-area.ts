@@ -2,8 +2,10 @@ import type { Rectangle } from "electron";
 import type { InteractionBounds, Point } from "./desktop-interaction.js";
 import type { PetState } from "./fsm.js";
 import type { PlacementState } from "./presentation-resolver.js";
+import { DEFAULT_USER_SCALE, SUPPORTED_USER_SCALES, type UserScale } from "./scale-model.js";
 
 export type ActivityAreaMode = "FREE" | "NEARBY";
+export const NEARBY_ACTIVITY_RADIUS = 150;
 
 export interface ActivityAreaRange {
   minX: number;
@@ -50,15 +52,23 @@ export class DesktopActivityAreaSession {
   #homeAnchor: Point;
   #homePlacement: Point;
   #relaxInteractionBounds: InteractionBounds;
+  readonly #nearbySafetyBounds: InteractionBounds;
 
   constructor(
     private readonly preference: ActivityAreaPreference,
     homePlacement: Point,
     relaxInteractionBounds: InteractionBounds,
     storedHomeAnchor?: Point,
+    userScale: UserScale = DEFAULT_USER_SCALE,
   ) {
     this.#homePlacement = { ...homePlacement };
     this.#relaxInteractionBounds = { ...relaxInteractionBounds };
+    // Freeze one screen-safe envelope for all supported visual sizes. Updating
+    // animation/scale bounds must not move the NEARBY edges during a session.
+    const centerX = relaxInteractionBounds.x + relaxInteractionBounds.width / 2;
+    const maximumWidth = relaxInteractionBounds.width / userScale * Math.max(...SUPPORTED_USER_SCALES);
+    this.#nearbySafetyBounds = { ...relaxInteractionBounds,
+      x: centerX - maximumWidth / 2, width: maximumWidth };
     this.#homeAnchor = storedHomeAnchor
       && Number.isFinite(storedHomeAnchor.x)
       && Number.isFinite(storedHomeAnchor.y)
@@ -113,7 +123,8 @@ export class DesktopActivityAreaSession {
     const range = calculateActivityAreaRange({
       mode: this.preference.mode,
       workArea: input.workArea,
-      relaxInteractionBounds: this.#relaxInteractionBounds,
+      relaxInteractionBounds: this.preference.mode === "NEARBY"
+        ? this.#nearbySafetyBounds : this.#relaxInteractionBounds,
       homeAnchor: this.#homeAnchor,
     });
     return {
@@ -200,7 +211,7 @@ export function calculateActivityAreaRange(input: ActivityAreaRangeInput): Activ
   if (input.mode === "FREE") return { minX: safeMinX, maxX: safeMaxX };
 
   const bodyCenterOffsetX = relaxInteractionBounds.x + relaxInteractionBounds.width / 2;
-  const radius = relaxInteractionBounds.width * 2;
+  const radius = NEARBY_ACTIVITY_RADIUS;
   const nearbyMinX = input.homeAnchor.x - radius - bodyCenterOffsetX;
   const nearbyMaxX = input.homeAnchor.x + radius - bodyCenterOffsetX;
   const minX = Math.max(safeMinX, nearbyMinX);

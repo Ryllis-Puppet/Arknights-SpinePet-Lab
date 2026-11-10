@@ -12,6 +12,13 @@ import {
 } from "../src/main/fsm.js";
 
 describe("desktop-pet state machine", () => {
+  it.each<PetState>(["IDLE", "SIT"])("defers overdue sleep in %s during speech without resetting inactivity", state => {
+    const decide = (speaking: boolean) => selectAutomaticEvent(state, BEHAVIOR_CONFIG.sleepAfterMs + 1000, 0, false, () => 1,
+      BEHAVIOR_CONFIG, BEHAVIOR_CONFIG.sitMinimumDurationMs, true, speaking);
+    expect(decide(true)).not.toBe("SLEEP_TIMEOUT");
+    expect(decide(false)).toBe("SLEEP_TIMEOUT");
+  });
+
   const catalog = mapAnimations(["Default", "Interact", "Move", "Relax", "Sit", "Sleep"]);
 
   it("maps the five required behavior states without treating Default as SPECIAL", () => {
@@ -138,9 +145,9 @@ describe("desktop-pet state machine", () => {
     expect(DEBUG_BEHAVIOR_CONFIG.specialCooldownMs).toBeLessThan(BEHAVIOR_CONFIG.specialCooldownMs);
   });
 
-  it("keeps production Sit for at least 10s and never selects Sleep before 300s inactivity", () => {
+  it("keeps production Sit for at least 10s and never selects Sleep before 30 minutes inactivity", () => {
     expect(BEHAVIOR_CONFIG.sitMinimumDurationMs).toBe(10_000);
-    expect(BEHAVIOR_CONFIG.sleepAfterMs).toBe(300_000);
+    expect(BEHAVIOR_CONFIG.sleepAfterMs).toBe(1_800_000);
     expect(selectAutomaticEvent(
       "SIT",
       300_000,
@@ -152,22 +159,33 @@ describe("desktop-pet state machine", () => {
     )).toBeNull();
     expect(selectAutomaticEvent(
       "SIT",
-      299_999,
+      1_799_999,
       Infinity,
       false,
       () => 1,
       BEHAVIOR_CONFIG,
-      300_000,
+      1_800_000,
     )).toBe("SIT_DWELL_TIMEOUT");
     expect(selectAutomaticEvent(
       "SIT",
-      300_000,
+      1_800_000,
       Infinity,
       false,
       () => 1,
       BEHAVIOR_CONFIG,
       300_000,
     )).toBe("SLEEP_TIMEOUT");
+  });
+
+  it("leaves longer production pauses between walks without slowing the walking animation", () => {
+    expect(BEHAVIOR_CONFIG.idleMinMs).toBe(20_000);
+    expect(BEHAVIOR_CONFIG.idleMaxMs).toBe(30_000);
+    expect(BEHAVIOR_CONFIG.moveMinMs).toBe(2_200);
+    expect(BEHAVIOR_CONFIG.moveMaxMs).toBe(4_000);
+    expect(BEHAVIOR_CONFIG.moveSpeedPixelsPerSecond).toBe(90);
+    for (const state of ["IDLE", "SIT"] as const) {
+      expect(selectAutomaticEvent(state, 300_000, 0, false, () => 1)).not.toBe("SLEEP_TIMEOUT");
+    }
   });
 
   it("lets legacy leave Sit after its minimum instead of holding until Sleep", () => {

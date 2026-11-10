@@ -2,11 +2,15 @@ import {
   app,
   ipcMain,
   Menu,
-  nativeImage,
   Tray,
   type MenuItemConstructorOptions,
 } from "electron";
 import { join } from "node:path";
+import { APP_ICON_PATH } from "../app-icons.js";
+import { PrtsOperatorSearch } from "../prts-operator-search.js";
+import { fetchPrts } from "../fetcher.js";
+import { createBackgroundAssetValidator } from "../asset-validation/electron-validator.js";
+import { startProductVoice, type DesktopVoiceEvent } from "../voice/product-voice.js";
 import { schedulerModeFromEnvironment } from "../scheduler-mode.js";
 import type { DownloadOptions } from "../fetcher.js";
 import type { DesktopSessionReplacementHost } from "../desktop-switch.js";
@@ -53,6 +57,8 @@ export interface ProductModeOptions {
   setExitRequest(request: () => void): void;
   setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
   setDesktopMenu(controller: ProductDesktopMenuController): void;
+  setVoiceEvents?(listener: (event: DesktopVoiceEvent) => void): void;
+  setVoicePlayback?(active: boolean): Promise<void>;
   createCharacterResolver(characterPackagesRoot: string): ProductCharacterResolver;
   acceptanceActivationFaultAtCreate?: number;
   acceptanceDownloadFetch?: DownloadOptions["fetchResponse"];
@@ -70,16 +76,28 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   const portraits = new ManagementPortraitStore(join(paths.userDataRoot, "portraits"), options.loadCharacterPage);
   const appearances = new OperatorAppearanceStore(join(paths.userDataRoot, "appearances"), options.loadCharacterPage, join(paths.userDataRoot, "portraits"));
   const portraitLayouts = new PortraitLayoutStore(join(paths.userDataRoot, "portrait-layouts.json"));
+  const validator = createBackgroundAssetValidator();
   const generationStore = new GenerationStore({
     characterPackagesRoot: paths.characterPackagesRoot,
+    inspectPackage: validator.inspectPackage,
   });
   const catalog = new InstalledCatalog({
     characterPackagesRoot: paths.characterPackagesRoot,
     generationStore,
+    inspectPackage: validator.inspectPackage,
+    inspectRuntime: validator.inspectRuntime,
+  });
+  const names = new PrtsOperatorSearch({
+    cacheFile: join(paths.userDataRoot, "operator-name-index.json"),
+    loadPage: options.loadCharacterPage ?? (async (url, signal) => {
+      const response = await fetchPrts(url, signal);
+      return { html: await response.text(), finalUrl: response.url || url };
+    }),
   });
   const search = new ProductSearchController({
     state,
     resolver: options.createCharacterResolver(paths.characterPackagesRoot),
+    findCandidates: (query, signal) => names.find(query, signal),
     reportError: (error) => console.error("[product] PRTS search failed", error),
   });
   const generationInstaller = new ProductGenerationInstaller({
@@ -87,11 +105,11 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     state,
     store: generationStore,
     catalog,
-    ...(options.acceptanceDownloadFetch
-      ? { downloadOptions: { fetchResponse: options.acceptanceDownloadFetch } }
-      : {}),
+    downloadOptions: { inspectRuntime: validator.inspectRuntime,
+      ...(options.acceptanceDownloadFetch ? { fetchResponse: options.acceptanceDownloadFetch } : {}) },
   });
   const characterInstall = new CharacterInstallCoordinator({
+    installVoice: (selection, signal, installedSkins) => voice.installCharacter(selection.characterId, selection.characterName, signal, installedSkins),
     state,
     resolveCharacter: (searchId) => search.trustedCharacterSelection(searchId),
     install: generationInstaller.install,
@@ -118,18 +136,29 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
     reportError: (error) => console.error("[product] desktop session failed", error),
   });
   const managementWindow = new ManagementWindowController({
-    createWindow: () => createManagementWindow(options.projectRoot, settings),
+    createWindow: () => createManagementWindow(options.projectRoot, settings, () => voice?.managementHidden()),
     onOpenChanged: (open) => {
       state.update((current) => updateManagementOpen(current, open));
     },
     reportError: (error) => console.error("[product] management window failed", error),
   });
+  const voice = await startProductVoice({ projectRoot: options.projectRoot, userData: paths.userDataRoot, state, managementSender: () => managementWindow.sender,
+    ...(options.setVoicePlayback ? { setVoicePlayback: options.setVoicePlayback } : {}) });
+  options.setVoiceEvents?.(event => voice.desktopEvent(event));
   let productApplication: ProductApplication | undefined;
   const tray = new ProductTrayController(
-    () => createProductTrayHandle(options.projectRoot),
+    () => createProductTrayHandle(),
     () => productApplication?.openManagement(),
     () => productApplication?.requestExit(),
   );
+  const voiceControls = () => ({
+    enabled: voice.service.snapshot().settings.enabled,
+    playing: voice.service.playing !== null,
+    toggle: () => { void voice.service.updatePreferences({ enabled: !voice.service.snapshot().settings.enabled }).catch(error => { tray.setVoiceControls(voiceControls()); console.warn("[voice] settings not saved", error); }); },
+    stop: () => voice.service.stop(),
+  });
+  voice.service.subscribe(() => tray.setVoiceControls(voiceControls()));
+  tray.setVoiceControls(voiceControls());
   productApplication = new ProductApplication({
     state,
     catalog,
@@ -199,14 +228,17 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
         return session.activate(identity);
       },
       search: (requestId, name) => search.search(requestId, name),
+      chooseSearchResult: (requestId, searchId, name) => search.choose(requestId, searchId, name),
       cancelSearch: (requestId) => search.cancel(requestId),
       installCharacter: (requestId, searchId) => characterInstall.start(requestId, searchId),
       cancelInstall: (jobId) => characterInstall.cancel(jobId),
     }),
     restoreLastActiveModel: (identity) => session.activate(identity),
     exitDesktop: async () => {
+      await voice.dispose();
       search.dispose();
       await characterInstall.dispose();
+      validator.dispose();
       await settings.flush();
       await portraitLayouts.flush();
       await options.requestDesktopExit();
@@ -214,6 +246,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   });
   const activeApplication = productApplication;
   options.setDesktopMenu(new ProductDesktopMenuController({
+    voice: voiceControls,
     state,
     openManagement: () => activeApplication.openManagement(),
     activate: (identity) => session.activate(identity),
@@ -223,6 +256,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   options.setSessionExitStop(() => session.beginExit());
   options.setRecoveryRequest(() => session.rebuildCurrent());
   app.once("will-quit", () => {
+    validator.dispose();
     search.dispose();
     void characterInstall.dispose();
     activeApplication.dispose();
@@ -232,9 +266,11 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
   return activeApplication;
 }
 
-async function createManagementWindow(projectRoot: string, settings: ProductSettingsStore): Promise<ManagementWindowHandle> {
+async function createManagementWindow(projectRoot: string, settings: ProductSettingsStore, onHidden?: () => void): Promise<ManagementWindowHandle> {
   const renderer = join(projectRoot, "dist", "renderer", "management.html");
   const win = await createNativeManagementWindow(projectRoot, settings);
+  win.on("minimize", () => onHidden?.());
+  win.on("closed", () => onHidden?.());
   return {
     sender: win.webContents,
     load: () => win.loadFile(renderer),
@@ -248,12 +284,8 @@ async function createManagementWindow(projectRoot: string, settings: ProductSett
   };
 }
 
-function createProductTrayHandle(projectRoot: string): ProductTrayHandle {
-  const icon = nativeImage.createFromPath(
-    join(projectRoot, "assets", "app", "spinepet-tray.png"),
-  ).resize({ width: 32 });
-  if (icon.isEmpty()) throw new Error("Unable to create tray icon");
-  const tray = new Tray(icon);
+function createProductTrayHandle(): ProductTrayHandle {
+  const tray = new Tray(APP_ICON_PATH);
   return {
     setToolTip: (value) => tray.setToolTip(value),
     setMenu: (items) => tray.setContextMenu(Menu.buildFromTemplate(items.map(toElectronMenuItem))),
@@ -266,6 +298,8 @@ function toElectronMenuItem(item: ProductTrayMenuItem): MenuItemConstructorOptio
   if (item.type === "separator") return { type: "separator" };
   return {
     ...(item.label === undefined ? {} : { label: item.label }),
+    ...(item.type === undefined ? {} : { type: item.type }),
+    ...(item.checked === undefined ? {} : { checked: item.checked }),
     ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
     ...(item.click === undefined ? {} : { click: () => item.click?.() }),
   };

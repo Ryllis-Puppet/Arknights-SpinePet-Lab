@@ -222,6 +222,7 @@ interface AnimationScaleCheck {
 }
 
 interface DesktopPetBridge {
+  voiceEvent?(event: { kind: "state" | "interaction"; behavior: string; dragging: boolean; menuOpen: boolean }): void;
   setInteractionBounds(bounds: InteractionBounds): void;
   setRelaxInteractionBounds(bounds: InteractionBounds): void;
   updatePointer(point: { x: number; y: number }): void;
@@ -332,6 +333,8 @@ interface BehaviorPlacementSnapshot extends InteractionSnapshot {
 
 interface DesktopTestApi {
   getRuntimeHealth(): unknown;
+  setVoicePlaybackActive(active: boolean): void;
+  expireInactivityForVerification(decide?: boolean): { state: PetState; voicePlaybackActive: boolean; inactivityMs: number };
   setSwitchPreparing(preparing: boolean): {
     accepted: boolean;
     reason?: "drag-active" | "interact-active" | "special-active";
@@ -385,6 +388,8 @@ interface DesktopTestApi {
     displayScaleAfter: number;
     localAnchorBefore: { x: number; y: number };
     localAnchorAfter: { x: number; y: number };
+    facingBefore: MoveDirection;
+    facingAfter: MoveDirection;
     runtimeErrors: string[];
   }>;
 }
@@ -525,6 +530,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     displayUserScale * modelFitScale,
   );
   let state: PetState = "IDLE";
+  let voicePlaybackActive = false;
   const transitionRevision = new TransitionRevision();
   const autonomousMoveRequests = new AutonomousMoveRequestGate();
   let animationRevision = 0;
@@ -742,7 +748,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     capabilities: {
       move: true,
       sit: true,
-      sleep: true,
+      sleep: !voicePlaybackActive,
       special: catalog.special !== undefined && specialTransactions.state === "idle",
     },
     dragging: isDragActive(),
@@ -862,6 +868,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       behaviorConfig,
       Math.max(0, performance.now() - behaviorEnteredAt),
       lastSitAt !== null && lastSitAt >= lastActivityAt,
+      voicePlaybackActive,
     );
     if (event === "SPECIAL_TRIGGER" && scaleTransactions.snapshot().blocksSpecial) {
       stateTimer = window.setTimeout(runAutomaticBehavior, 250);
@@ -1058,6 +1065,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     const previousState = state;
     autonomousMoveRequests.invalidate();
     state = nextState;
+    window.desktopPet.voiceEvent?.({ kind: "state", behavior: state, dragging: placement === "DRAGGING", menuOpen });
     if (schedulerMode === "v2.1") {
       const timelineBehavior = state === "IDLE" ? "Relax" : state[0] + state.slice(1).toLowerCase();
       window.desktopPet.recordBehaviorTimeline(`[behavior-timeline] ${formatTimelineTimestamp(
@@ -1124,6 +1132,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   };
 
   const dispatch = (event: PetEvent, moveDirection?: MoveDirection): boolean => {
+    if (event === "SLEEP_TIMEOUT" && voicePlaybackActive) return false;
     if (event === "SPECIAL_TRIGGER"
       && (scaleTransactions.snapshot().blocksSpecial
         || specialTransactions.state !== "idle")) {
@@ -1142,6 +1151,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     const previousMode = disturbanceMode;
     if (previousMode !== mode) autonomousMoveRequests.invalidate();
     disturbanceMode = mode;
+    window.desktopPet.voiceEvent?.({ kind: "state", behavior: state, dragging: placement === "DRAGGING", menuOpen });
     behaviorSchedulerV21?.onDisturbanceModeChanged(mode);
     if (disturbanceDebug
       && previousMode === "DND"
@@ -1191,6 +1201,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       behaviorScheduler?.onUserActivity(state);
       if (decision.action === "WAKE_TO_RELAX") lastWakeAt = now;
     }
+    if (decision.action !== "IGNORE") window.desktopPet.voiceEvent?.({ kind: "interaction", behavior: decision.action === "WAKE_TO_RELAX" ? "IDLE" : state, dragging: false, menuOpen });
 
     if (decision.action === "INTERACT") {
       dispatch("INTERACT_REQUESTED");
@@ -1438,6 +1449,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     const nextBehavior = behaviorAfterManualDrag(state);
     if (behaviorScheduler && nextBehavior === "SIT") behaviorScheduler.onUserActivity("SIT");
     placement = "STATIONARY";
+    window.desktopPet.voiceEvent?.({ kind: "interaction", behavior: state, dragging: false, menuOpen });
     if (nextBehavior === "IDLE") {
       enterState("IDLE");
       if (behaviorScheduler) {
@@ -1456,6 +1468,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       const snapshot = await window.desktopPet.startDrag(point);
       dragRevision++;
       placement = "DRAGGING";
+      window.desktopPet.voiceEvent?.({ kind: "state", behavior: state, dragging: true, menuOpen });
       presentationMoving = state === "MOVE";
       applyResolvedPresentation(performance.now());
       return snapshot;
@@ -1537,6 +1550,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   });
   window.desktopPet.onContextMenuVisibilityChanged((open) => {
     menuOpen = open;
+    window.desktopPet.voiceEvent?.({ kind: "state", behavior: state, dragging: placement === "DRAGGING", menuOpen });
     if (open) autonomousMoveRequests.invalidate();
     if (!behaviorScheduler) return;
     if (open) {
@@ -1560,9 +1574,23 @@ async function boot(): Promise<DesktopDiagnostics> {
   app.ticker.add(() => advancePet(app.ticker.deltaMS / 1000));
 
   window.spineDesktop = {
+    expireInactivityForVerification: (decide = true) => {
+      lastActivityAt = performance.now() - behaviorConfig.sleepAfterMs - 1000;
+      lastSitAt = lastActivityAt + 1;
+      enterState("IDLE");
+      clearStateTimer();
+      if (decide) runAutomaticBehavior();
+      return { state, voicePlaybackActive, inactivityMs: inactivityMs() };
+    },
+    setVoicePlaybackActive: active => {
+      if (typeof active !== "boolean") throw new Error("Invalid voice playback state");
+      const wasActive = voicePlaybackActive;
+      voicePlaybackActive = active;
+      if (wasActive && !active && rendererSessionActive && (state === "IDLE" || state === "SIT")) scheduleAutomaticBehavior();
+    },
     getRuntimeHealth: () => {
       const track = pet.state.getCurrent(0);
-      return {state,placement,dragging:isDragActive(),animation:track?.animation.name,trackTime:track?.trackTime,
+      return {state,placement,dragging:isDragActive(),voicePlaybackActive,animation:track?.animation.name,trackTime:track?.trackTime,
         duration:track?.animation.duration,specialPending:!!activeSpecialCycle,modelFitScale,
         bounds:rectangleData(pet.getBounds()),viewport:{width:app.screen.width,height:app.screen.height},runtimeErrors:[...runtimeErrors]};
     },
@@ -2056,6 +2084,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       const userScaleBefore = scaleTarget;
       const displayScaleBefore = pet.scale.y;
       const localAnchorBefore = { x: pet.position.x, y: pet.position.y };
+      const facingBefore = facing;
       const eventOptions = {
         bubbles: true,
         button: 0,
@@ -2108,6 +2137,8 @@ async function boot(): Promise<DesktopDiagnostics> {
         displayScaleAfter: pet.scale.y,
         localAnchorBefore,
         localAnchorAfter: { x: pet.position.x, y: pet.position.y },
+        facingBefore,
+        facingAfter: facing,
         runtimeErrors: [...runtimeErrors],
       };
     },

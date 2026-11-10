@@ -4,7 +4,6 @@ import {
   dialog,
   ipcMain,
   Menu,
-  nativeImage,
   protocol,
   screen,
   Tray,
@@ -12,6 +11,7 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { APP_ICON_PATH } from "./app-icons.js";
 import { assetFileResponse } from "./asset-protocol.js";
 import { loadLocalCharacterPackage, localManifestPath } from "./local-package.js";
 import { assertPrtsUrl } from "./prts.js";
@@ -24,6 +24,7 @@ import { inspectAndExerciseRuntime, type RuntimeDiagnostics } from "./runtime-va
 import { validateManifestFile } from "./validator.js";
 import {
   advanceHorizontalPosition,
+  initialDesktopPosition,
   DESKTOP_WINDOW_GEOMETRY,
   desktopWindowOptions,
   expandedContentBounds,
@@ -32,7 +33,7 @@ import {
 } from "./desktop-window.js";
 import { BEHAVIOR_CONFIG, type MoveDirection } from "./fsm.js";
 import { schedulerQueryFromEnvironment } from "./scheduler-mode.js";
-import { parseCliOptions } from "./cli.js";
+import { parseStartupOptions } from "./cli.js";
 import { DEFAULT_USER_SCALE, PRODUCTION_SCALE } from "./pose-ground.js";
 import {
   calculateEffectiveScale,
@@ -68,7 +69,6 @@ import {
 } from "./desktop-drag.js";
 import {
   loadActivityAreaMode,
-  loadDesktopHomeAnchor,
   loadDesktopPosition,
   restoreDesktopPosition,
   saveActivityAreaMode,
@@ -117,6 +117,7 @@ import {
 } from "./desktop-special-window-transaction.js";
 import { DesktopWindowTransactionGuard } from "./desktop-window-transaction.js";
 import { startProductMode } from "./product/product-entry.js";
+import type { DesktopVoiceEvent } from "./voice/product-voice.js";
 import { claimProductSingleInstance } from "./product/product-single-instance.js";
 import { createAcceptanceDownloadFetch } from "./product/acceptance-download-proxy.js";
 import type { ProductDesktopMenuController } from "./product/product-desktop-menu.js";
@@ -145,7 +146,12 @@ function cliArgs(): string[] {
   return marker >= 0 ? process.argv.slice(marker + 1) : process.argv.slice(1);
 }
 
-const startupOptions = parseCliOptions(cliArgs());
+const startupOptions = parseStartupOptions(cliArgs(), app.isPackaged);
+if (app.isPackaged) {
+  app.setPath("userData", app.commandLine.getSwitchValue("user-data-dir")
+    || join(app.getPath("appData"), "rhodes-island-operator-residence-terminal"));
+  app.setAppUserModelId("local.spinepet.rhodes-island-terminal");
+}
 if (startupOptions.command.startsWith("verify-installed")) {
   app.setPath("userData", join(projectRoot, ".cache", `installed-audit-${Date.now()}`));
 }
@@ -291,6 +297,7 @@ async function openDebugPlayer(
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const win = new BrowserWindow({
     width: 1120,
+    icon: APP_ICON_PATH,
     height: 760,
     show: false,
     backgroundColor: "#15181d",
@@ -512,6 +519,8 @@ interface DesktopDragVerification {
   displayScaleAfter: number;
   localAnchorBefore: Point;
   localAnchorAfter: Point;
+  facingBefore: MoveDirection;
+  facingAfter: MoveDirection;
   runtimeErrors: string[];
 }
 
@@ -742,11 +751,7 @@ function installDesktopPresence(
 }
 
 function createDesktopTrayHandle(): DesktopTrayHandle {
-  const icon = nativeImage.createFromPath(
-    join(projectRoot, "assets", "app", "spinepet-tray.png"),
-  ).resize({ width: 32 });
-  if (icon.isEmpty()) throw new Error("Unable to create tray icon");
-  const tray = new Tray(icon);
+  const tray = new Tray(APP_ICON_PATH);
   return {
     setToolTip: (tooltip) => tray.setToolTip(tooltip),
     setMenu: (items) => tray.setContextMenu(Menu.buildFromTemplate(items.map((item) => {
@@ -1002,6 +1007,7 @@ function installDesktopContextMenu(
     onChangeCharacter?: () => void;
     onSelectActivityAreaMode?: (mode: ActivityAreaMode) => void;
     onExit?: () => void;
+    getVoice?: () => ReturnType<ProductDesktopMenuController["voiceControls"]>;
   } = {},
 ): () => void {
   const onShowContextMenu = async (event: Electron.IpcMainEvent): Promise<void> => {
@@ -1011,6 +1017,7 @@ function installDesktopContextMenu(
     const menu = Menu.buildFromTemplate(desktopContextMenuTemplate(
       {
         currentScale: getUserScale(),
+        voice: options.getVoice?.(),
         currentActivityAreaMode: getActivityAreaMode(),
         manualDnd: disturbance.snapshot().manualDnd,
         switchAllowed,
@@ -1350,12 +1357,14 @@ type ActiveDesktopRuntime = ProductionDesktopSessionRuntime<PreparedDesktopModel
 
 interface ProductDesktopBootstrap {
   start(services: {
-    factory: ProductionDesktopSessionFactory<PreparedDesktopModel, BrowserWindow>;
+    factory: Pick<ProductionDesktopSessionFactory<PreparedDesktopModel, BrowserWindow>, "create">;
     requestDesktopExit(): Promise<void>;
     setSessionExitStop(stop: () => void): void;
     setExitRequest(request: () => void): void;
     setRecoveryRequest(request: () => Promise<{ accepted: boolean; reason?: string }>): void;
     setDesktopMenu(controller: ProductDesktopMenuController): void;
+    setVoiceEvents(listener: (event: DesktopVoiceEvent) => void): void;
+    setVoicePlayback(active: boolean): Promise<void>;
   }): Promise<void>;
 }
 
@@ -1416,6 +1425,7 @@ async function promptForCharacterName(parent: BrowserWindow): Promise<string | u
   if (parent.isDestroyed()) return undefined;
   const promptWindow = new BrowserWindow({
     parent,
+    icon: APP_ICON_PATH,
     modal: true,
     width: 390,
     height: 190,
@@ -1483,6 +1493,8 @@ async function openSwitchableDesktopPreview(
   let productSessionExitStop: (() => void) | undefined;
   let productRecoveryRequest: (() => Promise<{ accepted: boolean; reason?: string }>) | undefined;
   let productDesktopMenu: ProductDesktopMenuController | undefined;
+  let productVoiceEvents: ((event: DesktopVoiceEvent) => void) | undefined;
+  let activeVoiceWindow: BrowserWindow | undefined;
   const exitController = new DesktopExitController({
     stopSessionRebuild: () => {
       transaction?.stop();
@@ -1655,7 +1667,7 @@ async function openSwitchableDesktopPreview(
       if (exitController.exiting) throw new Error("Desktop application is exiting");
       installAssetProtocol(prepared.localPackage.modelDir);
       const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
-      const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
+      const win = session.start(() => new BrowserWindow({ ...desktopWindowOptions(preload), icon: APP_ICON_PATH }));
       activationExitSession = {
         stopListeners: () => session.stopControllers(),
         savePosition: async () => {
@@ -1684,19 +1696,8 @@ async function openSwitchableDesktopPreview(
         width: Math.max(0, displayWorkArea.width - 4),
         height: Math.max(0, displayWorkArea.height - 4),
       };
-      const savedPosition = await loadDesktopPosition(
-        positionFile,
-        prepared.request,
-        {
-          characterName: prepared.request.characterName,
-          skinName: prepared.request.skinName,
-          modelName: prepared.request.modelType,
-        },
-      );
-      const savedHomeAnchor = await loadDesktopHomeAnchor(positionFile, prepared.request);
       if (exitController.exiting) throw new Error("Desktop application is exiting");
-      const initialPosition = restoreDesktopPosition(
-        savedPosition,
+      const initialPosition = initialDesktopPosition(
         DESKTOP_WINDOW_GEOMETRY,
         placementArea,
       );
@@ -1723,6 +1724,26 @@ async function openSwitchableDesktopPreview(
           fullscreenOwner,
         )
       ));
+      session.install(() => {
+        let state = { behavior: "IDLE", dragging: false, menuOpen: false };
+        const publish = (kind: DesktopVoiceEvent["kind"] = "state") => {
+          if (!win.isDestroyed()) productVoiceEvents?.({ ...state, kind, visible: win.isVisible(), dnd: disturbance.snapshot().effectiveMode === "DND" });
+        };
+        const receive = (event: Electron.IpcMainEvent, value: unknown) => {
+          if (event.sender !== win.webContents || !value || typeof value !== "object") return;
+          const record = value as Record<string, unknown>;
+          if (!["IDLE", "MOVE", "INTERACT", "SIT", "SLEEP", "SPECIAL"].includes(String(record.behavior))
+            || typeof record.dragging !== "boolean" || typeof record.menuOpen !== "boolean"
+            || (record.kind !== "state" && record.kind !== "interaction")) return;
+          state = { behavior: String(record.behavior), dragging: record.dragging, menuOpen: record.menuOpen };
+          publish(record.kind);
+        };
+        ipcMain.on("desktop:voice-event", receive);
+        const publishState = () => publish();
+        win.on("hide", publishState); win.on("show", publishState);
+        const timer = setInterval(publish, 500);
+        return { dispose: () => { if (activeVoiceWindow === win) activeVoiceWindow = undefined; clearInterval(timer); ipcMain.removeListener("desktop:voice-event", receive); win.removeListener("hide", publishState); win.removeListener("show", publishState); } };
+      });
       const renderer = join(projectRoot, "dist", "renderer", "desktop.html");
       let activityArea: DesktopActivityAreaSession | undefined;
       let movement: DesktopMovementController | undefined;
@@ -1757,30 +1778,24 @@ async function openSwitchableDesktopPreview(
           if (desktopDiagnostics.runtimeErrors.length) {
             throw new Error(`desktop renderer runtime errors:\n${desktopDiagnostics.runtimeErrors.join("\n")}`);
           }
+          activeVoiceWindow = win;
         },
         complete: async () => {
       if (!desktopDiagnostics) throw new Error("Desktop renderer did not publish diagnostics");
-      if (savedPosition) {
-        const restoredPosition = restoreDesktopPosition(
-          savedPosition,
-          DESKTOP_WINDOW_GEOMETRY,
-          placementArea,
-          desktopDiagnostics.interactionBounds,
-        );
-        const currentBounds = win.getContentBounds();
-        if (currentBounds.x !== restoredPosition.x || currentBounds.y !== restoredPosition.y) {
-          win.setContentBounds({ ...currentBounds, ...restoredPosition }, false);
-          mousePassthrough.refresh();
-        }
+      const relaxBounds = mousePassthrough.relaxInteractionBounds ?? desktopDiagnostics.interactionBounds;
+      const defaultPosition = initialDesktopPosition(DESKTOP_WINDOW_GEOMETRY, placementArea, relaxBounds);
+      const currentBounds = win.getContentBounds();
+      if (currentBounds.x !== defaultPosition.x || currentBounds.y !== defaultPosition.y) {
+        win.setContentBounds({ ...currentBounds, ...defaultPosition }, false);
+        mousePassthrough.refresh();
       }
       const currentNormalBounds = win.getContentBounds();
-      const savedPositionWasClamped = savedPosition !== undefined
-        && (currentNormalBounds.x !== savedPosition.x || currentNormalBounds.y !== savedPosition.y);
       activityArea = new DesktopActivityAreaSession(
         activityAreaPreference,
         { x: currentNormalBounds.x, y: currentNormalBounds.y },
-        mousePassthrough.relaxInteractionBounds ?? desktopDiagnostics.interactionBounds,
-        savedPositionWasClamped ? undefined : savedHomeAnchor,
+        relaxBounds,
+        undefined,
+        scaleController.userScale,
       );
       if (!movement) throw new Error("Desktop movement handler was not installed before Renderer boot");
       const activeArea = activityArea;
@@ -1817,6 +1832,7 @@ async function openSwitchableDesktopPreview(
             ) as InteractionSnapshot;
             return snapshot.state !== "SPECIAL" && snapshot.state !== "INTERACT";
           },
+          getVoice: () => productDesktopMenu?.voiceControls(),
           getSkins: () => {
             if (productBootstrap) {
               return productDesktopMenu?.skinOptions(prepared.request).map((option) => ({
@@ -1926,12 +1942,18 @@ async function openSwitchableDesktopPreview(
 
   if (productBootstrap) {
     await productBootstrap.start({
-      factory: sessionFactory,
+      factory: { create: activate },
       requestDesktopExit: () => exitController.requestExit(),
       setSessionExitStop: (stop) => { productSessionExitStop = stop; },
       setExitRequest: (request) => { productExitRequest = request; },
       setRecoveryRequest: (request) => { productRecoveryRequest = request; },
       setDesktopMenu: (controller) => { productDesktopMenu = controller; },
+      setVoiceEvents: listener => { productVoiceEvents = listener; },
+      setVoicePlayback: async active => {
+        const win = activeVoiceWindow;
+        if (!win || win.isDestroyed()) { if (active) throw new Error("Desktop voice target unavailable"); return; }
+        await win.webContents.executeJavaScript(`window.spineDesktop.setVoicePlaybackActive(${active ? "true" : "false"})`, true);
+      },
     });
     return;
   }
@@ -2021,7 +2043,7 @@ async function openDesktopPreview(
   fullscreenOwner.start();
   const localPackage = await loadDebugPackage(name, skin, modelType);
   const preload = join(projectRoot, "dist", "renderer", "desktop-preload.cjs");
-  const win = session.start(() => new BrowserWindow(desktopWindowOptions(preload)));
+  const win = session.start(() => new BrowserWindow({ ...desktopWindowOptions(preload), icon: APP_ICON_PATH }));
   const mousePassthrough = session.install(() => installDesktopMousePassthrough(win));
   const presence = session.install(() => installDesktopPresence(
     win,
@@ -2327,11 +2349,14 @@ async function openDesktopPreview(
     throw new Error(`desktop MOVE did not change window x: ${beforeMove.x} -> ${afterMove.x}`);
   }
   const verifiedWorkArea = screen.getPrimaryDisplay().workArea;
-  if (afterMove.x < verifiedWorkArea.x
-    || afterMove.x + afterMove.width > verifiedWorkArea.x + verifiedWorkArea.width
-    || afterMove.y < verifiedWorkArea.y
-    || afterMove.y + afterMove.height > verifiedWorkArea.y + verifiedWorkArea.height) {
-    throw new Error(`desktop window escaped workArea: ${JSON.stringify(afterMove)} vs ${JSON.stringify(verifiedWorkArea)}`);
+  // Movement is constrained by the visible character; transparent padding may leave the screen.
+  const body = mousePassthrough.interactionBounds;
+  if (!body
+    || afterMoveContent.x + body.x < verifiedWorkArea.x - 1
+    || afterMoveContent.x + body.x + body.width > verifiedWorkArea.x + verifiedWorkArea.width + 1
+    || afterMoveContent.y + body.y < verifiedWorkArea.y - 1
+    || afterMoveContent.y + body.y + body.height > verifiedWorkArea.y + verifiedWorkArea.height + 1) {
+    throw new Error(`desktop character escaped workArea: ${JSON.stringify({ content: afterMoveContent, body })} vs ${JSON.stringify(verifiedWorkArea)}`);
   }
   const specialVerificationUserScale = 1.25;
   const specialNormalGeometry = normalWindowGeometry(specialVerificationUserScale);
@@ -2645,6 +2670,13 @@ async function openDesktopPreview(
       },
       dragVerification.interactionBoundsBefore,
     );
+    // Reversing facing mirrors the skeleton origin around the content center.
+    const expectedLocalAnchor = {
+      x: dragVerification.facingAfter === dragVerification.facingBefore
+        ? dragVerification.localAnchorBefore.x
+        : beforeDrag.width - dragVerification.localAnchorBefore.x,
+      y: dragVerification.localAnchorBefore.y,
+    };
     if (dragVerification.stateBefore !== "MOVE"
       || dragVerification.stateAfter !== "IDLE"
       || dragVerification.stateAfterCooldownProbe !== "IDLE"
@@ -2653,7 +2685,7 @@ async function openDesktopPreview(
       || dragVerification.userScaleAfter !== dragScale
       || dragVerification.displayScaleBefore !== PRODUCTION_SCALE * (dragScale * diagnostics.modelFitScale)
       || dragVerification.displayScaleAfter !== PRODUCTION_SCALE * (dragScale * diagnostics.modelFitScale)
-      || !samePoint(dragVerification.localAnchorBefore, dragVerification.localAnchorAfter, 0.01)
+      || !samePoint(expectedLocalAnchor, dragVerification.localAnchorAfter, 0.01)
       || !sameBounds(afterDrag, expectedDragBounds, 1)
       || afterDrag.width !== beforeDrag.width
       || afterDrag.height !== beforeDrag.height
@@ -2815,6 +2847,8 @@ async function main(): Promise<void> {
         setExitRequest,
         setRecoveryRequest,
         setDesktopMenu,
+        setVoiceEvents,
+        setVoicePlayback,
       }) => {
         await startProductMode({
           projectRoot,
@@ -2824,6 +2858,8 @@ async function main(): Promise<void> {
           setExitRequest,
           setRecoveryRequest,
           setDesktopMenu,
+          setVoiceEvents,
+          setVoicePlayback,
           createCharacterResolver: (assetsRoot) => new PrtsCharacterResolver({
             assetsRoot,
             loadPage: loadPrtsCharacterPage,

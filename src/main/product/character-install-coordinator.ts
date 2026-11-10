@@ -17,6 +17,7 @@ export interface CharacterInstallCoordinatorOptions {
   state: ProductStateStore;
   resolveCharacter(searchId: string): TrustedCharacterSelection | undefined;
   install: DownloadJobInstaller;
+  installVoice?(selection: TrustedCharacterSelection, signal: AbortSignal, installedSkins: readonly string[]): Promise<"READY" | "PARTIAL" | "FAILED">;
   createJobId?(): string;
   reportError?(error: unknown): void;
 }
@@ -186,6 +187,17 @@ export class CharacterInstallCoordinator {
         canCancel: false,
         currentCanCancel: false,
       });
+      if (this.options.installVoice && current.installedCount > 0) {
+        this.#publish({ ...this.options.state.snapshot().characterInstall, voiceStatus: "DOWNLOADING", canCancel: true, currentCanCancel: true });
+        try {
+          const installedSkins = [...new Set(current.items.filter(item => item.status === "INSTALLED" || item.status === "ALREADY_INSTALLED").map(item => item.identity.skinId))];
+          const voiceStatus = await this.options.installVoice(selection, active.controller.signal, installedSkins);
+          this.#publish({ ...this.options.state.snapshot().characterInstall, voiceStatus, canCancel: false, currentCanCancel: false });
+        } catch (error) {
+          this.#publish({ ...this.options.state.snapshot().characterInstall, voiceStatus: active.controller.signal.aborted ? "CANCELLED" : "FAILED", canCancel: false, currentCanCancel: false });
+          if (!active.controller.signal.aborted) this.options.reportError?.(error);
+        }
+      }
     } catch (error) {
       if (this.#active !== active) return;
       this.options.reportError?.(error);

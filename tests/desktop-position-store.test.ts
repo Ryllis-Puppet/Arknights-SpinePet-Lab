@@ -170,7 +170,7 @@ describe("desktop position persistence", () => {
       { x: Number.NaN, y: 200 },
       { width: 600, height: 650 },
       { x: 100, y: 20, width: 1_200, height: 800 },
-    )).toEqual({ x: 400, y: 170 });
+    )).toEqual({ x: 700, y: 170 });
   });
 
   it("restores an edge placement while keeping the character bounds visible", () => {

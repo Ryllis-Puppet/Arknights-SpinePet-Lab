@@ -9,6 +9,11 @@ export interface CliOptions {
   stage3Fault?: string;
 }
 
+/** Installed applications always open the manager; CLI tools remain development-only. */
+export function parseStartupOptions(args: string[], isPackaged: boolean): CliOptions {
+  return parseCliOptions(isPackaged ? ["product"] : args);
+}
+
 export function parseCliOptions(args: string[]): CliOptions {
   let index = 0;
   const command = args[index] && !args[index]!.startsWith("--")

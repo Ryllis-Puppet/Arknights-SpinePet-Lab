@@ -6,6 +6,13 @@ import type {
 } from "../src/main/product/product-state.js";
 
 describe("management search view model", () => {
+  it("shows keyword candidates without enabling an install until one is resolved", () => {
+    const view = toManagementSearchView({ phase: "MATCHES", query: "阿米", requestId: "r", searchId: "names",
+      candidates: ["阿米娅", "阿米娅(医疗)"], result: null, error: null });
+    expect(view.message).toBe("找到 2 位匹配干员，请选择一位查看可安装资源。");
+    expect(view.install.actionDisabled).toBe(true);
+    expect(view.skins).toEqual([]);
+  });
   it("renders Character → Skin with only base models and one character install action", () => {
     const search = baseSearch();
     expect(toManagementSearchView(search, [], idleInstall(), false)).toEqual({

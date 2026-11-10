@@ -25,11 +25,40 @@ export function parseCharacterPage(html: string, requestedName: string): {
     throw new Error(`PRTS 返回了异常的角色内部 ID: ${internalId}`);
   }
   const title =
-    html
+    canonicalPageTitle(html) ?? html
       .match(/<h1\b[^>]*\bid=["']firstHeading["'][^>]*>([\s\S]*?)<\/h1>/i)?.[1]
       ?.replace(/<[^>]+>/g, "")
       .trim() ?? requestedName;
   return { title, internalId };
+}
+
+function canonicalPageTitle(html: string): string | undefined {
+  // MediaWiki's display heading can be overridden independently of file titles.
+  // Read only its JSON page configuration; never execute downloaded scripts.
+  const start = /\bRLCONF\s*=\s*/.exec(html);
+  if (!start) return undefined;
+  const offset = start.index + start[0].length;
+  if (html[offset] !== "{") throw new Error("PRTS 页面规范名称元数据不是对象");
+  let depth = 0, quoted = false, escaped = false;
+  for (let i = offset; i < html.length; i++) {
+    const character = html[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === '"') quoted = false;
+    } else if (character === '"') quoted = true;
+    else if (character === "{") depth++;
+    else if (character === "}" && --depth === 0) {
+      let title: unknown;
+      try { title = (JSON.parse(html.slice(offset, i + 1)) as Record<string, unknown>).wgTitle; }
+      catch { throw new Error("PRTS 页面规范名称元数据无法解析"); }
+      if (typeof title !== "string" || !title.trim() || title.length > 160 || /[<>\u0000-\u001f]/.test(title)) {
+        throw new Error("PRTS 页面规范名称无效");
+      }
+      return title.trim();
+    }
+  }
+  throw new Error("PRTS 页面规范名称元数据不完整");
 }
 
 export function spineMetaUrl(internalId: string): string {

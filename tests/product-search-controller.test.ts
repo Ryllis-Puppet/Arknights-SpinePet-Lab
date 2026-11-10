@@ -5,6 +5,53 @@ import { ProductStateStore } from "../src/main/product/product-state.js";
 import type { ResolvedCharacter } from "../src/main/types.js";
 
 describe("ProductSearchController", () => {
+  it("lists name fragments without resolving until a trusted candidate is chosen", async () => {
+    const state = new ProductStateStore("legacy");
+    const resolve = vi.fn(async (name: string) => ({ ...characterFixture(), name }));
+    let serial = 0;
+    const controller = new ProductSearchController({ state, resolver: { resolve },
+      findCandidates: async () => ["阿米娅", "阿米娅(医疗)", "阿米娅(近卫)"],
+      createSearchId: () => `keyword-${++serial}` });
+    controller.search("query-fragment", "阿米");
+    await vi.waitFor(() => expect(state.snapshot().search.phase).toBe("MATCHES"));
+    expect(resolve).not.toHaveBeenCalled();
+    expect(controller.trustedCharacterSelection("keyword-1")).toBeUndefined();
+    const snapshot = state.snapshot(); snapshot.search.candidates![0] = "伪造";
+    expect(controller.choose("bad-choice", "keyword-1", "伪造")).toEqual({ accepted: false, reason: "invalid-candidate" });
+    expect(controller.choose("good-choice", "keyword-1", "阿米娅(医疗)")).toEqual({ accepted: true });
+    await vi.waitFor(() => expect(state.snapshot().search.phase).toBe("SUCCEEDED"));
+    expect(resolve).toHaveBeenCalledWith("阿米娅(医疗)", expect.any(AbortSignal));
+    expect(state.snapshot().search.result?.characterName).toBe("阿米娅(医疗)");
+  });
+
+  it("rejects a previous keyword's candidates after a new search starts", async () => {
+    const state = new ProductStateStore("legacy");
+    const resolve = vi.fn(async () => characterFixture());
+    let serial = 0;
+    const controller = new ProductSearchController({ state, resolver: { resolve },
+      findCandidates: async query => query === "阿米" ? ["阿米娅"] : ["银灰"],
+      createSearchId: () => `keyword-${++serial}` });
+    controller.search("old-query", "阿米");
+    await vi.waitFor(() => expect(state.snapshot().search.phase).toBe("MATCHES"));
+    controller.search("new-query", "银");
+    expect(controller.choose("stale-choice", "keyword-1", "阿米娅")).toEqual({ accepted: false, reason: "invalid-candidate" });
+    await vi.waitFor(() => expect(state.snapshot().search.candidates).toEqual(["银灰"]));
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("cancels keyword discovery and ignores its late names", async () => {
+    const state = new ProductStateStore("legacy");
+    let finish!: (names: string[]) => void;
+    let signal!: AbortSignal;
+    const controller = new ProductSearchController({ state, resolver: { resolve: async () => characterFixture() },
+      findCandidates: async (_query, parent) => { signal = parent; return new Promise(resolve => { finish = resolve; }); } });
+    controller.search("cancel-fragment", "阿米");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    controller.cancel("cancel-fragment"); finish(["阿米娅"]);
+    await Promise.resolve();
+    expect(signal.aborted).toBe(true);
+    expect(state.snapshot().search.phase).toBe("CANCELLED");
+  });
   it("publishes only trusted base models and never selects front or back resources", async () => {
     const state = new ProductStateStore("legacy");
     state.update((current) => ({

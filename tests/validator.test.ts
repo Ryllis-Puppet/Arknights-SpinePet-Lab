@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { validateManifest } from "../src/main/validator.js";
@@ -12,6 +12,27 @@ afterEach(async () => {
 });
 
 describe("validateManifest", () => {
+  it.each(["html", "truncated", "corrupt"])("rejects %s texture content even when its recorded digest matches", async (kind) => {
+    const root = await mkdtemp(join(process.cwd(), ".cache", "texture-validator-"));
+    created.push(root);
+    await cp(join(process.cwd(), "assets/characters/银灰/默认/基建"), root, { recursive: true });
+    const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8")) as CharacterManifest;
+    const name = manifest.textures[0]!;
+    const original = await readFile(join(root, name));
+    const bytes = kind === "html" ? Buffer.from("<html>CDN failure</html>") : kind === "truncated" ? original.subarray(0, 64) : Buffer.from(original);
+    if (kind === "corrupt") bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
+    await writeFile(join(root, name), bytes);
+    const entry = manifest.files.find(file => file.file === name)!;
+    entry.bytes = bytes.length;
+    entry.sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(await validateManifest(manifest, root)).toEqual(expect.arrayContaining([expect.stringContaining("PNG") ]));
+  });
+
+  it("accepts fully decodable real textures", async () => {
+    const root = join(process.cwd(), "assets/characters/银灰/默认/基建");
+    const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8")) as CharacterManifest;
+    expect(await validateManifest(manifest, root)).toEqual([]);
+  });
   it("does not begin resource validation after preparation is cancelled", async () => {
     const controller = new AbortController();
     controller.abort(new DOMException("exit", "AbortError"));

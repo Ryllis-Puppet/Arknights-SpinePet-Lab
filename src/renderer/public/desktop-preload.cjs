@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("desktopPet", {
+  voiceEvent(value) { ipcRenderer.send("desktop:voice-event", value); },
   setInteractionBounds(bounds) {
     ipcRenderer.send("desktop:set-interaction-bounds", bounds);
   },

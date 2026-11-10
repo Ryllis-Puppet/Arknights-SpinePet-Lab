@@ -17,6 +17,8 @@ export type SwitchReadiness = {
 
 export interface SwitchableDesktopSession<TPrepared> {
   readonly prepared: TPrepared;
+  readonly closed?: boolean;
+  onClosed?(listener: () => void): () => void;
   beginSwitch(): Promise<SwitchReadiness>;
   cancelSwitch(): Promise<void>;
   savePosition(): Promise<void>;
@@ -141,8 +143,8 @@ export class DesktopModelSwitchTransaction<TPrepared> {
         replacementLease?.release();
       }
     } finally {
-      if (paused && !this.#stopped) await previous.cancelSwitch();
-      this.#switching = false;
+      try { if (paused && !this.#stopped) await previous.cancelSwitch(); }
+      finally { this.#switching = false; }
     }
   }
 }

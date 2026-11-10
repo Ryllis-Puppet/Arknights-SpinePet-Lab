@@ -3,16 +3,24 @@ import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promis
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { assertPrtsUrl } from "./prts.js";
+import { waitForShared } from "./abortable.js";
 
 const USER_AGENT =
   "Rhodes-Island-Operator-Residence-Terminal/0.1 (+local cache; low-rate PRTS Wiki client)";
 let lastRequestAt = 0;
+let requestQueue = Promise.resolve();
 
 async function rateLimit(signal?: AbortSignal): Promise<void> {
-  const wait = Math.max(0, 350 - (Date.now() - lastRequestAt));
-  if (wait) await delay(wait, undefined, { signal });
   signal?.throwIfAborted();
-  lastRequestAt = Date.now();
+  const turn = requestQueue.then(async () => {
+    signal?.throwIfAborted();
+    const wait = Math.max(0, 350 - (Date.now() - lastRequestAt));
+    if (wait) await delay(wait, undefined, { signal });
+    signal?.throwIfAborted();
+    lastRequestAt = Date.now();
+  });
+  requestQueue = turn.catch(() => {});
+  return waitForShared(turn, signal);
 }
 
 export async function fetchPrts(urlValue: string, signal?: AbortSignal): Promise<Response> {

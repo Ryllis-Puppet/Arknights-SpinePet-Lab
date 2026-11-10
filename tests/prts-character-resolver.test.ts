@@ -9,6 +9,23 @@ afterEach(() => {
 });
 
 describe("PrtsCharacterResolver", () => {
+  it.each(["圣约送葬人", "Executor the Ex Foedere"])("resolves %s to the canonical name for all skin resource paths", async query => {
+    const html = `<script>RLCONF={"wgTitle":"圣约送葬人"};</script>${pageFixture("char_1032_excu2", "Executor the Ex Foedere")}`;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      name: "char_1032_excu2", prefix: "https://torappu.prts.wiki/assets/char_spine/char_1032_excu2/",
+      skin: Object.fromEntries(["默认", "众志归一", "蒸汽寻踪者"].map(skin => [skin, { 基建: { file: `${skin}/build`, skin } }])),
+    }))));
+    const resolver = new PrtsCharacterResolver({ assetsRoot: "C:/controlled/character-packages",
+      loadPage: async () => ({ finalUrl: "https://prts.wiki/w/圣约送葬人", html }) });
+    const result = await resolver.resolve(query);
+    expect(result.name).toBe("圣约送葬人");
+    expect(result.skins).toHaveLength(3);
+    for (const skin of result.skins) for (const model of skin.models) {
+      expect(model.characterName).toBe("圣约送葬人");
+      expect(model.localPackagePath).toContain("圣约送葬人");
+      expect(model.localPackagePath).not.toContain("Executor");
+    }
+  });
   it("resolves an exact character name through the existing page and meta pipeline", async () => {
     const loadPage = vi.fn(async (url: string) => ({
       finalUrl: url,

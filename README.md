@@ -1,8 +1,28 @@
 # 罗德岛干员驻留终端
 
+维护入口：[项目导航](docs/PROJECT_MAP.md) · [2026-11-10 代码审查](docs/audits/2026-11-10-project-review.md) · [逐项修复记录](docs/audits/2026-11-10-fixes.md)
+
 Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页读取模型 ID，从 PRTS 官方子域获取模型元数据，下载并缓存原始 `.skel` / `.atlas` / atlas 中声明的全部纹理页，再用 Spine 3.8 WebGL runtime 实时播放。
 
-> 本项目不包含、也不会提交游戏素材。下载的素材只进入本地 `assets/characters/`，该目录已被 Git 忽略。角色素材版权归其权利人所有。
+> 本项目不提交角色模型和语音素材。下载的角色素材只进入本地缓存，`assets/characters/` 已被 Git 忽略。应用使用罗德岛标志作为图标，[来源及生成方式](assets/app/README.md) 已记录。标志及角色素材版权归其权利人所有。
+
+## Windows 安装版
+
+安装文件位于 `release/RhodesIslandTerminal-0.1.0-x64-Setup.exe`，适用于 Windows 10/11 x64。运行安装向导选择目录，之后从桌面或开始菜单启动“罗德岛干员驻留终端”。无需安装 Node.js；首次打开管理中心后，在 OPERATORS 中搜索并下载角色，下载需要网络。关闭管理中心后程序继续留在托盘，从托盘菜单退出。
+
+安装包未配置代码签名证书，Windows 可能提示未知发布者。正式公开分发前仍需核实 Spine 和游戏素材授权，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+
+设置、角色和语音保存在 `%APPDATA%/rhodes-island-operator-residence-terminal/`；卸载默认保留这些数据，重新安装后可继续使用。通过 Windows“已安装的应用”卸载。正式版与开发入口默认的 `%APPDATA%/Electron/` 数据分离，不自动迁移开发缓存。物理锁屏、设备热切换和长时间运行等未完成的人工专项见 [语音验收](docs/product/VOICE_ACCEPTANCE.md)。
+
+维护者打包：
+
+```powershell
+npm.cmd ci
+npm.cmd run verify
+npm.cmd run dist:win
+```
+
+打包会生成第三方许可汇总、构建应用，再由 electron-builder 生成用户级 NSIS 安装向导。仅打包运行目录和图标，不包含本地下载的模型、语音、缓存和测试资料。首次打包需要联网下载 Electron/NSIS 工具。详见 [发布记录](docs/releases/0.1.0.md)。
 
 ## 当前使用
 
@@ -22,7 +42,15 @@ P1.0 产品外壳使用独立入口；它启动普通管理中心和 app-level T
 npm.cmd run product
 ```
 
-关闭管理中心不会退出应用，可从 Tray 的“打开管理中心”重新打开；本阶段角色搜索、下载和启动尚未接入。
+关闭管理中心不会退出应用，可从 Tray 的“打开管理中心”重新打开。产品入口已接入角色管理及语音功能。
+
+在 OPERATORS → 添加干员中输入名称片段即可查找，例如“阿米”会列出阿米娅及其分支；选择匹配名称后查看并安装资源。只匹配名称，不匹配职业、阵营或昵称。首次查询读取 PRTS 干员分类目录，之后使用本地名称缓存；命令行入口仍使用完整角色名称。
+
+在当前干员详情底部选择 **VOICE**，可下载、切换配音语种及逐条试听；SYSTEM 提供语音总开关、音量、主动交谈和默认语种。托盘与桌宠右键菜单共享静音开关。
+
+语音以操作回应为主：有效点击与拖动结束可发声，上一句结束后即可再次回应；启动／切换干员后问候一次，普通及信赖／晋升后交谈随机等待 3～5 分钟播放。战斗、游戏养成提示、标题和节日纪念语音不纳入。勿扰、睡眠、隐藏和锁屏会按设计抑制桌宠语音，管理页手动试听遵守独立规则。
+
+新安装角色在模型资源提交后补所选语种；已安装角色升级后不会全量补包，首次使用请到 VOICE 下载。自动走动／特殊动作不重置闲聊倒计时，到期后等下次站定或坐下再说；停留在 VOICE 页会暂停桌宠语音，返回或最小化后重新计时。语音失败不阻止驻留。发声期间延后自动睡眠，结束／停止／失败后恢复原有睡眠判断，不重置空闲时间。时装语音按用户确认的规则严格关联：同一角色 ID、完整名称唯一相等，且 PRTS 模型表确有该皮肤。切换到有配套语音的皮肤时自动补当前语种；缺少该语种则使用同语种默认语音并说明，未知／歧义不模糊匹配。详细验证与剩余实机项目见 `docs/product/VOICE_ACCEPTANCE.md`。CLI `desktop` 实验入口保留原行为，语音从 `product` 入口使用。
 
 以上命令应在项目目录执行。若当前 PowerShell 位于其他目录，或系统执行策略禁止运行 `npm.ps1`，可直接使用不修改系统策略的完整命令：
 
@@ -50,7 +78,7 @@ v2.1 使用 Normal Activity / Special Clock / Rest Progression 三条独立 lane
 
 Disturbance Policy v1 与 Behavior/Placement/Interaction/Session 正交，只提供 `NORMAL / DND`。DND 继续允许 Relax、Sit、Sleep 与全部用户主动 Click/Drag/Menu/Scale/Model Switch，只禁止发起新的 Auto Move 与 Special；进入 DND 时正在运行的 Auto Move 原地停止并回 Relax，已经开始的 Special 正常完成。DND 中到期的 Special 保持 pending，解除后按 production `15s`、Debug Acceptance `5s` grace 等待下一个安全 Relax 再播放。Sit/Sleep 的 opportunity、cooldown、probability、retry 与 wake protection 不读取 DND。
 
-Desktop Activity Area v1 通过角色右键菜单提供“自由活动 / 附近活动”。FREE 完全沿用既有 workArea 与角色主体边界；NEARBY 只约束 Auto Move，以当前 ModelIdentity 的 Home Anchor 为中心，半径为 `2 × Relax Interaction Body Width`。Home Anchor 是 Relax 主体中心的桌面 world 坐标：Manual Drag End 与显式 FREE→NEARBY 会更新，Auto Move 不更新。活动模式全角色共享并跨重启保存；Home Anchor 按 `characterId + skinId + modelId` 隔离。DND 仍先决定能否发起 Move，Activity Area 不修改 Scheduler v2.1、Special、Sit/Sleep、Manual Drag 或 Presence。
+Desktop Activity Area v1 通过角色右键菜单提供“自由活动 / 附近活动”。FREE 完全沿用既有 workArea 与角色主体边界；NEARBY 只约束 Auto Move，以当前 ModelIdentity 的 Home Anchor 为中心，半径固定为 `150` 个 Electron 逻辑像素，75%、100%、125% 使用相同边界，并按 125% 的安全主体范围裁切屏幕边缘。Home Anchor 是 Relax 主体中心的桌面 world 坐标：Manual Drag End 与显式 FREE→NEARBY 会更新，Auto Move 不更新。活动模式全角色共享并跨重启保存；Home Anchor 按 `characterId + skinId + modelId` 隔离。产品启动或切换干员时，主体默认对齐主屏工作区右下角并建立新的 Home Anchor，不恢复旧拖拽位置；同一 Session 隐藏后再显示保留当前位置。DND 仍先决定能否发起 Move，Activity Area 不修改 Scheduler v2.1、Special、Sit/Sleep、Manual Drag 或 Presence。
 
 Windows 自动 DND 每 `750ms` 读取一次前台窗口矩形、其主显示器 bounds/workArea 与窗口状态；窗口覆盖 monitor bounds 才视为 fullscreen，只有 workArea 的最大化窗口不触发。进入和退出都要求连续两次一致采样；罗德岛干员驻留终端自身窗口、非主显示器窗口、不可见或最小化窗口均排除。实现使用系统 PowerShell + User32 seam，不增加 npm/native dependency。
 
@@ -88,7 +116,7 @@ PRTS resolver 会把原始 meta 标准化为 `Character → Skin → Model`。�
 - 角色页面和资源只允许 `prts.wiki` 及其子域；下载器在每一次请求前强制校验主机，并做串行限速和本地缓存。
 - `.atlas` 会被解析以发现真实 texture page，不假定只有一个 PNG。
 - 二次下载会先用旧 manifest 校验缓存；哈希匹配则复用，损坏时仅重新下载对应文件。
-- Spine runtime 的使用受 Esoteric Software Spine Runtimes License 约束。运行或分发本程序前，使用者必须确认自己拥有相应授权；本仓库不重新分发 runtime 源码。
+- Spine runtime 的使用受 Esoteric Software Spine Runtimes License 约束。构建产物包含运行所需的 runtime，原始许可随安装包提供；运行或分发本程序前须满足其授权条件。
 
 ## 开发
 

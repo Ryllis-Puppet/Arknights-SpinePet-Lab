@@ -7,6 +7,7 @@ import { assertPrtsUrl, characterPageUrl, parseCharacterPage } from "../prts.js"
 import type { PrtsCharacterPageLoader } from "../prts-character-resolver.js";
 import { parseOperatorEnglishName } from "./management-portrait.js";
 import { portraitRequest } from "./portrait-request.js";
+import { waitForShared } from "../abortable.js";
 
 export interface PortraitChoice { key: string; label: string; skinName: string }
 export interface OperatorAppearance { english: string; code: string; portraits: PortraitChoice[]; selected: string }
@@ -115,7 +116,10 @@ export class OperatorAppearanceStore {
       });
       if (!portraits.length) throw new Error("没有可用立绘");
       let codes:Record<string,string>={};
-      try { codes=await this.archiveCodes();if(!codes[name])codes=await this.archiveCodes(true); } catch { /* Optional display metadata must not block verified images. */ }
+      try {
+        codes = await waitForShared(this.archiveCodes(), signal);
+        if (!codes[name]) codes = await waitForShared(this.archiveCodes(true), signal);
+      } catch { /* Optional display metadata must not block verified images. */ }
       // A newly released role may not exist in an older local number index.
       signal?.throwIfAborted();
       let english="";try{english=parseOperatorEnglishName(page.html);}catch{}
@@ -163,7 +167,10 @@ export class OperatorAppearanceStore {
   async prepare(name: string, id: string, signal: AbortSignal, requiredSkin?: string): Promise<void> {
     let profile = await this.profile(name, id, signal);
     if (requiredSkin && !profile.portraits.some(p => p.skinName === requiredSkin)) profile = await this.profile(name, id, signal, true);
-    for (const asset of profile.portraits) { signal.throwIfAborted(); await this.asset(profile, asset, signal); }
+    for (const asset of profile.portraits) {
+      if (requiredSkin && asset.skinName !== requiredSkin) continue;
+      signal.throwIfAborted(); await this.asset(profile, asset, signal);
+    }
   }
   private async asset(profile: Profile, asset: PortraitAsset, signal?: AbortSignal): Promise<string> {
     if (signal) return this.loadAsset(profile, asset, signal);

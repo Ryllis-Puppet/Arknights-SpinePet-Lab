@@ -22,7 +22,7 @@ describe("Behavior Scheduler v2 profile", () => {
     expect(DEFAULT_BEHAVIOR_PROFILE.sitDwellMs).toEqual({ min: 12_000, max: 20_000 });
     expect(DEFAULT_BEHAVIOR_PROFILE.relaxWeights).toEqual({ stay: 45, move: 35 });
     expect(DEFAULT_BEHAVIOR_PROFILE.sitMinIdleMs).toBe(30_000);
-    expect(DEFAULT_BEHAVIOR_PROFILE.sleepMinIdleMs).toBe(300_000);
+    expect(DEFAULT_BEHAVIOR_PROFILE.sleepMinIdleMs).toBe(1_800_000);
     expect(DEFAULT_BEHAVIOR_PROFILE.specialCooldownMs).toBe(150_000);
   });
 
@@ -31,7 +31,7 @@ describe("Behavior Scheduler v2 profile", () => {
 
     expect(debug.relaxDwellMs).toEqual({ min: 600, max: 1_400 });
     expect(debug.sitDwellMs).toEqual({ min: 1_200, max: 2_000 });
-    expect(debug.sleepMinIdleMs).toBe(30_000);
+    expect(debug.sleepMinIdleMs).toBe(180_000);
     expect(debug.specialCooldownMs).toBe(15_000);
     expect(debug.relaxWeights).toEqual(DEFAULT_BEHAVIOR_PROFILE.relaxWeights);
     expect(debug.timeScale).toBe(0.1);
@@ -131,10 +131,10 @@ describe("Behavior Scheduler v2 eligibility and weights", () => {
     expect(at(120_000)).toMatchObject({ STAY: 45, MOVE: 35, SIT: 45 });
   });
 
-  it("never offers Sleep directly from Relax and only offers it from Sit after 300s idle", () => {
-    const longIdle = context({ currentTime: 400_000, lastActivityAt: 0 });
+  it("never offers Sleep directly from Relax and only offers it from Sit after 30 minutes idle", () => {
+    const longIdle = context({ currentTime: 1_800_000, lastActivityAt: 0 });
     expect(weights(longIdle).SLEEP).toBeUndefined();
-    expect(weights({ ...longIdle, currentBehavior: "SIT", currentTime: 299_999 }).SLEEP)
+    expect(weights({ ...longIdle, currentBehavior: "SIT", currentTime: 1_799_999 }).SLEEP)
       .toBeUndefined();
     expect(weights({ ...longIdle, currentBehavior: "SIT" }).SLEEP).toBe(55);
   });
@@ -231,7 +231,7 @@ describe("Behavior Scheduler v2 deterministic evaluation", () => {
   });
 
   it("holds Sit for its minimum dwell before it can naturally enter Sleep", () => {
-    let now = 400_000;
+    let now = 1_800_000;
     const values = [0, 0.99];
     const scheduler = new BehaviorSchedulerV2({
       clock: { now: () => now },
@@ -239,13 +239,13 @@ describe("Behavior Scheduler v2 deterministic evaluation", () => {
     });
     scheduler.onEnterBehavior("SIT");
 
-    now = 411_999;
+    now = 1_811_999;
     expect(scheduler.evaluate(context({
       currentBehavior: "SIT",
       currentTime: now,
       lastActivityAt: 0,
     }))).toBe("STAY");
-    now = 412_000;
+    now = 1_812_000;
     expect(scheduler.evaluate(context({
       currentBehavior: "SIT",
       currentTime: now,

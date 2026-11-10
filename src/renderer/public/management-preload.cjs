@@ -1,6 +1,12 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("spinePetProduct", {
+  voice(command) { return ipcRenderer.invoke("voice:command", command); },
+  onVoice(listener) {
+    const handle = (_event, snapshot) => listener(snapshot);
+    ipcRenderer.on("voice:snapshot", handle);
+    return () => ipcRenderer.removeListener("voice:snapshot", handle);
+  },
   operatorInfo(identity) { return ipcRenderer.invoke('product:operator-info', identity); },
   operatorName(identity) { return ipcRenderer.invoke('product:operator-name',identity); },
   minimize() {
@@ -32,6 +38,9 @@ contextBridge.exposeInMainWorld("spinePetProduct", {
   },
   search(requestId, name) {
     return ipcRenderer.invoke("product:command", { command: "search", requestId, name });
+  },
+  chooseSearchResult(requestId, searchId, name) {
+    return ipcRenderer.invoke("product:command", { command: "choose-search-result", requestId, searchId, name });
   },
   cancelSearch(requestId) {
     return ipcRenderer.invoke("product:command", { command: "cancel-search", requestId });

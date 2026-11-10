@@ -1,5 +1,6 @@
 import { BrowserWindow, screen } from "electron";
 import { join } from "node:path";
+import { APP_ICON_PATH } from "../app-icons.js";
 import { MANAGEMENT_ASPECT_RATIO, resolveManagementGeometry } from "./management-window-geometry.js";
 import type { ProductSettingsStore, ProductWindowBounds } from "./product-settings.js";
 
@@ -10,6 +11,7 @@ export async function createNativeManagementWindow(
 ): Promise<BrowserWindow> {
   const loaded = await settings.load();
   const win = new BrowserWindow({
+    icon: APP_ICON_PATH,
     width: 1152,
     height: 648,
     useContentSize: true,

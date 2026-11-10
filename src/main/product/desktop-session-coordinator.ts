@@ -74,11 +74,13 @@ export class DesktopSessionCoordinator {
       const prepared = await this.options.catalog.prepareInstalled(identity, controller.signal);
       if (this.#stale(commandRevision)) return { accepted: false, reason: "exiting" };
       const runtime = await this.options.factory.create(prepared);
+      if (runtime.closed) throw new Error("Desktop window closed during activation");
       if (this.#stale(commandRevision)) {
         runtime.dispose();
         return { accepted: false, reason: "exiting" };
       }
       this.#current = runtime;
+      this.#watchRuntime(runtime);
       this.#transaction = this.#createTransaction(runtime);
       this.#degraded = false;
       this.options.state.update((current) => updateSession(current, {
@@ -190,9 +192,20 @@ export class DesktopSessionCoordinator {
           : null,
       }));
       return { accepted: false, reason: result.reason };
+    } catch (error) {
+      if (this.#disposed) return { accepted: false, reason: "exiting" };
+      this.options.reportError?.(error);
+      this.options.state.update(current => updateSession(current, {
+        phase: "ACTIVE",
+        active: selectionFrom(transaction.current.prepared),
+        target: null,
+        error: { code: "SWITCH_FAILED", message: errorMessage(error) },
+      }));
+      return { accepted: false, reason: "prepare-failed" };
     } finally {
       this.#switching = false;
       this.#switchTarget = undefined;
+      if (!this.#disposed && this.current?.closed) this.#clearClosedSession();
     }
   }
 
@@ -209,7 +222,13 @@ export class DesktopSessionCoordinator {
           ...current.session,
           phase: rollback ? "ROLLING_BACK" : "SWITCH_ACTIVATING",
         }));
-        return this.options.factory.create(prepared);
+        const runtime = await this.options.factory.create(prepared);
+        if (runtime.closed) {
+          runtime.dispose();
+          throw new Error("Desktop window closed during activation");
+        }
+        this.#watchRuntime(runtime);
+        return runtime;
       },
       this.options.hostLifecycle,
     );
@@ -217,6 +236,21 @@ export class DesktopSessionCoordinator {
 
   #stale(commandRevision: number): boolean {
     return this.#disposed || commandRevision !== this.#commandRevision;
+  }
+
+  #watchRuntime(runtime: SwitchableDesktopSession<PreparedDesktopModel>): void {
+    runtime.onClosed?.(() => {
+      if (this.#disposed || this.#switching || this.current !== runtime) return;
+      this.#clearClosedSession();
+    });
+  }
+
+  #clearClosedSession(): void {
+    this.#current = undefined;
+    this.#transaction = undefined;
+    this.options.state.update(current => updateSession(current, {
+      phase: "NONE", active: null, target: null, error: null,
+    }));
   }
 
   async #persistLastActiveModel(identity: ModelIdentity): Promise<void> {

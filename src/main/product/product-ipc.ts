@@ -34,6 +34,7 @@ export interface ProductIpcOptions {
   minimize?(): void;
   activate(identity: ModelIdentity): unknown | Promise<unknown>;
   search(requestId: string, name: string): unknown | Promise<unknown>;
+  chooseSearchResult?(requestId: string, searchId: string, name: string): unknown | Promise<unknown>;
   cancelSearch(requestId: string): unknown | Promise<unknown>;
   installCharacter?(requestId: string, searchId: string): unknown | Promise<unknown>;
   cancelInstall?(jobId: string): unknown | Promise<unknown>;
@@ -116,6 +117,11 @@ export function installProductIpc(options: ProductIpcOptions): () => void {
     if (isActivateCommand(payload)) return options.activate(payload.identity);
     const search = parseSearchCommand(payload);
     if (search) return options.search(search.requestId, search.name);
+    const choice = parseSearchChoiceCommand(payload);
+    if (choice) {
+      if (!options.chooseSearchResult) throw new Error("Search selection is unavailable");
+      return options.chooseSearchResult(choice.requestId, choice.searchId, choice.name);
+    }
     const cancel = parseCancelSearchCommand(payload);
     if (cancel) return options.cancelSearch(cancel.requestId);
     const install = parseInstallCharacterCommand(payload);
@@ -196,6 +202,14 @@ function parseSearchCommand(value: unknown): {
   if (Object.keys(record).length !== 3 || record.command !== "search") return undefined;
   if (!validRequestId(record.requestId) || !validCharacterName(record.name)) return undefined;
   return { command: "search", requestId: record.requestId, name: record.name };
+}
+
+function parseSearchChoiceCommand(value: unknown): { requestId: string; searchId: string; name: string } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 4 || record.command !== "choose-search-result"
+    || !validRequestId(record.requestId) || !validRequestId(record.searchId) || !validCharacterName(record.name)) return undefined;
+  return { requestId: record.requestId, searchId: record.searchId, name: record.name };
 }
 
 function parseCancelSearchCommand(value: unknown): {

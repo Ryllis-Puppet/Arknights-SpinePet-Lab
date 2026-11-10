@@ -10,21 +10,26 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-08-character-voice-design.md`
 
+**Implementation status (2026-11-09):** 产品核心路径已接入；类型集中在各职责模块中，产品编排为 `voice-service.ts` 与 `product-voice.ts`。实际完成、验证证据与未达成的实机／性能项目以 `docs/product/VOICE_IMPLEMENTATION_PROGRESS.md` 和 `docs/product/VOICE_ACCEPTANCE.md` 为准，不能将下方原始验收清单全量视为 PASS。
+
 ## Global Constraints
 
 - 用户要求：遇到不确定的问题需向用户询问再做决定；这优先于执行技能中自行裁决歧义的建议。
+- 2026-11-09 已确认：战斗、养成提示、标题、节日纪念不下载／展示／播放；信赖及晋升后交谈进入随机池；上一句结束后随机等待 3～5 分钟；启动／切换干员后问候、拖动结束回应，同角色换装不报到。
 - 已确认：当前生效语音集至少一条完成校验且可解码，即可 PARTIAL 提交语种；其他失败不能回退已提交选择。
 - 已确认：SYSTEM 默认语种只主动处理当前继承角色；未激活角色下次使用时处理，不批量下载。
+- 已确认：有效操作在上一句结束后可立即再次回应；类别字段为空时可使用经核验的完整标题＋完整条件备用表，未知项排除。
+- 已确认：配套皮肤允许同角色 ID 范围内完整名称唯一精确匹配，并须核实 PRTS 模型表确有该皮肤；默认包与专属包按 variant 隔离，不模糊匹配。
 - 语音是可选资源，不能阻塞 Spine 模型提交、驻留或失败回滚。
-- 不增麦克风、AI 对话、语音合成、开机问候、战斗语音或未确认的动作映射。
+- 不增麦克风、AI 对话、语音合成、战斗语音或未确认的动作映射。启动与切换干员后的一次问候已获授权。
 - 不改变现有 Scheduler 缺省、Spine 比例、立绘编辑和冻结的点击／拖动语义。
 - HTTPS PRTS 来源校验覆盖每次请求和重定向；未知元数据规则安全降级，不猜文件编号或时装路径。
 - 最多 2 个音频下载，模型下载优先；单文件 20 MiB，时长 180 秒，单包暂存 512 MiB；瞬断最多重试 2 次，退避 1 秒、3 秒。
 - 默认启用、音量 35%、自动闲聊开启、普通话优先；回退日语→英语→韩语→来源其他语种。网络失败不视为语种不存在。
 - 优先级试听 > 点击交互 > 自动闲聊；全局一个播放通道；替换约 80ms 淡出，停止目标不超过 100ms。
-- 点击间隔 8 秒；闲聊 10–20 分钟，滚动 60 分钟最多 3 次，启动／提交／恢复至少静默 2 分钟，任意语音结束后 120 秒，最近 60 秒有操作不闲聊。
+- 交互使用一个通道、播放中同级请求丢弃，无积压；闲聊从任意语音结束或资格恢复起随机等待 180000～300000ms，取消旧每小时 3 次限制及旧的额外冷却。
 - 热缓存最多 6 段、PCM 总量最多 24 MiB；合法超预算长句用同一通道流式播放。
-- 当前目录有大量既存未提交修改，不重置、不自动提交、不顺带重构。新工作单独记录文件及验证结果。
+- 用户要求的现有成果已提交为 `f58c58d`；语音实现继续当前目录，不重置、不顺带重构。新工作单独记录文件及验证结果。
 
 ## Review Focus
 
@@ -32,13 +37,13 @@
 2. 音频失败与可选下载失败：Task 3 / 5 必须证明角色仍处于可驻留 ACTIVE，模型不回滚。
 3. 基础↔精英二只是立绘变化：Task 5 必须证明正在播放的声音保留，AudioHost 不重建。
 4. 管理窗口关闭／最小化而桌宠仍在：Task 5 / 6 证明停止试听、解除抑制且重新安排闲聊，桌宠语音资格仍有效。
-5. 系统时钟跳变、挂起与解锁：Task 4 / 5 假时钟及真实电源事件验证无补播且滚动额度不因切换重置。
+5. 系统时钟跳变、挂起与解锁：Task 4 / 5 假时钟及真实电源事件验证无补播且恢复后重新等待 3～5 分钟。
 
 ## 接管基线与执行约束
 
 - 2026-11-09：`npm.cmd test -- --reporter=dot` 为 75 files / 533 tests PASS；`npm.cmd run check` PASS。
 - 测试首次在 sandbox 内因 esbuild 读取父目录权限失败；同命令经批准在 sandbox 外成功。不得把该首次失败记作产品回归。
-- 工作目录 `C:/Users/67554/Documents/ChatGPT/Arknights-SpinePet-Lab`，现有分支 `codex/product-p1.3b`。不是 linked worktree；实施位置需在开始代码修改前明确。
+- 工作目录 `C:/Users/67554/Documents/ChatGPT/Arknights-SpinePet-Lab`，分支 `codex/product-p1.3b`。用户要求先提交现有成果，再继续实现；已保存基线，在原目录继续。
 - 本计划不代表功能已实现或实机验收已通过。新代码先 RED 再 GREEN，任务结束记录证据；所有任务完成才交付功能。
 
 ### Task 1: 建立真实来源契约与规范化清单
@@ -47,6 +52,7 @@
 
 **Interfaces:**
 - `VoiceCatalog` 记录准确 characterId、来源 URL、语音集及显式 skinId 关联、实际音频 locale、条目类别／条件、原文和翻译。
+- 增加 `src/main/voice/voice-policy.ts` 与 `tests/voice-policy.test.ts`，使用确认后的类别白名单生成保留引用和自动触发资格；Task 3 安装引用与 Task 6 列表／试听共同查询它。特殊日期类别即使条件为空，也不能进入自动池；晋升后交谈与晋升提示分开处理。
 - `VoiceClip` 包含稳定 clipId、category、title、condition、texts、经来源规则求值的 mediaUrl；不从连续编号生成不存在的条目。
 - `parseVoicePage(html: string, characterId: string, sourcePage: string): VoiceCatalog`；未知规则返回有诊断的 unsupported 结果。
 - `resolveVoiceSelection(catalog: VoiceCatalog, skinId: string, preferredLocale: string): VoiceSelection`；输出实际集、语种、回退理由与条目引用。
@@ -92,8 +98,8 @@
 - `VoiceCoordinator` 提供 `setContext(...)`、`setEnvironment(...)`、`preview(clipId: string)`、`interact()`、`stop()`、`dispose()` 与只读快照订阅；注入 clock、RNG、host 和资源查询。
 - `VoiceScheduler` 只计算到期与候选，不接触窗口、Spine 或网络。使用单调时间记录间隔，挂起显式使机会失效。
 
-- [ ] Step 1: 写 RED 测试：试听替换／重复停止、点击打断闲聊而不打断试听、同级交互丢弃、8 秒间隔从实际 started 回执算、失败释放通道、音量 0／disabled 禁止试听。
-- [ ] Step 2: 写 RED 假时钟测试：10–20 分钟边界、60 分钟最多 3 次、至少 2 分钟保护、120 秒安静、最近 60 秒操作抑制；资格丢失后重抽无补播；1／2／4 条候选不死循环和重复规避。
+- [ ] Step 1: 写 RED 测试：试听替换／重复停止、点击打断闲聊而不打断试听、同级交互丢弃、不积压／不叠音、失败释放通道、音量 0／disabled 禁止试听。
+- [x] Step 2: RED→GREEN 假时钟测试：3～5 分钟边界，从任意上一句结束计时、超过每小时 3 次仍可触发；资格丢失／挂起／时钟倒退后重新等待；0／1／2／5 条候选及最近三条规避。实现 `VoiceChatScheduler` 与 `VoiceShuffleBag`，10 项测试 PASS。
 - [ ] Step 3: 写 RED 测试：切换／取消／迟到回执、host 崩溃最多重建一次、退出释放全部通道、锁屏与挂起停止全部、DND 仅允许新的显式试听。
 - [ ] Step 4: 实现唯一隐藏窗口、窄 preload、本地受限媒体传输、关闭 Node／启用隔离、明确自动播放策略；禁外部导航。Web Audio 增益淡出不叠音，6 段／24 MiB LRU，超预算使用单一 HTMLAudioElement 流式路径。
 - [ ] Step 5: 新测试及 `npm.cmd run check` PASS；真实 Electron 验证解码、后台播放、默认设备变化与退出，不把 mock 当听测。

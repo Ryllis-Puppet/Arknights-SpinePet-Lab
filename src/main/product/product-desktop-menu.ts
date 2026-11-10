@@ -5,6 +5,7 @@ import type { ProductStateStore } from "./product-state.js";
 import { isProductModel } from "./product-model-policy.js";
 
 export interface ProductDesktopMenuControllerOptions {
+  voice?(): { enabled: boolean; playing: boolean; toggle(): void; stop(): void };
   state: ProductStateStore;
   openManagement(): Promise<void>;
   activate(identity: ModelIdentity): Promise<SessionCommandResult>;
@@ -20,6 +21,7 @@ export interface ProductDesktopMenuSkinOption {
 
 export class ProductDesktopMenuController {
   constructor(private readonly options: ProductDesktopMenuControllerOptions) {}
+  voiceControls() { return this.options.voice?.(); }
 
   openCharacterSelection(): void {
     void this.options.openManagement().catch((error) => this.options.reportError?.(error));

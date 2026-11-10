@@ -44,13 +44,13 @@ describe("desktop activity area", () => {
     })).toEqual({ minX: -230, maxX: 1_550 });
   });
 
-  it("centers NEARBY on Home Anchor with a radius of two scaled body widths", () => {
+  it("centers NEARBY on Home Anchor with a fixed 150 logical pixel radius", () => {
     expect(calculateActivityAreaRange({
       mode: "NEARBY",
       workArea: { x: 0, y: 0, width: 1_920, height: 1_040 },
       relaxInteractionBounds: { x: 230, y: 389, width: 140, height: 237 },
       homeAnchor: { x: 1_000, y: 626 },
-    })).toEqual({ minX: 420, maxX: 980 });
+    })).toEqual({ minX: 550, maxX: 850 });
   });
 
   it("defines Home Anchor as the Relax body center in desktop world coordinates", () => {
@@ -83,7 +83,7 @@ describe("desktop activity area", () => {
       currentX: 900,
       preferredDirection: 1,
       workArea: { x: 0, y: 0, width: 1_920, height: 1_040 },
-    })).toEqual({ direction: -1, range: { minX: 140, maxX: 700 } });
+    })).toEqual({ direction: -1, range: { minX: 270, maxX: 570 } });
     expect(session.homeAnchor).toEqual({ x: 720, y: 607.5 });
   });
 
@@ -131,7 +131,7 @@ describe("desktop activity area", () => {
     expect(session.homeAnchor).toEqual({ x: 750, y: 620 });
   });
 
-  it("uses already-scaled 75%, 100%, and 125% Relax widths without scaling twice", () => {
+  it("keeps the same NEARBY boundaries at 75%, 100%, and 125%", () => {
     const session = new DesktopActivityAreaSession(
       new ActivityAreaPreference("NEARBY"),
       { x: 420, y: 100 },
@@ -147,10 +147,22 @@ describe("desktop activity area", () => {
       }).range;
     };
 
-    expect(rangeAt({ x: 247.5, y: 430, width: 105, height: 178 })).toEqual({ minX: 210, maxX: 630 });
-    expect(rangeAt({ x: 230, y: 389, width: 140, height: 237 })).toEqual({ minX: 140, maxX: 700 });
-    expect(rangeAt({ x: 212.5, y: 350, width: 175, height: 296 })).toEqual({ minX: 70, maxX: 770 });
+    expect(rangeAt({ x: 247.5, y: 430, width: 105, height: 178 })).toEqual({ minX: 270, maxX: 570 });
+    expect(rangeAt({ x: 230, y: 389, width: 140, height: 237 })).toEqual({ minX: 270, maxX: 570 });
+    expect(rangeAt({ x: 212.5, y: 350, width: 175, height: 296 })).toEqual({ minX: 270, maxX: 570 });
     expect(session.homeAnchor).toEqual({ x: 720, y: 607.5 });
+  });
+
+  it.each([0.75, 1, 1.25] as const)("keeps edge clipping fixed when a session starts at scale %s", scale => {
+    const boundsAt = (s: number) => ({ x: 300 - 70 * s, y: 389, width: 140 * s, height: 237 * s });
+    const session = new DesktopActivityAreaSession(new ActivityAreaPreference("NEARBY"),
+      { x: 420, y: 100 }, boundsAt(scale), { x: 1_870, y: 626 }, scale);
+    for (const nextScale of [0.75, 1, 1.25]) {
+      session.updateRelaxInteractionBounds(boundsAt(nextScale));
+      expect(session.planAutonomousMove({ currentX: 1_500, preferredDirection: 1,
+        workArea: { x: 0, y: 0, width: 1_920, height: 1_040 } }).range)
+        .toEqual({ minX: 1_420, maxX: 1_532.5 });
+    }
   });
 
   it("cancels only an active autonomous Move when the mode changes", () => {
@@ -173,9 +185,9 @@ describe("desktop activity area", () => {
       relaxInteractionBounds: { x: 230, y: 389, width: 140, height: 237 },
     };
     expect(calculateActivityAreaRange({ ...common, homeAnchor: { x: 50, y: 626 } }))
-      .toEqual({ minX: -230, maxX: 30 });
+      .toEqual({ minX: -230, maxX: -100 });
     expect(calculateActivityAreaRange({ ...common, homeAnchor: { x: 1_870, y: 626 } }))
-      .toEqual({ minX: 1_290, maxX: 1_550 });
+      .toEqual({ minX: 1_420, maxX: 1_550 });
   });
 
   it("uses Electron logical pixels directly at Windows 150% DPI", () => {
@@ -184,7 +196,7 @@ describe("desktop activity area", () => {
       workArea: { x: 0, y: 0, width: 1_280, height: 693 },
       relaxInteractionBounds: { x: 230, y: 389, width: 140, height: 237 },
       homeAnchor: { x: 640, y: 626 },
-    })).toEqual({ minX: 60, maxX: 620 });
+    })).toEqual({ minX: 190, maxX: 490 });
   });
 
   it("keeps the selected activity mode unchanged across DND transitions", () => {

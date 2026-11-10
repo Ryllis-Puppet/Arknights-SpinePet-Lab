@@ -12,6 +12,7 @@ import type {
   GenerationInstallHooks,
   GenerationStore,
   GenerationWriter,
+  CommittedGeneration,
 } from "./generation-store.js";
 import type { InstalledCatalogSnapshot } from "./installed-catalog.js";
 import type { ProductState, ProductStateStore } from "./product-state.js";
@@ -33,6 +34,7 @@ interface GenerationStoreInstaller {
 
 interface CatalogRefresher {
   scan(signal?: AbortSignal): Promise<InstalledCatalogSnapshot>;
+  refreshCommitted?(committed: CommittedGeneration): Promise<InstalledCatalogSnapshot>;
 }
 
 export interface ProductGenerationInstallerOptions {
@@ -41,7 +43,7 @@ export interface ProductGenerationInstallerOptions {
   store: GenerationStoreInstaller;
   catalog: CatalogRefresher;
   downloadToStaging?: DownloadToGenerationStaging;
-  downloadOptions?: Pick<DownloadCharacterOptions, "fetchResponse">;
+  downloadOptions?: Pick<DownloadCharacterOptions, "fetchResponse" | "inspectRuntime">;
 }
 
 export class ProductGenerationInstaller {
@@ -58,9 +60,14 @@ export class ProductGenerationInstaller {
   ): Promise<ModelIdentity> {
     const progress = emptyProgress("DOWNLOADING");
     report(progress);
-    await this.options.preparePortrait?.(selection, signal);
+    try { await this.options.preparePortrait?.(selection, signal); }
+    catch (error) {
+      signal.throwIfAborted();
+      console.warn("[product] optional portrait unavailable", error);
+    }
+    signal.throwIfAborted();
     const download = this.options.downloadToStaging ?? downloadSelectionToStaging;
-    await this.options.store.install(
+    const committed = await this.options.store.install(
       selection.modelIdentity,
       async (stagingDirectory, stagingSignal) => {
         await download(selection, stagingDirectory, {
@@ -78,7 +85,8 @@ export class ProductGenerationInstaller {
         onCommitting: () => report({ ...progress, phase: "COMMITTING" }),
       },
     );
-    const snapshot = await this.options.catalog.scan();
+    // The pointer is committed: a late cancellation must not hide this result.
+    const snapshot = await (this.options.catalog.refreshCommitted?.(committed) ?? this.options.catalog.scan());
     this.options.state.update((current) => updateCatalog(current, snapshot));
     const installed = snapshot.entries.find((entry) => entry.identity
       && sameIdentity(entry.identity, selection.modelIdentity)

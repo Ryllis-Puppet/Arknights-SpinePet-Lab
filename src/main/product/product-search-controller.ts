@@ -30,13 +30,14 @@ export interface TrustedCharacterSelection {
 export interface ProductSearchControllerOptions {
   state: ProductStateStore;
   resolver: ProductCharacterResolver;
+  findCandidates?(query: string, signal: AbortSignal): Promise<string[]>;
   createSearchId?(): string;
   reportError?(error: unknown): void;
 }
 
 export type ProductSearchCommandResult =
   | { accepted: true }
-  | { accepted: false; reason: "duplicate-request" | "not-searching" | "exiting" };
+  | { accepted: false; reason: "duplicate-request" | "not-searching" | "exiting" | "invalid-candidate" };
 
 interface ActiveSearch {
   requestId: string;
@@ -47,6 +48,7 @@ interface ActiveSearch {
 export class ProductSearchController {
   readonly #trustedResults = new Map<string, ResolvedCharacter>();
   readonly #requestIds = new Set<string>();
+  readonly #candidateResults = new Map<string, string[]>();
   #active: ActiveSearch | undefined;
   #revision = 0;
   #disposed = false;
@@ -54,9 +56,23 @@ export class ProductSearchController {
   constructor(private readonly options: ProductSearchControllerOptions) {}
 
   search(requestId: string, name: string): ProductSearchCommandResult {
+    return this.#start(requestId, name, true);
+  }
+
+  choose(requestId: string, searchId: string, name: string): ProductSearchCommandResult {
+    if (this.#disposed) return { accepted: false, reason: "exiting" };
+    const current = this.options.state.snapshot().search;
+    if (current.phase !== "MATCHES" || current.searchId !== searchId || !this.#candidateResults.get(searchId)?.includes(name)) {
+      return { accepted: false, reason: "invalid-candidate" };
+    }
+    return this.#start(requestId, name, false);
+  }
+
+  #start(requestId: string, name: string, discover: boolean): ProductSearchCommandResult {
     if (this.#disposed) return { accepted: false, reason: "exiting" };
     if (this.#requestIds.has(requestId)) return { accepted: false, reason: "duplicate-request" };
     this.#requestIds.add(requestId);
+    this.#candidateResults.clear();
     this.#active?.controller.abort(new DOMException("Superseded by a newer search", "AbortError"));
     const active: ActiveSearch = {
       requestId,
@@ -72,7 +88,7 @@ export class ProductSearchController {
       result: null,
       error: null,
     });
-    void this.#run(active, name);
+    void this.#run(active, name, discover);
     return { accepted: true };
   }
 
@@ -126,10 +142,22 @@ export class ProductSearchController {
     this.#active?.controller.abort(new DOMException("Application exiting", "AbortError"));
     this.#active = undefined;
     this.#trustedResults.clear();
+    this.#candidateResults.clear();
   }
 
-  async #run(active: ActiveSearch, name: string): Promise<void> {
+  async #run(active: ActiveSearch, name: string, discover: boolean): Promise<void> {
     try {
+      if (discover && this.options.findCandidates) {
+        const candidates = await this.options.findCandidates(name, active.controller.signal);
+        if (this.#stale(active)) return;
+        if (!candidates.length) throw new PrtsCharacterNotFoundError(name);
+        const searchId = (this.options.createSearchId ?? randomUUID)();
+        this.#candidateResults.set(searchId, [...candidates]);
+        this.#active = undefined;
+        this.#publish({ phase: "MATCHES", requestId: active.requestId, query: name, searchId, result: null,
+          candidates: [...candidates], error: null });
+        return;
+      }
       const resolved = await this.options.resolver.resolve(name, active.controller.signal);
       if (this.#stale(active)) return;
       const searchId = (this.options.createSearchId ?? randomUUID)();
@@ -153,7 +181,8 @@ export class ProductSearchController {
           query: name,
           searchId: null,
           result: null,
-          error: { code: "NOT_FOUND", message: error.message },
+          error: { code: "NOT_FOUND", message: discover && this.options.findCandidates
+            ? `未找到名称包含“${name}”的干员，请换个片段重试。` : error.message },
         });
         return;
       }

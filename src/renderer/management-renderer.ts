@@ -11,9 +11,14 @@ import { DEFAULT_PORTRAIT_LAYOUT, type PortraitLayout } from "../main/product/po
 import { registerOperatorName, registerOperatorCode } from "./management-model";
 import type { OperatorAppearance } from "../main/product/operator-appearance";
 import "./management-style.css";
+import { renderVoicePage, renderVoiceSettings } from "./management-voice";
+import type { VoiceSnapshot } from "../main/voice/voice-service";
+import type { VoiceCommand } from "../main/voice/voice-commands";
 import { managementErrorMessage, managementRejectionMessage, managementSessionErrorMessage } from "./management-errors";
 
 interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
+  voice(command: VoiceCommand): Promise<VoiceSnapshot>;
+  onVoice(listener: (snapshot: VoiceSnapshot) => void): () => void;
   operatorName(identity:ModelIdentity):Promise<string>;
   operatorInfo(identity:ModelIdentity):Promise<OperatorAppearance>;
   minimize():Promise<{accepted:boolean}>;
@@ -23,13 +28,14 @@ interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
   requestExit(): Promise<{ accepted: true }>;
   activate(identity: ModelIdentity): Promise<{ accepted: boolean; outcome?: string; reason?: string }>;
   search(requestId: string, name: string): Promise<{ accepted: boolean; reason?: string }>;
+  chooseSearchResult(requestId: string, searchId: string, name: string): Promise<{ accepted: boolean; reason?: string }>;
   cancelSearch(requestId: string): Promise<{ accepted: boolean; reason?: string }>;
   installCharacter(requestId: string, searchId: string): Promise<{ accepted: boolean; jobId?: string; reason?: string }>;
   cancelInstall(jobId: string): Promise<{ accepted: boolean; reason?: string }>;
   preview(identity: ModelIdentity): Promise<ManagementPreviewAssets>;
 }
 declare global { interface Window { spinePetProduct: ProductBridge; refreshThemedSelects?: () => void } }
-type Page = "home" | "detail" | "operators" | "add" | "system";
+type Page = "home" | "detail" | "operators" | "add" | "system" | "voice";
 const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => {
   const element = document.querySelector<T>(selector);
   if (!element) throw new Error(`Missing management element: ${selector}`);
@@ -37,6 +43,7 @@ const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => {
 };
 const panel = $("#panel"), viewport = $("#viewport"), frame = $<HTMLIFrameElement>("#scene"), previewLayer = $("#preview-layer");
 let snapshot: ProductSnapshot | undefined, page: Page = "home", history: Page[] = [], renderedPage: Page | undefined;
+let voiceSnapshot: VoiceSnapshot | undefined, voicePageOpen = false;
 let query = "", searchEditing = false, issue: string | null = null, localError = "", pending = false;
 let previousDetailKey = "";
 let sceneDocument: Document | null = null;
@@ -124,7 +131,7 @@ let openingTimer: ReturnType<typeof setTimeout> | undefined;
 let previewState = { phase: "empty", message: "" };
 const preview = createManagementPreview(previewLayer, { load: identity => window.spinePetProduct.preview(identity), onState: state => { previewState = state; paintPreviewStatus(); } });
 const escape = (value: unknown): string => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const translations: Record<string,string> = { "ADD OPERATOR": "添加干员", "CHANGE OPERATOR": "更换干员", "SELECT OPERATOR": "选择干员", "INSTALL OPERATOR": "安装干员", "EXIT TERMINAL": "退出终端", "RETRY": "重试" };
+const translations: Record<string,string> = { "ADD OPERATOR": "添加干员", "CHANGE OPERATOR": "更换干员", "SELECT OPERATOR": "选择干员", "INSTALL OPERATOR": "安装干员", "EXIT TERMINAL": "退出终端", "RETRY": "重试", "VOICE": "语音" };
 function button(label: string, action: string, disabled = false, cls = "", id = ""): string {
   return `<button type="button" ${id ? `id="${id}"` : ""} class="${cls}" data-action="${escape(action)}" aria-label="${escape(translations[label] ? `${label} · ${translations[label]}` : label)}" ${disabled ? "disabled" : ""}>${escape(label)}</button>`;
 }
@@ -167,29 +174,32 @@ function renderDetail(s: ProductSnapshot): string {
   const active = s.session.active, meta = operatorMetadata(active?.characterName ?? "");
   const rows = projectOperators(s).flatMap(group => group.rows).filter(row => row.identity?.characterId === active?.identity.characterId && row.launchable && row.validityKind === "valid");
   const empty = !projectOperators(s).some(group => group.rows.some(row => row.launchable));
-  return heading("OPERATOR") + `<div class="operator-content">${active ? `<div class="operator-info"><h2>${escape(active.characterName)}<br>${meta.english}</h2>${status()}<div class="outfit-field"><label for="outfit">OUTFIT <span>时装</span></label><select id="outfit" ${pending || activationBusy(s) ? "disabled" : ""}>${appearanceOptions(s)}</select></div></div><figure class="spine-window" style="--operator-accent:${meta.color}"><div class="spine-stage"></div><figcaption id="preview-status" role="status" tabindex="-1"></figcaption></figure>` : `<div class="empty"><h2>NO OPERATOR</h2><p>${empty ? "还没有已安装的干员。添加一位干员后即可开始驻留。" : "当前没有运行中的桌宠。请选择有效的已安装干员。"}</p>${status()}</div>`}</div><div class="bottom"><span></span>${button(active ? "CHANGE OPERATOR" : empty ? "ADD OPERATOR" : "SELECT OPERATOR", empty ? "add" : "operators", pending || activationBusy(s), "primary", "detail-action")}</div>`;
+  return heading("OPERATOR") + `<div class="operator-content">${active ? `<div class="operator-info"><h2>${escape(active.characterName)}<br>${meta.english}</h2>${status()}<div class="outfit-field"><label for="outfit">OUTFIT <span>时装</span></label><select id="outfit" ${pending || activationBusy(s) ? "disabled" : ""}>${appearanceOptions(s)}</select></div></div><figure class="spine-window" style="--operator-accent:${meta.color}"><div class="spine-stage"></div><figcaption id="preview-status" role="status" tabindex="-1"></figcaption></figure>` : `<div class="empty"><h2>NO OPERATOR</h2><p>${empty ? "还没有已安装的干员。添加一位干员后即可开始驻留。" : "当前没有运行中的桌宠。请选择有效的已安装干员。"}</p>${status()}</div>`}</div><div class="bottom">${active ? button("VOICE", "voice", pending || activationBusy(s)) : "<span></span>"}${button(active ? "CHANGE OPERATOR" : empty ? "ADD OPERATOR" : "SELECT OPERATOR", empty ? "add" : "operators", pending || activationBusy(s), "primary", "detail-action")}</div>`;
 }
 function renderOperators(s: ProductSnapshot): string {
   const groups = projectOperators(s);
   let content = "";
   if (s.catalog.status === "LOADING") content = '<div class="empty"><h2>正在读取本地档案</h2><p role="status">正在扫描已安装的基建模型…</p></div>';
   else if (s.catalog.status === "ERROR") content = `<div class="empty"><h2>目录暂时不可用</h2><p class="error">本地资源扫描失败，请查看系统诊断。</p>${button("SYSTEM · 系统诊断", "system")}</div>`;
-  else if (!groups.length) content = `<div class="empty"><h2>YOUR FIRST OPERATOR</h2><p>按 PRTS 准确名称查找，安装基建时装后选择启动。</p>${button("ADD OPERATOR", "add", false, "primary")}</div>`;
+  else if (!groups.length) content = `<div class="empty"><h2>YOUR FIRST OPERATOR</h2><p>输入干员名称片段查找，安装基建时装后选择启动。</p>${button("ADD OPERATOR", "add", false, "primary")}</div>`;
   else content = groups.map(group => `<div class="record catalog-record"><div><strong>${escape(group.name)}</strong><p>${group.english}</p>${!group.preferred.launchable ? '<p class="error">资源不完整</p>' : ""}</div>${button(group.active ? "当前使用" : sameIdentity(group.preferred.identity, s.session.target) ? "切换中" : group.preferred.launchable ? "选择" : "查看原因", `select:${group.id}`, group.active || pending || activationBusy(s))}${issue === group.id ? `<div class="row-error" role="status"><p>${escape(group.rows.map(row => row.failureReason).filter(reason => reason !== "—").join("；") || "基建资源不完整，重新查询并安装即可修复。")}</p>${button("查询该干员", `query:${group.id}`, false, "", "catalog-recovery")}</div>` : ""}</div>`).join("");
   return heading("OPERATORS", "", button("ADD OPERATOR", "add", s.app.phase !== "READY")) + `<div class="scroll">${content}</div>${status()}`;
 }
 function renderAdd(s: ProductSnapshot): string {
   const view = toManagementSearchView(s.search, s.catalog.entries, s.characterInstall, !!s.session.active);
   const result = s.search.phase === "SUCCEEDED" && !searchEditing;
+  const help = localError || (searchEditing ? "" : view.message);
   const task = s.characterInstall;
   const installing = ["QUEUED", "DOWNLOADING", "VERIFYING", "COMMITTING"].includes(task.phase);
+  const matches = s.search.phase === "MATCHES" && !searchEditing
+    ? `<div class="search-matches">${(s.search.candidates ?? []).map((name, index) => `<div class="record catalog-record"><strong>${escape(name)}</strong>${button("查看资源", `choose-search:${index}`, pending || installing)}</div>`).join("")}</div>` : "";
   const rows = result ? view.skins.map(skin => `<div class="record install-record"><strong>${escape(skin.skinName)}</strong><small>${skin.models.length ? skin.models.map(model => `${model.showModelChoice ? escape(model.modelLabel) + " · " : ""}${escape(model.taskLabel || model.installationLabel)}`).join("<br>") : escape(skin.availabilityLabel)}</small></div>`).join("") : "";
   const progress = result && view.install.progressLabel ? `<div class="status-line" role="status" aria-live="polite"><p>${escape(view.install.progressLabel)}</p>${installing ? `<progress aria-label="当前时装资源进度" ${task.phase === "DOWNLOADING" && task.bytesTotal !== null && task.bytesTotal > 0 ? `value="${task.bytesReceived}" max="${task.bytesTotal}"` : ""}></progress>` : ""}</div>` : "";
   const action = !result ? button("返回干员目录", "operators", false, "", "install-action") : view.install.canCancel ? button(task.phase === "COMMITTING" ? "完成当前时装后停止" : "取消安装", "cancel-install", pending, "", "install-action") : view.install.action === "complete" ? button("SELECT OPERATOR", "operators", false, "primary", "install-action") : button(view.install.action === "install" ? "INSTALL OPERATOR" : view.install.actionLabel, "install", pending || view.install.actionDisabled, "primary", "install-action");
-  return heading("ADD OPERATOR", result ? `添加干员 · ${view.characterName} / ${view.skins.reduce((sum, skin) => sum + skin.models.length, 0)} 个基建模型` : "添加干员 · 准确名称查询", result ? button("重新查找", "new-search", installing) : "") + `<form id="search-form" ${result ? "hidden" : ""}><label for="query">EXACT PRTS OPERATOR NAME · 准确名称</label><div class="search-row"><input id="query" maxlength="80" value="${escape(query)}" placeholder="例如：阿米娅(医疗)" aria-describedby="search-help" ${installing ? "disabled" : ""}><button id="search-submit" type="submit" aria-label="SEARCH · 查找" ${pending || view.canCancel || installing ? "disabled" : ""}>SEARCH</button>${view.canCancel ? button("取消查询", "cancel-search", pending, "", "search-cancel") : ""}</div><p id="search-help" class="search-help${localError || s.search.error ? " error" : ""}" role="status">${escape(localError || (searchEditing ? "输入 PRTS 中的准确干员名称。" : view.message))}</p></form>${progress}<div class="scroll">${rows}</div>${result && localError ? status() : ""}<div class="bottom"><p>${result ? view.install.action === "complete" ? "资源已就绪，请选择干员启动。" : "整干员安装，有效项自动跳过。" : ""}</p>${action}</div>`;
+  return heading("ADD OPERATOR", result ? `添加干员 · ${view.characterName} / ${view.skins.reduce((sum, skin) => sum + skin.models.length, 0)} 个基建模型` : "添加干员 · 名称关键词查找", result ? button("重新查找", "new-search", installing) : "") + `<form id="search-form" ${result ? "hidden" : ""}><div class="search-row"><input id="query" aria-label="干员名称" maxlength="80" value="${escape(query)}" aria-describedby="search-help" ${installing ? "disabled" : ""}><button id="search-submit" type="submit" aria-label="SEARCH · 查找" ${pending || view.canCancel || installing ? "disabled" : ""}>SEARCH</button>${view.canCancel ? button("取消查询", "cancel-search", pending, "", "search-cancel") : ""}</div><p id="search-help" class="search-help${localError || s.search.error ? " error" : ""}" role="status" ${help ? "" : "hidden"}>${escape(help)}</p></form>${progress}${result && task.voiceStatus ? `<p class="quiet" role="status">${({DOWNLOADING:"角色资源已就绪，正在下载语音",READY:"语音资源已就绪",PARTIAL:"角色已安装，部分语音未下载完成",FAILED:"角色已安装，语音暂未下载完成",CANCELLED:"语音下载已取消，已安装角色仍可使用"})[task.voiceStatus]} ${task.voiceStatus === "DOWNLOADING" ? button("取消语音下载", "cancel-install", pending) : ["PARTIAL","FAILED","CANCELLED"].includes(task.voiceStatus) ? button("重试语音下载", "install", pending) : ""}</p>` : ""}<div class="scroll">${matches}${rows}</div>${result && localError ? status() : ""}<div class="bottom"><p>${result ? view.install.action === "complete" ? "资源已就绪，请选择干员启动。" : "整干员安装，有效项自动跳过。" : ""}</p>${action}</div>`;
 }
 function renderSystem(s: ProductSnapshot): string {
-  return heading("SYSTEM", "系统 · 运行状态与诊断") + `<div class="scroll"><h2>${s.app.phase === "EXITING" ? "正在安全退出" : s.app.phase === "DEGRADED" || s.session.phase === "DEGRADED" || s.catalog.status === "ERROR" ? "需要处理的问题" : "终端运行中"}</h2><dl><div><dt>当前驻留</dt><dd>${sessionLabel(s)}</dd></div><div><dt>本地目录</dt><dd>${s.catalog.status === "ERROR" ? "扫描失败" : s.catalog.status === "LOADING" ? "正在扫描" : `${projectOperators(s).reduce((sum, group) => sum + group.rows.length, 0)} 个基建模型`}</dd></div><div><dt>设置</dt><dd>${{CORRUPT:"设置损坏，已使用安全默认值",MISSING:"首次启动，使用默认设置",LOADING:"正在加载",VALID:"已加载"}[s.app.settingsStatus]}</dd></div></dl>${s.session.error ? `<p class="error">${escape(managementSessionErrorMessage(s.session.error.code))}</p>` : ""}${s.catalog.scanErrors.map(error => `<p class="error">${escape(error)}</p>`).join("")}<p class="quiet">关闭管理窗口后，桌宠与安装任务仍会继续。可通过系统托盘重新打开。</p><details><summary>TECHNICAL DETAILS · 技术详情</summary><pre>${escape(`App: ${s.app.phase}\nSession: ${s.session.phase}\nScheduler: ${s.scheduler}（只读）\nSettings: ${s.app.settingsStatus}\nCatalog: ${s.catalog.status}\nRevision: ${s.revision}\nInstall: ${s.characterInstall.phase}`)}</pre></details>${localError ? status() : ""}</div><div class="bottom"><p>退出终端会停止桌宠及后台任务。</p>${button("EXIT TERMINAL", "exit", pending || s.app.phase === "EXITING", "danger")}</div>`;
+  return heading("SYSTEM", "系统 · 运行状态与诊断") + `<div class="scroll">${renderVoiceSettings(voiceSnapshot)}<h2>${s.app.phase === "EXITING" ? "正在安全退出" : s.app.phase === "DEGRADED" || s.session.phase === "DEGRADED" || s.catalog.status === "ERROR" ? "需要处理的问题" : "终端运行中"}</h2><dl><div><dt>当前驻留</dt><dd>${sessionLabel(s)}</dd></div><div><dt>本地目录</dt><dd>${s.catalog.status === "ERROR" ? "扫描失败" : s.catalog.status === "LOADING" ? "正在扫描" : `${projectOperators(s).reduce((sum, group) => sum + group.rows.length, 0)} 个基建模型`}</dd></div><div><dt>设置</dt><dd>${{CORRUPT:"设置损坏，已使用安全默认值",MISSING:"首次启动，使用默认设置",LOADING:"正在加载",VALID:"已加载"}[s.app.settingsStatus]}</dd></div></dl>${s.session.error ? `<p class="error">${escape(managementSessionErrorMessage(s.session.error.code))}</p>` : ""}${s.catalog.scanErrors.map(error => `<p class="error">${escape(error)}</p>`).join("")}<p class="quiet">关闭管理窗口后，桌宠与安装任务仍会继续。可通过系统托盘重新打开。</p><details><summary>TECHNICAL DETAILS · 技术详情</summary><pre>${escape(`App: ${s.app.phase}\nSession: ${s.session.phase}\nScheduler: ${s.scheduler}（只读）\nSettings: ${s.app.settingsStatus}\nCatalog: ${s.catalog.status}\nRevision: ${s.revision}\nInstall: ${s.characterInstall.phase}`)}</pre></details>${localError ? status() : ""}</div><div class="bottom"><p>退出终端会停止桌宠及后台任务。</p>${button("EXIT TERMINAL", "exit", pending || s.app.phase === "EXITING", "danger")}</div>`;
 }
 function render(): void {
   if (!snapshot) { $("#notice").textContent = localError || "正在连接终端…"; return; }
@@ -216,7 +226,9 @@ function render(): void {
   const focusKey = renderedPage === page && active && panel.contains(active) ? (active.dataset.selectFor ? `[data-select-for="${CSS.escape(active.dataset.selectFor)}"]` : active.id ? `#${active.id}` : active.dataset.action ? `[data-action="${CSS.escape(active.dataset.action)}"]` : "") : "";
   const selection = active?.id === "query" ? [active.selectionStart, active.selectionEnd] : null;
   const scroll = panel.querySelector(".scroll")?.scrollTop ?? 0;
-  viewport.classList.toggle("secondary", page !== "home"); viewport.classList.toggle("operator-page", page === "detail"); viewport.classList.toggle("install-page", page === "add" && snapshot.search.phase === "SUCCEEDED" && !searchEditing);
+  const expandedVoice = [...panel.querySelectorAll<HTMLDetailsElement>("[data-voice-detail][open]")].map(element => element.dataset.voiceDetail);
+  viewport.classList.toggle("voice-page", page === "voice");
+  viewport.classList.toggle("secondary", page !== "home"); viewport.classList.toggle("operator-page", (page === "detail" || page === "voice")); viewport.classList.toggle("install-page", page === "add" && snapshot.search.phase === "SUCCEEDED" && !searchEditing);
   $("#home-return").hidden = page === "home"; $("#home-actions").hidden = page !== "home"; panel.hidden = page === "home"; $("#back").hidden = page === "home";
   document.querySelectorAll<HTMLButtonElement>("#home-actions button").forEach(b => { b.dataset.go = snapshot!.session.active ? "detail" : projectOperators(snapshot!).length ? "operators" : "add"; b.ariaLabel = snapshot!.session.active ? "查看当前干员详情" : "选择或添加干员"; });
   document.querySelectorAll<HTMLButtonElement>("#navigation button").forEach(b => { b.setAttribute("aria-current", page === b.dataset.go || page === "add" && b.dataset.go === "operators" ? "page" : "false"); b.disabled = snapshot!.app.phase === "EXITING"; });
@@ -226,6 +238,10 @@ function render(): void {
   if (page === "operators") panel.innerHTML = renderOperators(snapshot);
   if (page === "add") panel.innerHTML = renderAdd(snapshot);
   if (page === "system") panel.innerHTML = renderSystem(snapshot);
+  if (page === "voice") panel.innerHTML = renderVoicePage(voiceSnapshot, snapshot.session.active?.characterName ?? "暂无驻留干员");
+  if (page === "voice") panel.querySelectorAll<HTMLDetailsElement>("[data-voice-detail]").forEach(element => { element.open = expandedVoice.includes(element.dataset.voiceDetail); });
+  const wantsPreviewPage = page === "voice" && !document.hidden;
+  if (voicePageOpen !== wantsPreviewPage) { voicePageOpen = wantsPreviewPage; void sendVoice({command: "preview-page", active: voicePageOpen}); }
   $("#notice").textContent = snapshot.app.phase === "EXITING" ? "正在停止任务并安全退出…" : page === "home" ? localError || (snapshot.session.error ? managementSessionErrorMessage(snapshot.session.error.code) : "") : "";
   window.refreshThemedSelects?.(); positionPreview(); preview.show(page === "detail" ? snapshot.session.active?.identity ?? null : null); paintPreviewStatus(); paintScene();
   const scrollElement = panel.querySelector(".scroll"); if (scrollElement) scrollElement.scrollTop = renderedPage === page ? scroll : 0;
@@ -253,10 +269,15 @@ function paintPreviewStatus(): void {
   caption.textContent = previewState.phase === "ready" ? `当前时装 · ${label}` : previewState.message;
   if (previewState.phase === "error") caption.insertAdjacentHTML("beforeend", button("RETRY", "retry-preview", false, "preview-retry", "preview-retry"));
 }
-document.addEventListener("input", event => { if ((event.target as HTMLElement).id === "query") query = (event.target as HTMLInputElement).value; });
+document.addEventListener("input", event => {
+  if ((event.target as HTMLElement).id !== "query") return;
+  query = (event.target as HTMLInputElement).value;
+  searchEditing = true;
+  document.querySelector<HTMLElement>(".search-matches")?.setAttribute("hidden", "");
+});
 document.addEventListener("submit", event => {
   if ((event.target as HTMLElement).id !== "search-form") return; event.preventDefault();
-  if (!query.trim()) { localError = "请输入准确干员名称。"; render(); $("#query").focus(); return; }
+  if (!query.trim()) { localError = "请输入干员名称的部分文字。"; render(); $("#query").focus(); return; }
   searchEditing = false; void command(() => window.spinePetProduct.search(crypto.randomUUID(), query.trim()));
 });
 document.addEventListener("change", event => {
@@ -292,6 +313,12 @@ document.addEventListener("click", event => {
   if(b.id==='window-exit'){b.disabled=true;void window.spinePetProduct.requestExit().catch(()=>{b.disabled=false;localError='退出失败，请重试。';render();});return;}
   if (b.dataset.go) { go(b.dataset.go as Page); return; }
   const action = b.dataset.action;
+  if (action?.startsWith("choose-search:") && snapshot?.search.phase === "MATCHES" && snapshot.search.searchId && !searchEditing) {
+    const index = Number(action.slice("choose-search:".length));
+    const name = snapshot.search.candidates?.[index], searchId = snapshot.search.searchId;
+    if (name) void command(() => window.spinePetProduct.chooseSearchResult(crypto.randomUUID(), searchId, name));
+    return;
+  }
   if(action==='adjust-portrait'){openPortraitEditor();return;}
   if(action==='retry-portrait'){
     if(portraitLoading)return;
@@ -299,7 +326,7 @@ document.addEventListener("click", event => {
     if(snapshot?.session.active)nameRequests.delete(appearanceKey(snapshot.session.active.identity));
     render();return;
   }
-  if (action && ["operators", "add", "system"].includes(action)) { go(action as Page); return; }
+  if (action && ["operators", "add", "system", "voice"].includes(action)) { go(action as Page); return; }
   if (action?.startsWith("select:") && snapshot) {
     const group = projectOperators(snapshot).find(group => group.id === action.slice(7)); if (!group) return;
     if (!group.preferred.launchable || !group.preferred.identity) { issue = group.id; render(); $("#catalog-recovery").focus(); }
@@ -434,3 +461,38 @@ let disposed = false;
 void connectRevisionedSnapshots(window.spinePetProduct, next => { if (!snapshot) query = next.search.query; snapshot = next; render(); }).then(stop => { if (disposed) stop(); else unsubscribe = stop; }).catch(error => { localError = `终端连接失败：${String(error)}`; render(); });
 window.addEventListener("beforeunload", () => { disposed = true; unsubscribe?.(); preview.dispose();portraitImages.clear();portraitEditor.dispose(); });
 render();
+
+async function sendVoice(command: VoiceCommand): Promise<void> {
+  try { voiceSnapshot = await window.spinePetProduct.voice(command); if (!disposed) render(); }
+  catch { localError = command.command === "preferences" ? "设置未保存，请重试。" : "语音操作未完成，请重试。"; if (!disposed) render(); }
+}
+const unsubscribeVoice = window.spinePetProduct.onVoice(next => { voiceSnapshot = next; if (page === "voice" || page === "system") render(); });
+void sendVoice({command: "snapshot"});
+document.addEventListener("click", event => {
+  const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-voice-play],[data-voice-command],[data-voice-resume]");
+  if (!target || target.disabled) return;
+  if (target.dataset.voiceResume) void sendVoice({command:"locale",locale:target.dataset.voiceResume});
+  else if (target.dataset.voicePlay) {
+    if (!voiceSnapshot?.settings.enabled || voiceSnapshot.settings.volume === 0) { go("system"); return; }
+    void sendVoice({command:"preview",clipId:target.dataset.voicePlay});
+  } else if (target.dataset.voiceCommand === "download") void sendVoice({command:"download"});
+  else if (target.dataset.voiceCommand === "cancel") void sendVoice({command:"cancel"});
+  else if (target.dataset.voiceCommand === "stop") void sendVoice({command:"stop"});
+});
+document.addEventListener("input", event => {
+  const input = event.target as HTMLInputElement;
+  if (input.id === "voice-volume") { const output=document.querySelector("#voice-volume-value"); if(output)output.textContent=input.value+"%"; }
+});
+document.addEventListener("change", event => {
+  const input = event.target as HTMLInputElement;
+  if(input.id === "voice-enabled") void sendVoice({command:"preferences",patch:{enabled:input.checked}});
+  if(input.id === "voice-auto-chat") void sendVoice({command:"preferences",patch:{autoChatEnabled:input.checked}});
+  if(input.id === "voice-volume") void sendVoice({command:"preferences",patch:{volume:Number(input.value)/100}});
+  if(input.id === "voice-default-locale") void sendVoice({command:"preferences",patch:{defaultLocale:input.value}});
+  if(input.id === "voice-locale" && input.value) void sendVoice({command:"locale",locale:input.value});
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { voicePageOpen=false; void sendVoice({command:"preview-page",active:false}); }
+  else if(page === "voice") { voicePageOpen=true; void sendVoice({command:"preview-page",active:true}); }
+});
+window.addEventListener("beforeunload",()=>{unsubscribeVoice();});
