@@ -5,7 +5,7 @@
   "asar": true,
   "electronDist": "node_modules/electron/dist",
   "files": ["dist/**/*", "assets/app/rhodes-island.ico", "package.json", "THIRD_PARTY_NOTICES.md", "licenses/**/*", "!**/*.map"],
-  "extraResources": [{ "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" }, { "from": "licenses", "to": "licenses" }],
+  "extraResources": [{ "from": "LICENSE", "to": "LICENSE" }, { "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.md" }, { "from": "licenses", "to": "licenses" }],
   "win": {
     "target": [{ "target": "nsis", "arch": ["x64"] }],
     "icon": "assets/app/rhodes-island.ico",

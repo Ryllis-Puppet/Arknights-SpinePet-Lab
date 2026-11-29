@@ -14,7 +14,7 @@ const files = listPackage(join(directory, "resources/app.asar")).map(file => fil
 for (const file of ["dist/main/main.js", "dist/main/asset-validation/validation-worker.js", "dist/renderer/management.html", "dist/renderer/management-preload.cjs", "dist/renderer/desktop.html", "dist/renderer/desktop-preload.cjs", "dist/renderer/audio.html", "dist/renderer/audio-preload.cjs", "assets/app/rhodes-island.ico"]) {
   assert.ok(files.includes(`/${file}`), `Missing packaged file: ${file}`);
 }
-for (const file of ["THIRD_PARTY_NOTICES.md", "licenses/SPINE-LICENSE", "licenses/DEPENDENCY-LICENSES.txt"]) {
+for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/SPINE-LICENSE", "licenses/DEPENDENCY-LICENSES.txt"]) {
   assert.ok((await readFile(join(directory, "resources", file), "utf8")).length > 0, `Missing license resource: ${file}`);
 }
 assert.ok(!files.some(file => /^\/(?:\.cache|tests|docs|src|assets\/characters)(?:\/|$)/.test(file)), "Development or game assets included");

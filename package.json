@@ -6,6 +6,7 @@
   "type": "module",
   "main": "dist/main/main.js",
   "author": "Arknights-SpinePet-Lab contributors",
+  "license": "MIT",
   "description": "PRTS-backed Spine 3.8 Windows desktop pet laboratory",
   "bin": {
     "spinepet": "scripts/spinepet.mjs"

@@ -115,6 +115,8 @@ PRTS resolver 会把原始 meta 标准化为 `Character → Skin → Model`。�
 
 ## 数据与许可边界
 
+项目自有源代码采用 [MIT 许可证](LICENSE)。第三方依赖与素材继续适用各自的许可，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+
 - 角色页面和资源只允许 `prts.wiki` 及其子域；下载器在每一次请求前强制校验主机，并做串行限速和本地缓存。
 - `.atlas` 会被解析以发现真实 texture page，不假定只有一个 PNG。
 - 二次下载会先用旧 manifest 校验缓存；哈希匹配则复用，损坏时仅重新下载对应文件。
