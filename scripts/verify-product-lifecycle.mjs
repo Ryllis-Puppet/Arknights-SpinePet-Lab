@@ -14,7 +14,7 @@ if (!process.versions.electron) {
   const result = await promisify(execFile)(electron, [fileURLToPath(import.meta.url)], { cwd: root, env, timeout: 60_000, windowsHide: true });
   process.stdout.write(result.stdout); process.stderr.write(result.stderr);
 } else {
-  const { app, BrowserWindow } = await import("electron");
+  const { app, BrowserWindow, Tray } = await import("electron");
   const evidence = await mkdtemp(join(root, ".cache", "product-lifecycle-"));
   app.setPath("userData", evidence);
   await writeFile(join(evidence, "voice-settings.json"), JSON.stringify({ schemaVersion: 1, enabled: false, volume: 0, autoChatEnabled: false, defaultLocale: "日语", characterOverrides: {} }));
@@ -24,6 +24,12 @@ if (!process.versions.electron) {
   let runtime;
   ProductionDesktopSessionFactory.prototype.create = async function (prepared) {
     runtime = await create.call(this, prepared); return runtime;
+  };
+  let productTray;
+  const setContextMenu = Tray.prototype.setContextMenu;
+  Tray.prototype.setContextMenu = function (menu) {
+    productTray = this;
+    return setContextMenu.call(this, menu);
   };
   process.argv = [process.argv[0], join(root, "dist/main/main.js"), "product"];
   await import("../dist/main/main.js");
@@ -41,6 +47,26 @@ if (!process.versions.electron) {
       await wait(50);
     }
     assert.equal(snapshot?.app.phase, "READY");
+    assert.equal(snapshot.session.phase, "NONE");
+    const firstManager = manager;
+    const closing = firstManager.webContents.executeJavaScript(
+      'document.querySelector("#window-controls button:last-child").click()', true,
+    );
+    await closing.catch(error => { if (!firstManager.isDestroyed()) throw error; });
+    for (let i = 0; i < 100 && !firstManager.isDestroyed(); i++) await wait(20);
+    assert.ok(firstManager.isDestroyed(), "the close button must close the management window");
+    assert.ok(productTray && !productTray.isDestroyed(), "closing the management window must leave the tray running");
+    Tray.prototype.setContextMenu = setContextMenu;
+    productTray.emit("click");
+    for (let i = 0; i < 100; i++) {
+      manager = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes("management.html"));
+      snapshot = await manager?.webContents.executeJavaScript("window.spinePetProduct?.getSnapshot()").catch(() => undefined);
+      if (manager?.isVisible() && snapshot?.app.managementWindowOpen) break;
+      await wait(20);
+    }
+    assert.ok(manager?.isVisible() && snapshot?.app.managementWindowOpen, "the tray must reopen the management window");
+    assert.equal(snapshot.app.phase, "READY");
+    console.log("[product-lifecycle] closing the management window keeps the tray open and allows reopening");
     const entry = snapshot.catalog.entries.find(e => e.launchable && e.skinName === "默认");
     assert.ok(entry, "a real installed default model is required");
     // Keep appearance requests offline and isolated from the user's portrait cache.

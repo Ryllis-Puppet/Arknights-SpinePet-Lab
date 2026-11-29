@@ -32,6 +32,7 @@ export interface ProductIpcOptions {
   getAuthorizedSender(): ManagementWindowSender | undefined;
   requestExit(): void | Promise<void>;
   minimize?(): void;
+  closeManagement?(): void;
   activate(identity: ModelIdentity): unknown | Promise<unknown>;
   search(requestId: string, name: string): unknown | Promise<unknown>;
   chooseSearchResult?(requestId: string, searchId: string, name: string): unknown | Promise<unknown>;
@@ -106,11 +107,17 @@ export function installProductIpc(options: ProductIpcOptions): () => void {
   });
   options.ipcMain.handle(PRODUCT_COMMAND_CHANNEL, (event, payload) => {
     assertAuthorized(event);
-    if(payload && typeof payload==='object' && !Array.isArray(payload) && Object.keys(payload).length===1 && (payload as {command?:unknown}).command==='minimize') {
-      if(!options.minimize)throw new Error("Minimize unavailable");
-      options.minimize();return {accepted:true};
+    if (isWindowCommand(payload, "minimize")) {
+      if (!options.minimize) throw new Error("Minimize unavailable");
+      options.minimize();
+      return { accepted: true };
     }
-    if (isExitCommand(payload)) {
+    if (isWindowCommand(payload, "close-management")) {
+      if (!options.closeManagement) throw new Error("Close management unavailable");
+      options.closeManagement();
+      return { accepted: true };
+    }
+    if (isWindowCommand(payload, "exit")) {
       void options.requestExit();
       return { accepted: true };
     }
@@ -186,10 +193,10 @@ function isActivateCommand(value: unknown): value is {
     && typeof fields.modelId === "string" && fields.modelId.length > 0;
 }
 
-function isExitCommand(value: unknown): value is { command: "exit" } {
+function isWindowCommand(value: unknown, command: "minimize" | "close-management" | "exit"): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value);
-  return entries.length === 1 && entries[0]?.[0] === "command" && entries[0][1] === "exit";
+  return entries.length === 1 && entries[0]?.[0] === "command" && entries[0][1] === command;
 }
 
 function parseSearchCommand(value: unknown): {

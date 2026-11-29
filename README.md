@@ -1,5 +1,7 @@
 # 罗德岛干员驻留终端
 
+使用教程：[教程目录](docs/tutorials/README.md) · [快速上手](docs/tutorials/01-quick-start.md) · [日常操作](docs/tutorials/02-daily-use.md) · [故障排查](docs/tutorials/03-troubleshooting.md) · [源码运行与开发工具](docs/tutorials/04-developer-guide.md)
+
 维护入口：[项目导航](docs/PROJECT_MAP.md) · [2026-11-10 代码审查](docs/audits/2026-11-10-project-review.md) · [逐项修复记录](docs/audits/2026-11-10-fixes.md)
 
 Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页读取模型 ID，从 PRTS 官方子域获取模型元数据，下载并缓存原始 `.skel` / `.atlas` / atlas 中声明的全部纹理页，再用 Spine 3.8 WebGL runtime 实时播放。
@@ -8,7 +10,7 @@ Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页�
 
 ## Windows 安装版
 
-安装文件位于 `release/RhodesIslandTerminal-0.1.0-x64-Setup.exe`，适用于 Windows 10/11 x64。运行安装向导选择目录，之后从桌面或开始菜单启动“罗德岛干员驻留终端”。无需安装 Node.js；首次打开管理中心后，在 OPERATORS 中搜索并下载角色，下载需要网络。关闭管理中心后程序继续留在托盘，从托盘菜单退出。
+安装文件位于 `release/RhodesIslandTerminal-0.1.0-x64-Setup.exe`，适用于 Windows 10/11 x64。运行安装向导选择目录，之后从桌面或开始菜单启动“罗德岛干员驻留终端”。无需安装 Node.js；首次打开管理中心后，在 OPERATORS 中搜索并下载角色，下载需要网络。点击右上角叉号会关闭管理中心，程序继续在托盘运行。点击托盘图标可重新打开管理中心，也可从托盘菜单退出程序。
 
 安装包未配置代码签名证书，Windows 可能提示未知发布者。正式公开分发前仍需核实 Spine 和游戏素材授权，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
@@ -36,13 +38,13 @@ npm.cmd run test:player
 npm.cmd run test:desktop
 ```
 
-P1.0 产品外壳使用独立入口；它启动普通管理中心和 app-level Tray，不会自动创建桌宠 Session：
+当前产品使用独立入口，首次启动打开管理中心并创建应用托盘；已有上次有效模型时会尝试恢复桌宠：
 
 ```powershell
 npm.cmd run product
 ```
 
-关闭管理中心不会退出应用，可从 Tray 的“打开管理中心”重新打开。产品入口已接入角色管理及语音功能。
+关闭或最小化管理中心后，桌宠与安装任务继续运行。可从托盘重新打开管理中心。产品入口已接入角色管理及语音功能。
 
 在 OPERATORS → 添加干员中输入名称片段即可查找，例如“阿米”会列出阿米娅及其分支；选择匹配名称后查看并安装资源。只匹配名称，不匹配职业、阵营或昵称。首次查询读取 PRTS 干员分类目录，之后使用本地名称缓存；命令行入口仍使用完整角色名称。
 

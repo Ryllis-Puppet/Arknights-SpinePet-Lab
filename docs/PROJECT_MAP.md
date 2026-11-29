@@ -6,7 +6,7 @@
 
 | 想做什么 | 入口 |
 | --- | --- |
-| 启动和使用程序 | [README](../README.md) |
+| 启动和使用程序 | [中文使用教程](tutorials/README.md)、[README](../README.md) |
 | 构建 Windows 安装包 | [0.1.0 发布记录](releases/0.1.0.md)、根目录 `electron-builder.json` |
 | 了解产品目标与约束 | [PRODUCT](../PRODUCT.md) |
 | 查看本轮问题与验证结果 | [代码审查记录](audits/2026-11-10-project-review.md) |

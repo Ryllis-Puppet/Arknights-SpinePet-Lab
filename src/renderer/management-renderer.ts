@@ -22,6 +22,7 @@ interface ProductBridge extends SnapshotTransport<ProductSnapshot> {
   operatorName(identity:ModelIdentity):Promise<string>;
   operatorInfo(identity:ModelIdentity):Promise<OperatorAppearance>;
   minimize():Promise<{accepted:boolean}>;
+  closeManagement(): Promise<{ accepted: true }>;
   portraitLayout(identity:ModelIdentity,layout?:PortraitLayout,portraitKey?:string):Promise<PortraitLayout|null>;
   portrait(identity: ModelIdentity,portraitKey?:string): Promise<string>;
   selectPortrait(identity:ModelIdentity,portraitKey:string):Promise<void>;
@@ -310,7 +311,13 @@ document.addEventListener("change", event => {
 document.addEventListener("click", event => {
   const b = (event.target as HTMLElement).closest<HTMLButtonElement>("button"); if (!b || b.disabled) return;
   if(b.id==='window-minimize'){void window.spinePetProduct.minimize().catch(()=>{localError='最小化失败，请重试。';render();});return;}
-  if(b.id==='window-exit'){b.disabled=true;void window.spinePetProduct.requestExit().catch(()=>{b.disabled=false;localError='退出失败，请重试。';render();});return;}
+  if (b.id === "window-close") {
+    void window.spinePetProduct.closeManagement().catch(() => {
+      localError = "关闭管理中心失败，请重试。";
+      render();
+    });
+    return;
+  }
   if (b.dataset.go) { go(b.dataset.go as Page); return; }
   const action = b.dataset.action;
   if (action?.startsWith("choose-search:") && snapshot?.search.phase === "MATCHES" && snapshot.search.searchId && !searchEditing) {

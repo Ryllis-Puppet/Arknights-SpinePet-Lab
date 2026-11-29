@@ -216,6 +216,7 @@ export async function startProductMode(options: ProductModeOptions): Promise<Pro
       },
       requestExit: () => productApplication?.requestExit(),
       minimize: () => managementWindow.minimize(),
+      closeManagement: () => managementWindow.close(),
       activate: (identity) => {
         const entry = state.snapshot().catalog.entries.find((candidate) => (
           candidate.identity?.characterId === identity.characterId

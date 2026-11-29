@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld("spinePetProduct", {
   minimize() {
     return ipcRenderer.invoke("product:command", {command:"minimize"});
   },
+  closeManagement() {
+    return ipcRenderer.invoke("product:command", { command: "close-management" });
+  },
   portraitLayout(identity, layout, portraitKey) {
     return ipcRenderer.invoke("product:portrait-layout", {identity, ...(layout===undefined?{}:{layout}), ...(portraitKey===undefined?{}:{portraitKey})});
   },
