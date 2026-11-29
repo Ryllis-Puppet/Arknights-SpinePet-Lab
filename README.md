@@ -1,5 +1,7 @@
 # 罗德岛干员驻留终端
 
+**[下载 Windows x64 安装包（v0.1.0）](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/download/v0.1.0/RhodesIslandTerminal-0.1.0-x64-Setup.exe)** · [发布说明与 SHA-256 校验](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/latest)
+
 使用教程：[教程目录](docs/tutorials/README.md) · [快速上手](docs/tutorials/01-quick-start.md) · [日常操作](docs/tutorials/02-daily-use.md) · [故障排查](docs/tutorials/03-troubleshooting.md) · [源码运行与开发工具](docs/tutorials/04-developer-guide.md)
 
 维护入口：[项目导航](docs/PROJECT_MAP.md) · [2026-11-10 代码审查](docs/audits/2026-11-10-project-review.md) · [逐项修复记录](docs/audits/2026-11-10-fixes.md)
@@ -10,9 +12,9 @@ Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页�
 
 ## Windows 安装版
 
-安装文件位于 `release/RhodesIslandTerminal-0.1.0-x64-Setup.exe`，适用于 Windows 10/11 x64。运行安装向导选择目录，之后从桌面或开始菜单启动“罗德岛干员驻留终端”。无需安装 Node.js；首次打开管理中心后，在 OPERATORS 中搜索并下载角色，下载需要网络。点击右上角叉号会关闭管理中心，程序继续在托盘运行。点击托盘图标可重新打开管理中心，也可从托盘菜单退出程序。
+安装包适用于 Windows 10/11 x64。下载 `RhodesIslandTerminal-0.1.0-x64-Setup.exe` 并运行安装向导，然后从桌面或开始菜单启动“罗德岛干员驻留终端”。安装版无需 Node.js。首次进入管理中心后，可在 `OPERATORS → ADD OPERATOR` 搜索并下载干员，再回到列表选择干员启动桌宠。点击右上角叉号会关闭管理中心，程序继续在托盘运行。点击托盘图标可重新打开管理中心，也可从托盘菜单退出程序。
 
-安装包未配置代码签名证书，Windows 可能提示未知发布者。正式公开分发前仍需核实 Spine 和游戏素材授权，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+安装包未签名，Windows 可能提示未知发布者。Spine 运行库和游戏素材的使用及再分发条款见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 设置、角色和语音保存在 `%APPDATA%/rhodes-island-operator-residence-terminal/`；卸载默认保留这些数据，重新安装后可继续使用。通过 Windows“已安装的应用”卸载。正式版与开发入口默认的 `%APPDATA%/Electron/` 数据分离，不自动迁移开发缓存。物理锁屏、设备热切换和长时间运行等未完成的人工专项见 [语音验收](docs/product/VOICE_ACCEPTANCE.md)。
 
@@ -24,7 +26,7 @@ npm.cmd run verify
 npm.cmd run dist:win
 ```
 
-打包会生成第三方许可汇总、构建应用，再由 electron-builder 生成用户级 NSIS 安装向导。仅打包运行目录和图标，不包含本地下载的模型、语音、缓存和测试资料。首次打包需要联网下载 Electron/NSIS 工具。详见 [发布记录](docs/releases/0.1.0.md)。
+打包会生成第三方许可汇总、构建应用，再由 electron-builder 在本地 `release/` 目录生成用户级 NSIS 安装向导。仅打包运行目录和图标，不包含本地下载的模型、语音、缓存和测试资料。首次打包需要联网下载 Electron/NSIS 工具。详见 [本地发布记录](docs/releases/0.1.0.md)。
 
 ## 当前使用
 

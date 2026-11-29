@@ -8,11 +8,11 @@
 
 准备一台 Windows 10/11 x64 电脑，以及可访问 PRTS 的网络。
 
-1. 在项目 `release` 文件夹找到 `RhodesIslandTerminal-0.1.0-x64-Setup.exe`。
+1. 打开 [GitHub Releases](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/latest)，在 **Assets** 中下载 `RhodesIslandTerminal-0.1.0-x64-Setup.exe`。自行打包时，可在项目的 `release/` 目录找到它。
 2. 双击安装程序，按向导选择安装位置并完成安装。
 3. 从桌面或开始菜单打开“罗德岛干员驻留终端”。安装完成后不会自动启动，需要手动打开。
 
-当前安装包未签名，Windows 可能显示未知发布者。文件来源和校验信息见[发布记录](../releases/0.1.0.md)；不要把未知发布者视为项目已经签名。
+当前安装包未签名，Windows 可能显示未知发布者。可用同一发布页的 `SHA256SUMS.txt` 核对下载文件，PowerShell 命令为 `Get-FileHash .\RhodesIslandTerminal-0.1.0-x64-Setup.exe -Algorithm SHA256`。
 
 **完成标志：** 首次打开进入管理中心，看到 `OPERATORS` 和 `SYSTEM` 导航。没有干员时出现 `NO OPERATOR` 属于正常状态。
 
