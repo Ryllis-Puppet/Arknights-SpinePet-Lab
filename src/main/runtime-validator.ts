@@ -1,13 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parseSkeleton } from "./parse-skeleton.js";
 import { TextureAtlas } from "@pixi-spine/base";
 import {
   AnimationState,
   AnimationStateData,
-  AtlasAttachmentLoader,
   Skeleton,
-  SkeletonBinary,
-  SkeletonJson,
   type SkeletonData,
 } from "@pixi-spine/runtime-3.8";
 import { BaseTexture } from "pixi.js";
@@ -55,10 +53,7 @@ export async function inspectAndExerciseRuntime(
     signal ? { signal } : undefined,
   ));
   signal?.throwIfAborted();
-  const attachmentLoader = new AtlasAttachmentLoader(atlas);
-  const data = skeletonBytes[0] === 0x7b
-    ? new SkeletonJson(attachmentLoader).readSkeletonData(new TextDecoder().decode(skeletonBytes))
-    : new SkeletonBinary(attachmentLoader).readSkeletonData(skeletonBytes);
+  const data = parseSkeleton(skeletonBytes, atlas);
 
   if (data.version !== manifest.spineVersion) {
     throw new Error(`runtime 解析版本不符: manifest=${manifest.spineVersion}, runtime=${data.version}`);

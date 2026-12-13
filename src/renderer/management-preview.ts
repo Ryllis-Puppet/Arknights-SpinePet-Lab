@@ -4,7 +4,7 @@ import { createPrtsSpineTexture } from "./prts-spine-texture";
 import "@pixi/unsafe-eval";
 import { Spine } from "@pixi-spine/all-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
-import { AtlasAttachmentLoader, SkeletonBinary, SkeletonJson } from "@pixi-spine/runtime-3.8";
+import { parseSkeleton } from "../main/parse-skeleton";
 import type { ModelIdentity } from "../main/types";
 import type { ManagementPreviewAssets } from "../main/product/management-preview";
 
@@ -206,11 +206,7 @@ async function buildPreview(assets: ManagementPreviewAssets, app: Application,ke
         done(texture);
       }, (value) => value ? resolve(value) : reject(new Error("Invalid atlas")));
     });
-    const attachmentLoader = new AtlasAttachmentLoader(atlas);
-    const skeleton = Uint8Array.from(assets.skeleton);
-    const data = skeleton[0] === 0x7b
-      ? new SkeletonJson(attachmentLoader).readSkeletonData(new TextDecoder().decode(skeleton))
-      : new SkeletonBinary(attachmentLoader).readSkeletonData(skeleton);
+    const data = parseSkeleton(Uint8Array.from(assets.skeleton), atlas);
     pet = new Spine(data);
     const animation = assets.animation && data.findAnimation(assets.animation)
       ? assets.animation : data.animations[0]?.name;

@@ -151,7 +151,7 @@ npm.cmd run dist:win
 
 该脚本会安装／确认 Electron 运行时、生成许可汇总、构建应用，再生成 x64 NSIS 安装向导。首次构建可能还需要下载 NSIS 工具。
 
-默认产物位于 `release\RhodesIslandTerminal-0.1.0-x64-Setup.exe`，版本号来自 `package.json`。如果只要未安装的运行目录，可以执行 `npm.cmd run pack:win`。
+默认产物位于 `release\RhodesIslandTerminal-0.1.1-x64-Setup.exe`，版本号来自 `package.json`。如果只要未安装的运行目录，可以执行 `npm.cmd run pack:win`。
 
 打包后验证：
 

@@ -1,6 +1,6 @@
 # 罗德岛干员驻留终端
 
-**[下载 Windows x64 安装包（v0.1.0）](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/download/v0.1.0/RhodesIslandTerminal-0.1.0-x64-Setup.exe)** · [发布说明与 SHA-256 校验](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/latest)
+**[下载 Windows x64 安装包（v0.1.1）](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/download/v0.1.1/RhodesIslandTerminal-0.1.1-x64-Setup.exe)** · [发布说明与 SHA-256 校验](https://github.com/Ryllis-Puppet/Arknights-SpinePet-Lab/releases/latest)
 
 使用教程：[教程目录](docs/tutorials/README.md) · [快速上手](docs/tutorials/01-quick-start.md) · [日常操作](docs/tutorials/02-daily-use.md) · [故障排查](docs/tutorials/03-troubleshooting.md) · [源码运行与开发工具](docs/tutorials/04-developer-guide.md)
 
@@ -12,7 +12,7 @@ Windows 透明 Spine 桌宠实验：输入 PRTS 角色名，程序从角色页�
 
 ## Windows 安装版
 
-安装包适用于 Windows 10/11 x64。下载 `RhodesIslandTerminal-0.1.0-x64-Setup.exe` 并运行安装向导，然后从桌面或开始菜单启动“罗德岛干员驻留终端”。安装版无需 Node.js。首次进入管理中心后，可在 `OPERATORS → ADD OPERATOR` 搜索并下载干员，再回到列表选择干员启动桌宠。点击右上角叉号会关闭管理中心，程序继续在托盘运行。点击托盘图标可重新打开管理中心，也可从托盘菜单退出程序。
+安装包适用于 Windows 10/11 x64。下载 `RhodesIslandTerminal-0.1.1-x64-Setup.exe` 并运行安装向导，然后从桌面或开始菜单启动“罗德岛干员驻留终端”。安装版无需 Node.js。首次进入管理中心后，可在 `OPERATORS → ADD OPERATOR` 搜索并下载干员，再回到列表选择干员启动桌宠。点击右上角叉号会关闭管理中心，程序继续在托盘运行。点击托盘图标可重新打开管理中心，也可从托盘菜单退出程序。
 
 安装包未签名，Windows 可能提示未知发布者。Spine 运行库和游戏素材的使用及再分发条款见[第三方声明](THIRD_PARTY_NOTICES.md)。
 

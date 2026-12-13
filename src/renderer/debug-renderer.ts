@@ -1,5 +1,6 @@
 import { createPrtsSpineTexture } from "./prts-spine-texture";
-import { Application, Assets, Rectangle, Texture } from "pixi.js";
+import { loadSkeleton } from "./load-skeleton";
+import { Application, Rectangle, Texture } from "pixi.js";
 import "@pixi/unsafe-eval";
 import { Spine } from "@pixi-spine/all-3.8";
 import { TextureAtlas } from "@pixi-spine/base";
@@ -117,16 +118,8 @@ async function boot(): Promise<RuntimeDiagnostics> {
   if (!("gl" in app.renderer)) throw new Error("WebGL renderer unavailable");
   stage.prepend(app.view as HTMLCanvasElement);
 
-  Assets.add({
-    alias: "debug-skeleton",
-    src: skeletonUrl,
-    data: { spineAtlas: atlas },
-  });
-  const asset = await Assets.load<{
-    spineData: SkeletonData;
-    spineAtlas: TextureAtlas;
-  }>("debug-skeleton");
-  const pet = new Spine(asset.spineData);
+  const spineData = await loadSkeleton(skeletonUrl, atlas);
+  const pet = new Spine(spineData);
   pet.autoUpdate = false;
   pet.stateData.defaultMix = 0.15;
   app.stage.addChild(pet);
@@ -140,7 +133,7 @@ async function boot(): Promise<RuntimeDiagnostics> {
   if (pet.spineData.version !== manifest.spineVersion) {
     throw new Error(`renderer version mismatch: manifest=${manifest.spineVersion}, runtime=${pet.spineData.version}`);
   }
-  const loadedPages = asset.spineAtlas.pages.map((page) => page.name);
+  const loadedPages = atlas.pages.map((page) => page.name);
   if (JSON.stringify(loadedPages) !== JSON.stringify(manifest.textures)) {
     throw new Error(`renderer texture pages mismatch: manifest=${manifest.textures.join(",")}, atlas=${loadedPages.join(",")}`);
   }

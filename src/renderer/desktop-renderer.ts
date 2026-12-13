@@ -1,5 +1,6 @@
 import { createPrtsSpineTexture } from "./prts-spine-texture";
-import { Application, Assets, Rectangle, Texture } from "pixi.js";
+import { loadSkeleton } from "./load-skeleton";
+import { Application, Rectangle, Texture } from "pixi.js";
 import { modelViewportFit, containRenderedPose, renderedModelInsideViewport, RENDER_SAFE_PADDING } from "../main/model-viewport-fit";
 import "@pixi/unsafe-eval";
 import { Spine } from "@pixi-spine/all-3.8";
@@ -460,16 +461,8 @@ async function boot(): Promise<DesktopDiagnostics> {
   const canvas = app.view as HTMLCanvasElement;
   stage.append(canvas);
 
-  Assets.add({
-    alias: "desktop-skeleton",
-    src: new URL(manifest.skeleton, assetBase).href,
-    data: { spineAtlas: atlas },
-  });
-  const asset = await Assets.load<{
-    spineData: SkeletonData;
-    spineAtlas: TextureAtlas;
-  }>("desktop-skeleton");
-  const pet = new Spine(asset.spineData);
+  const spineData = await loadSkeleton(new URL(manifest.skeleton, assetBase).href, atlas);
+  const pet = new Spine(spineData);
   pet.autoUpdate = false;
   pet.stateData.defaultMix = POSE_MIX_SECONDS;
   app.stage.addChild(pet);
@@ -477,7 +470,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   if (pet.spineData.version !== manifest.spineVersion) {
     throw new Error(`renderer version mismatch: manifest=${manifest.spineVersion}, runtime=${pet.spineData.version}`);
   }
-  const loadedPages = asset.spineAtlas.pages.map((page) => page.name);
+  const loadedPages = atlas.pages.map((page) => page.name);
   if (JSON.stringify(loadedPages) !== JSON.stringify(manifest.textures)) {
     throw new Error(`renderer texture pages mismatch: manifest=${manifest.textures.join(",")}, atlas=${loadedPages.join(",")}`);
   }
@@ -492,26 +485,26 @@ async function boot(): Promise<DesktopDiagnostics> {
   const specialAnimation = catalog.special
     ? requiredAnimation(animations, catalog.special)
     : undefined;
-  const relaxProbe = new Spine(asset.spineData);
+  const relaxProbe = new Spine(spineData);
   const stableBounds = sampleAnimationBounds(relaxProbe, [relaxAnimation]);
   relaxProbe.destroy();
-  const sitProbe = new Spine(asset.spineData);
+  const sitProbe = new Spine(spineData);
   const sitBounds = sampleAnimationEndBounds(sitProbe, sitAnimation);
   sitProbe.destroy();
   const interactionLocalBoundsByPose: Record<InteractionPose, Rectangle> = {
     IDLE: stableBounds.clone(),
-    MOVE: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.move)),
+    MOVE: measureAnimationBounds(spineData, requiredAnimation(animations, catalog.move)),
     INTERACT: catalog.interact
-      ? measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.interact))
+      ? measureAnimationBounds(spineData, requiredAnimation(animations, catalog.interact))
       : stableBounds.clone(),
-    SIT: measureAnimationBounds(asset.spineData, sitAnimation),
-    SLEEP: measureAnimationBounds(asset.spineData, requiredAnimation(animations, catalog.sleep)),
+    SIT: measureAnimationBounds(spineData, sitAnimation),
+    SLEEP: measureAnimationBounds(spineData, requiredAnimation(animations, catalog.sleep)),
   };
   const normalPoseBounds = Object.values(interactionLocalBoundsByPose);
   let modelFitScale = modelViewportFit(stableBounds, normalPoseBounds, app.screen, groundInset());
   const effectiveModelScale = (userScale: number): number => calculateEffectiveScale(userScale * modelFitScale);
   const specialLocalBounds = specialAnimation
-    ? measureAnimationBounds(asset.spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
+    ? measureAnimationBounds(spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
     : undefined;
   let normalViewportSize = { width: app.screen.width, height: app.screen.height };
   const initialScaleState = await window.desktopPet.getUserScale();
