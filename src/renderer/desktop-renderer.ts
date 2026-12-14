@@ -485,23 +485,34 @@ async function boot(): Promise<DesktopDiagnostics> {
   const specialAnimation = catalog.special
     ? requiredAnimation(animations, catalog.special)
     : undefined;
-  const relaxProbe = new Spine(spineData);
-  const stableBounds = sampleAnimationBounds(relaxProbe, [relaxAnimation]);
-  relaxProbe.destroy();
-  const sitProbe = new Spine(spineData);
-  const sitBounds = sampleAnimationEndBounds(sitProbe, sitAnimation);
-  sitProbe.destroy();
-  const interactionLocalBoundsByPose: Record<InteractionPose, Rectangle> = {
-    IDLE: stableBounds.clone(),
-    MOVE: measureAnimationBounds(spineData, requiredAnimation(animations, catalog.move)),
-    INTERACT: catalog.interact
-      ? measureAnimationBounds(spineData, requiredAnimation(animations, catalog.interact))
-      : stableBounds.clone(),
-    SIT: measureAnimationBounds(spineData, sitAnimation),
-    SLEEP: measureAnimationBounds(spineData, requiredAnimation(animations, catalog.sleep)),
-  };
+  function measureNormalPoses(readBounds: BoundsReader) {
+    const measure = (animation: typeof relaxAnimation) =>
+      measureAnimationBounds(spineData, animation, 12, readBounds);
+    const idle = measure(relaxAnimation);
+    const poses: Record<InteractionPose, Rectangle> = {
+      IDLE: idle,
+      MOVE: measure(requiredAnimation(animations, catalog.move)),
+      INTERACT: catalog.interact ? measure(requiredAnimation(animations, catalog.interact)) : idle.clone(),
+      SIT: measure(sitAnimation),
+      SLEEP: measure(requiredAnimation(animations, catalog.sleep)),
+    };
+    const fit = modelViewportFit(idle, Object.values(poses), app.screen, groundInset());
+    return { poses, fit, readBounds };
+  }
+
+  let normal = measureNormalPoses(localBounds);
+  if (normal.fit < 1) {
+    const visible = measureNormalPoses(visibleLocalBounds);
+    if (visible.fit > normal.fit) normal = visible;
+  }
+  const { poses: interactionLocalBoundsByPose, readBounds } = normal;
+  const stableBounds = interactionLocalBoundsByPose.IDLE;
   const normalPoseBounds = Object.values(interactionLocalBoundsByPose);
-  let modelFitScale = modelViewportFit(stableBounds, normalPoseBounds, app.screen, groundInset());
+  let modelFitScale = normal.fit;
+  const worldBounds = () => readBounds === localBounds ? pet.getBounds() : visibleBounds(pet, false);
+  const sitProbe = new Spine(spineData);
+  const sitBounds = sampleAnimationEndBounds(sitProbe, sitAnimation, readBounds);
+  sitProbe.destroy();
   const effectiveModelScale = (userScale: number): number => calculateEffectiveScale(userScale * modelFitScale);
   const specialLocalBounds = specialAnimation
     ? measureAnimationBounds(spineData, specialAnimation, SPECIAL_BOUNDS_SAMPLE_RATE)
@@ -637,7 +648,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     }
     const protectNormal = state !== "SPECIAL" && viewportOffset.x === 0 && viewportOffset.y === 0
       && !!pet.state.getCurrent(0) && !specialPose;
-    const liveBounds = protectNormal ? pet.getLocalBounds() : undefined;
+    const liveBounds = protectNormal ? readBounds(pet) : undefined;
     // Empty frames are legitimate when an animation hides all attachments.
     const visiblePose = liveBounds && liveBounds.width > 0 && liveBounds.height > 0;
     if (visiblePose) {
@@ -662,7 +673,7 @@ async function boot(): Promise<DesktopDiagnostics> {
     if (visiblePose) {
       // Keep the reserved ground inset available to moving/mixing poses. Clamping
       // every frame to the full inset makes the ground anchor follow animation sway.
-      const offset = containRenderedPose(pet.getBounds(), app.screen, RENDER_SAFE_PADDING);
+      const offset = containRenderedPose(worldBounds(), app.screen, RENDER_SAFE_PADDING);
       pet.position.x += offset.x;
       pet.position.y += offset.y;
     }
@@ -696,7 +707,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const updatePoseGroundLock = (deltaSeconds: number): void => {
     const groundLocked = state === "SIT" || sitExitGroundLockSeconds > 0;
     poseOffsetY = groundLocked
-      ? -(pet.getLocalBounds().bottom - sitGroundCorrection.relaxBottom)
+      ? -(readBounds(pet).bottom - sitGroundCorrection.relaxBottom)
         * sitGroundCorrection.effectiveScale
       : 0;
     if (state !== "SIT") {
@@ -1585,7 +1596,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       const track = pet.state.getCurrent(0);
       return {state,placement,dragging:isDragActive(),voicePlaybackActive,animation:track?.animation.name,trackTime:track?.trackTime,
         duration:track?.animation.duration,specialPending:!!activeSpecialCycle,modelFitScale,
-        bounds:rectangleData(pet.getBounds()),viewport:{width:app.screen.width,height:app.screen.height},runtimeErrors:[...runtimeErrors]};
+        bounds:rectangleData(worldBounds()),viewport:{width:app.screen.width,height:app.screen.height},runtimeErrors:[...runtimeErrors]};
     },
     setSwitchPreparing: (preparing) => {
       const dragging = dragLifecycle.active || dragLifecycle.dragging;
@@ -1737,17 +1748,17 @@ async function boot(): Promise<DesktopDiagnostics> {
       enterState("IDLE");
       advancePet(POSE_MIX_SECONDS);
       app.render();
-      const relaxBeforeSitBottom = pet.getBounds().bottom;
+      const relaxBeforeSitBottom = worldBounds().bottom;
       lastActivityAt = performance.now() - behaviorConfig.sitAfterMs;
       dispatch("SIT_TIMEOUT");
       advancePet(0);
       app.render();
-      const sitStartBottom = pet.getBounds().bottom;
+      const sitStartBottom = worldBounds().bottom;
       const sitTransitionBottoms = [sitStartBottom];
       for (let step = 0; step < 6; step++) {
         advancePet(POSE_MIX_SECONDS / 6);
         app.render();
-        sitTransitionBottoms.push(pet.getBounds().bottom);
+        sitTransitionBottoms.push(worldBounds().bottom);
       }
       const sitState = state;
       const sitEntry = pet.state.getCurrent(0);
@@ -1759,7 +1770,7 @@ async function boot(): Promise<DesktopDiagnostics> {
       const sitDuration = animations.find((animation) => animation.name === catalog.sit)?.duration ?? 0;
       advancePet(Math.max(0, sitDuration - POSE_MIX_SECONDS) + 0.01);
       app.render();
-      const sitEndBottom = pet.getBounds().bottom;
+      const sitEndBottom = worldBounds().bottom;
       const sitInteractionBounds = currentInteractionBounds();
       const sitLoopedState = state;
       const sitTrackEntryPreserved = pet.state.getCurrent(0) === sitEntry;
@@ -1785,13 +1796,13 @@ async function boot(): Promise<DesktopDiagnostics> {
         () => 1,
         behaviorConfig,
       );
-      const relaxTransitionBottoms = [pet.getBounds().bottom];
+      const relaxTransitionBottoms = [worldBounds().bottom];
       for (let step = 0; step < 6; step++) {
         advancePet(POSE_MIX_SECONDS / 6);
         app.render();
-        relaxTransitionBottoms.push(pet.getBounds().bottom);
+        relaxTransitionBottoms.push(worldBounds().bottom);
       }
-      const relaxAfterSitBottom = pet.getBounds().bottom;
+      const relaxAfterSitBottom = worldBounds().bottom;
 
       enterState("SIT");
       dispatch("SLEEP_TIMEOUT");
@@ -2142,7 +2153,7 @@ async function boot(): Promise<DesktopDiagnostics> {
   const attributes = gl.getContextAttributes();
   if (!attributes?.alpha) throw new Error("WebGL context was created without alpha");
   if (!attributes.premultipliedAlpha) throw new Error("WebGL context was created without premultiplied alpha");
-  const renderedBounds = pet.getBounds();
+  const renderedBounds = worldBounds();
   const surfaces = [document.documentElement, document.body, stage, canvas];
   const transparentSurfaces = surfaces.every((surface) => getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)");
   if (!transparentSurfaces) throw new Error("HTML/body/stage/canvas contains an opaque background");
@@ -2250,10 +2261,26 @@ function parseAtlasPageSizes(atlas: string): Array<{ name: string; width: number
   return pages;
 }
 
+type BoundsReader = (pet: Spine) => Rectangle;
+const localBounds: BoundsReader = pet => pet.getLocalBounds();
+const visibleLocalBounds: BoundsReader = pet => visibleBounds(pet, true);
+
+// Pixi includes alpha-zero slots in geometry. Exclude them only during measurement.
+function visibleBounds(pet: Spine, local: boolean): Rectangle {
+  const hidden = pet.slotContainers.filter(slot => slot.renderable && slot.alpha === 0);
+  try {
+    for (const slot of hidden) slot.renderable = false;
+    return local ? pet.getLocalBounds() : pet.getBounds();
+  } finally {
+    for (const slot of hidden) slot.renderable = true;
+  }
+}
+
 function sampleAnimationBounds(
   pet: Spine,
   animations: Array<{ name: string; duration: number }>,
   sampleRate = 12,
+  readBounds: BoundsReader = localBounds,
 ): Rectangle {
   let union: Rectangle | undefined;
   for (const animation of animations) {
@@ -2265,13 +2292,14 @@ function sampleAnimationBounds(
       const target = Math.min(animation.duration, frame / sampleRate);
       const previous = frame === 0 ? 0 : Math.min(animation.duration, (frame - 1) / sampleRate);
       pet.update(target - previous);
-      const bounds = pet.getLocalBounds();
+      const bounds = readBounds(pet);
       if (!Number.isFinite(bounds.x + bounds.y + bounds.width + bounds.height)
         || bounds.width <= 0 || bounds.height <= 0) continue;
       if (!union) union = bounds.clone();
       else union.enlarge(bounds);
     }
   }
+  if (!union && readBounds !== localBounds) return sampleAnimationBounds(pet, animations, sampleRate);
   if (!union) throw new Error("无法从所有动画计算有效角色边界");
   return union;
 }
@@ -2279,6 +2307,7 @@ function sampleAnimationBounds(
 function sampleAnimationEndBounds(
   pet: Spine,
   animation: { name: string; duration: number },
+  readBounds: BoundsReader,
 ): Rectangle {
   pet.state.clearTracks();
   pet.skeleton.setToSetupPose();
@@ -2286,7 +2315,8 @@ function sampleAnimationEndBounds(
   // Advance one render frame beyond completion so Spine clamps the non-looping
   // track to its terminal pose instead of landing on the exact track-end edge.
   pet.update(animation.duration + 1 / 60);
-  const bounds = pet.getLocalBounds();
+  const bounds = readBounds(pet);
+  if (bounds.width === 0 || bounds.height === 0) return pet.getLocalBounds().clone();
   if (!Number.isFinite(bounds.x + bounds.y + bounds.width + bounds.height)
     || bounds.width <= 0 || bounds.height <= 0) {
     throw new Error(`无法从 ${animation.name} 终帧计算有效角色边界`);
@@ -2298,9 +2328,10 @@ function measureAnimationBounds(
   skeletonData: SkeletonData,
   animation: { name: string; duration: number },
   sampleRate = 12,
+  readBounds: BoundsReader = localBounds,
 ): Rectangle {
   const probe = new Spine(skeletonData);
-  const bounds = sampleAnimationBounds(probe, [animation], sampleRate);
+  const bounds = sampleAnimationBounds(probe, [animation], sampleRate, readBounds);
   probe.destroy();
   return bounds;
 }
